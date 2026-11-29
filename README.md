@@ -90,6 +90,10 @@ KlipperControl využívá vlastní `CarAppService` (`NavigationTemplate` + `Surf
   - Responzivní 2D dialog **Exclude Object** (dvousloupcová mapa + seznam objektů vedle sebe na širokém displeji, kompaktní náhled na úzkém).
   - Podpora WebRTC videa kamery přímo v autě i bezpečný běh při zamčeném displeji telefonu.
 
+| Android Auto – Celoobrazovkový režim | Android Auto – Coolwalk Split-screen |
+| :---: | :---: |
+| ![Android Auto Celoobrazovkový režim](docs/images/aa-fullscreen.png) | ![Android Auto Coolwalk Split-screen](docs/images/aa-coolwalk.png) |
+
 ### 2. Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)
 Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku:
 - **Snapshot z kamery (každých 5 s):** jako obal karty zobrazuje aktuální JPEG snímek s odznakem `%` a teplot (nebo kruhový ukazatel `%`, pokud je snapshot vypnutý).

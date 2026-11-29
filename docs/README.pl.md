@@ -90,6 +90,10 @@ Dzięki `CarAppService` (`NavigationTemplate` + `SurfaceCallback` + `VirtualDisp
   - Responsywne okno **Exclude Object** z mapą 2D stołu i listą obiektów obok siebie.
   - Obsługa wideo WebRTC na żywo w samochodzie oraz stabilna praca nawet po zablokowaniu ekranu telefonu.
 
+| Android Auto – Tryb pełnoekranowy | Android Auto – Coolwalk Split-screen |
+| :---: | :---: |
+| ![Android Auto Tryb pełnoekranowy](images/aa-fullscreen.png) | ![Android Auto Coolwalk Split-screen](images/aa-coolwalk.png) |
+
 ### 2. Widżet multimedialny Coolwalk (`KlipperCarMediaService` / `CarMediaBridge`)
 Opcjonalna funkcja w ustawieniach Androida zamieniająca kartę odtwarzacza w **Android Auto Coolwalk** w widżet postępu druku:
 - **Snapshot z kamery (co 5 s):** okładka karty z aktualnym obrazem, plakietką `%` i temperatur (lub kołowym wskaźnikiem `%`).

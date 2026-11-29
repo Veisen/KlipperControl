@@ -90,6 +90,10 @@ Die Android-App (`:app`) bietet **zwei Modi für Android Auto**, die sowohl im *
   - Responsiver 2D-Dialog **Exclude Object** (2-spaltig auf breiten Displays, kompakte Ansicht im Splitscreen).
   - Unterstützt WebRTC-Livevideo im Fahrzeug und läuft auch bei gesperrtem Smartphone-Bildschirm stabil weiter.
 
+| Android Auto – Vollbildmodus | Android Auto – Coolwalk Splitscreen |
+| :---: | :---: |
+| ![Android Auto Vollbildmodus](images/aa-fullscreen.png) | ![Android Auto Coolwalk Splitscreen](images/aa-coolwalk.png) |
+
 ### 2. Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)
 Optionale Funktion in den Android-Einstellungen, die die Medienkarte in **Android Auto Coolwalk** in ein Live-Druckwidget verwandelt:
 - **Kamera-Snapshot (alle 5 s):** aktuelles Kamerabild als Cover mit `%`- und Temperatur-Badge (oder runde `%`-Anzeige ohne Kamera).

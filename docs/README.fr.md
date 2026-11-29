@@ -90,6 +90,10 @@ L'application Android (`:app`) propose **deux modes pour Android Auto**, fonctio
   - Boîte de dialogue 2D réactive **Exclude Object** (carte + liste côte à côte sur grand écran, aperçu compact en écran partagé).
   - Flux vidéo WebRTC en direct dans la voiture et fonctionnement fiable même lorsque l'écran du téléphone est verrouillé.
 
+| Android Auto – Mode plein écran | Android Auto – Écran partagé Coolwalk |
+| :---: | :---: |
+| ![Android Auto Mode plein écran](images/aa-fullscreen.png) | ![Android Auto Écran partagé Coolwalk](images/aa-coolwalk.png) |
+
 ### 2. Widget média Coolwalk (`KlipperCarMediaService` / `CarMediaBridge`)
 Mode optionnel dans les paramètres Android qui transforme la carte média **Android Auto Coolwalk** en widget d'avancement d'impression en direct :
 - **Snapshot caméra (toutes les 5 s) :** affiche la dernière capture JPEG avec badge `%` et températures (ou une jauge circulaire `%` si les captures sont désactivées).

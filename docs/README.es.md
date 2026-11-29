@@ -90,6 +90,10 @@ Mediante `CarAppService` (`NavigationTemplate` + `SurfaceCallback` + `VirtualDis
   - Diálogo 2D adaptable **Exclude Object** (mapa + lista de objetos lado a lado en pantallas anchas, vista compacta en pantalla dividida).
   - Reproducción de cámara WebRTC directamente en el coche y funcionamiento fiable incluso con la pantalla del teléfono bloqueada.
 
+| Android Auto – Pantalla completa | Android Auto – Pantalla dividida Coolwalk |
+| :---: | :---: |
+| ![Android Auto Pantalla completa](images/aa-fullscreen.png) | ![Android Auto Pantalla dividida Coolwalk](images/aa-coolwalk.png) |
+
 ### 2. Widget multimedia Coolwalk (`KlipperCarMediaService` / `CarMediaBridge`)
 Modo opcional en los ajustes de Android que convierte la tarjeta multimedia de **Android Auto Coolwalk** en un widget de progreso de impresión en vivo:
 - **Snapshot de cámara (cada 5 s):** muestra la última imagen JPEG con insignia de `%` y temperaturas (o un indicador circular de `%` si los snapshots están desactivados).

@@ -90,6 +90,10 @@ Using `CarAppService` (`NavigationTemplate` + `SurfaceCallback` + `VirtualDispla
   - Responsive 2D **Exclude Object** dialog (side-by-side map + object list on wide screens, compact preview on narrow split-screen).
   - Supports live WebRTC camera playback in the car and continues running reliably even when the phone screen is locked.
 
+| Android Auto – Fullscreen Mode | Android Auto – Coolwalk Split-screen |
+| :---: | :---: |
+| ![Android Auto Fullscreen Mode](images/aa-fullscreen.png) | ![Android Auto Coolwalk Split-screen](images/aa-coolwalk.png) |
+
 ### 2. Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)
 Optional mode in Android Settings that turns the **Android Auto Coolwalk** media card into a live print progress widget:
 - **Camera Snapshot (every 5 s):** displays the latest camera snapshot with a `%` progress and temperature badge (or a circular `%` gauge when camera snapshots are disabled).

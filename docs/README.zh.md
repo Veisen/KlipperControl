@@ -90,6 +90,10 @@ Android 应用（`:app`）提供**两种 Android Auto 模式**，无论是在本
   - 响应式 2D **Exclude Object** 弹窗（宽屏下地图与对象列表并排显示，窄屏分屏下紧凑显示）。
   - 支持在车机上直接播放 WebRTC 实时视频，且手机锁屏后仍可稳定运行。
 
+| Android Auto – 全屏模式 | Android Auto – Coolwalk 分屏模式 |
+| :---: | :---: |
+| ![Android Auto 全屏模式](images/aa-fullscreen.png) | ![Android Auto Coolwalk 分屏模式](images/aa-coolwalk.png) |
+
 ### 2. Coolwalk 媒体小组件 (`KlipperCarMediaService` / `CarMediaBridge`)
 可在 Android 设置中开启的可选模式，将 **Android Auto Coolwalk** 媒体卡片变成实时打印进度小组件：
 - **摄像头快照（每 5 秒刷新）：** 在卡片封面显示最新 JPEG 画面，并叠加 `%` 进度与温度徽章（关闭摄像头快照时显示圆形 `%` 进度表盘）。
