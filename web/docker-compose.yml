@@ -1,0 +1,20 @@
+services:
+  klippercontrol-web:
+    # Nahraď <github-uzivatel> svým GitHub jménem (malými písmeny)
+    image: ghcr.io/<github-uzivatel>/klippercontrol-web:latest
+    # Pro lokální build místo stahování z GitHub Container Registry odkomentuj:
+    # build:
+    #   context: ..
+    #   dockerfile: web/Dockerfile
+    container_name: klippercontrol-web
+    restart: unless-stopped
+    # Host síť zajistí přímý přístup na tiskárny v LAN (Moonraker, Shelly, MQTT, WebRTC)
+    network_mode: host
+    environment:
+      KLIPPER_WEB_PORT: "8080"
+      KLIPPER_DATA_DIR: "/data"
+      TZ: "Europe/Prague"
+    volumes:
+      # Na TrueNAS SCALE uprav levou stranu na cestu k datasetu, např.:
+      # - /mnt/tank/apps/klippercontrol/data:/data
+      - ./data:/data

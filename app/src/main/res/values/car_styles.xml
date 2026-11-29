@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="KlipperCarAppTheme">
+        <item name="carColorPrimary">#3B82F6</item>
+        <item name="carColorPrimaryDark">#1D4ED8</item>
+        <item name="carColorSecondary">#10B981</item>
+        <item name="carColorSecondaryDark">#047857</item>
+    </style>
+</resources>

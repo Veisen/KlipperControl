@@ -1,0 +1,1182 @@
+package cz.klipper.klippercontrol
+
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import android.view.ViewGroup
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import org.webrtc.SurfaceViewRenderer
+import java.util.Locale
+import kotlin.math.hypot
+import androidx.core.content.edit
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+
+val ToolColors = listOf(
+    Color(0xFFFF5252), // T0 červená
+    Color(0xFF40C4FF), // T1 modrá
+    Color(0xFF69F0AE), // T2 zelená
+    Color(0xFFFFD740)  // T3 žlutá
+)
+val BedColor = Color(0xFFE040FB) // Podložka fialová
+
+val SensorColors = listOf(
+    Color(0xFFFFAB40), // Oranžová
+    Color(0xFF18FFFF), // Tyrkysová
+    Color(0xFFEEFF41), // Limetková
+    Color(0xFFFF80AB), // Růžová
+    Color(0xFFB388FF), // Světle fialová
+    Color(0xFF64FFDA)  // Mátová
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TemperatureChartCard(state: PrinterState) {
+    val s = LocalStrings.current
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(s.tempChart, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                state.toolheads.forEachIndexed { idx, t ->
+                    LegendDot(t.label, ToolColors.getOrElse(idx) { Color.White })
+                }
+                LegendDot("Bed", BedColor)
+                state.sensors.forEachIndexed { idx, sensor ->
+                    LegendDot(sensor.label, SensorColors[idx % SensorColors.size])
+                }
+            }
+
+            val history = state.tempHistory
+            val maxTemp = remember(history) {
+                val peak = history.maxOfOrNull { sample ->
+                    maxOf(
+                        sample.bed,
+                        sample.tools.maxOrNull() ?: 0f,
+                        sample.sensors.maxOrNull() ?: 0f
+                    )
+                } ?: 100f
+                ((peak / 50f).toInt() + 1) * 50f
+            }.coerceAtLeast(100f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF121212))
+                    .padding(8.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+
+                    for (i in 0..4) {
+                        val y = h * (i / 4f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.12f),
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1f
+                        )
+                    }
+
+                    if (history.size < 2) return@Canvas
+                    val stepX = w / (history.size - 1).coerceAtLeast(1)
+
+                    fun drawCurve(color: Color, strokeWidth: Float = 4f, selector: (TempSample) -> Float) {
+                        val path = Path()
+                        history.forEachIndexed { idx, sample ->
+                            val x = idx * stepX
+                            val y = h - (selector(sample).coerceIn(0f, maxTemp) / maxTemp) * h
+                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(path, color = color, style = Stroke(width = strokeWidth))
+                    }
+
+                    // Další teplotní senzory (o něco tenčí linka, ať nepřekryjí hlavy/podložku)
+                    val sensorCount = state.sensors.size
+                    for (sIdx in 0 until sensorCount) {
+                        val color = SensorColors[sIdx % SensorColors.size]
+                        drawCurve(color, strokeWidth = 2.8f) { it.sensors.getOrElse(sIdx) { 0f } }
+                    }
+
+                    // Podložka a tiskové hlavy
+                    drawCurve(BedColor) { it.bed }
+                    val toolCount = state.toolheads.size
+                    for (tIdx in 0 until toolCount) {
+                        val color = ToolColors.getOrElse(tIdx) { Color.White }
+                        drawCurve(color) { it.tools.getOrElse(tIdx) { 0f } }
+                    }
+                }
+
+                Text(
+                    "${maxTemp.toInt()}°C",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.Gray,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+                Text(
+                    "0°C",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.Gray,
+                    modifier = Modifier.align(Alignment.BottomStart)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+fun VisualControlTab(
+    state: PrinterState,
+    moonraker: MoonrakerClient,
+    isWide: Boolean = false
+) {
+    val s = LocalStrings.current
+    var stepMm by remember { mutableFloatStateOf(10f) }
+    var extrudeMm by remember { mutableFloatStateOf(10f) }
+
+    val motionAndExtruder: @Composable () -> Unit = {
+        // Karta pohybu (D-Pad + Z sloupec)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.axisMovement, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    AssistChip(
+                        onClick = { moonraker.home() },
+                        label = { Text("${s.homed}: ${state.homedAxes.ifBlank { s.none }.uppercase()}") }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0.1f, 1f, 10f, 50f).forEach { step ->
+                        FilterChip(
+                            selected = stepMm == step,
+                            onClick = { stepMm = step },
+                            label = { Text(if (step < 1f) "$step mm" else "${step.toInt()} mm") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // X/Y kříž
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { moonraker.jog("Y", stepMm) },
+                            modifier = Modifier.size(58.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Y+") }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilledTonalButton(
+                                onClick = { moonraker.jog("X", -stepMm) },
+                                modifier = Modifier.size(58.dp),
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "X-") }
+
+                            Button(
+                                onClick = { moonraker.home("X Y") },
+                                modifier = Modifier.size(58.dp),
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Icon(Icons.Default.Home, contentDescription = "Home XY") }
+
+                            FilledTonalButton(
+                                onClick = { moonraker.jog("X", stepMm) },
+                                modifier = Modifier.size(58.dp),
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "X+") }
+                        }
+
+                        FilledTonalButton(
+                            onClick = { moonraker.jog("Y", -stepMm) },
+                            modifier = Modifier.size(58.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Y-") }
+                    }
+
+                    // Z sloupec
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { moonraker.jog("Z", stepMm, 1200) },
+                            modifier = Modifier.size(width = 76.dp, height = 58.dp)
+                        ) { Text("Z+") }
+
+                        Button(
+                            onClick = { moonraker.home("Z") },
+                            modifier = Modifier.size(width = 76.dp, height = 58.dp)
+                        ) { Text("Z ⌂") }
+
+                        FilledTonalButton(
+                            onClick = { moonraker.jog("Z", -stepMm, 1200) },
+                            modifier = Modifier.size(width = 76.dp, height = 58.dp)
+                        ) { Text("Z-") }
+                    }
+                }
+            }
+        }
+
+        // Karta Extruderu
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Extruder (${state.activeExtruder})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(5f, 10f, 25f, 50f).forEach { amt ->
+                        FilterChip(
+                            selected = extrudeMm == amt,
+                            onClick = { extrudeMm = amt },
+                            label = { Text("${amt.toInt()} mm") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { moonraker.extrude(-extrudeMm) }, modifier = Modifier.weight(1f)) {
+                        Text("Retract ${extrudeMm.toInt()} mm")
+                    }
+                    Button(onClick = { moonraker.extrude(extrudeMm) }, modifier = Modifier.weight(1f)) {
+                        Text("Extrude ${extrudeMm.toInt()} mm")
+                    }
+                }
+            }
+        }
+    }
+
+    if (isWide) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) { motionAndExtruder() }
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) { LightsAndFansSection(state, moonraker) }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            motionAndExtruder()
+            LightsAndFansSection(state, moonraker)
+        }
+    }
+}
+
+@Composable
+fun LightsAndFansSection(state: PrinterState, moonraker: MoonrakerClient) {
+    val s = LocalStrings.current
+    // Ovládání světel (LED / output_pin)
+    if (state.lights.isNotEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(s.lightsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                state.lights.forEach { light ->
+                    var sliderVal by remember(light.objectName, light.brightness) {
+                        mutableFloatStateOf(light.brightness)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(light.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("${(sliderVal * 100).toInt()} %", style = MaterialTheme.typography.labelLarge)
+                                Switch(
+                                    checked = sliderVal > 0.01f,
+                                    onCheckedChange = { on ->
+                                        val target = if (on) 1f else 0f
+                                        sliderVal = target
+                                        moonraker.setLightBrightness(light, target)
+                                    }
+                                )
+                            }
+                        }
+                        Slider(
+                            value = sliderVal,
+                            onValueChange = { sliderVal = it },
+                            onValueChangeFinished = { moonraker.setLightBrightness(light, sliderVal) },
+                            valueRange = 0f..1f
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Ovládání ventilátorů
+    if (state.fans.isNotEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(s.fansTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                state.fans.forEach { fan ->
+                    var sliderVal by remember(fan.objectName, fan.speed) { mutableFloatStateOf(fan.speed) }
+                    val rpmText = fan.rpm?.takeIf { it > 0 }?.let { " (${it.toInt()} RPM)" }.orEmpty()
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(fan.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                if (!fan.controllable) {
+                                    Text(
+                                        "AUTO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Text(
+                                "${(sliderVal * 100).toInt()} %$rpmText",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (fan.controllable) {
+                            Slider(
+                                value = sliderVal,
+                                onValueChange = { sliderVal = it },
+                                onValueChangeFinished = { moonraker.setFanSpeed(fan, sliderVal) },
+                                valueRange = 0f..1f
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { fan.speed.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class FilamentSlotInfo(
+    val material: String = "PLA",
+    val colorHex: Long = 0xFF2196F3,
+    val temp: Int = 210
+)
+
+private val MaterialPresets = listOf(
+    "PLA" to 210,
+    "PETG" to 240,
+    "ABS" to 255,
+    "ASA" to 255,
+    "TPU" to 220,
+    "PC" to 275,
+    "PA-CF" to 275
+)
+
+val FilamentPalette = listOf(
+    0xFF212121L, // Černá
+    0xFFF5F5F5L, // Bílá
+    0xFF9E9E9EL, // Šedá
+    0xFFE53935L, // Červená
+    0xFFFB8C00L, // Oranžová
+    0xFFFDD835L, // Žlutá
+    0xFF43A047L, // Zelená
+    0xFF1E88E5L, // Modrá
+    0xFF8E24AAL, // Fialová
+    0xFF6D4C41L  // Hnědá
+)
+
+fun resolveFilamentSlot(tool: ToolheadState?, localSlot: FilamentSlotInfo): FilamentSlotInfo {
+    if (tool == null) return localSlot
+    val mat = tool.filamentMaterial?.takeIf { it.isNotBlank() } ?: localSlot.material
+    val color = tool.filamentColorHex ?: localSlot.colorHex
+    val temp = when {
+        tool.filamentOfficial && tool.filamentTemp != null -> tool.filamentTemp
+        !tool.filamentMaterial.isNullOrBlank() && !tool.filamentMaterial.equals(localSlot.material, ignoreCase = true) -> {
+            tool.filamentTemp ?: (MaterialPresets.firstOrNull { it.first.equals(mat, ignoreCase = true) }?.second ?: 210)
+        }
+        localSlot.temp > 0 -> localSlot.temp
+        else -> tool.filamentTemp ?: 210
+    }
+    return FilamentSlotInfo(material = mat, colorHex = color, temp = temp)
+}
+
+@Composable
+fun FilamentHeadsTab(
+    state: PrinterState,
+    moonraker: MoonrakerClient,
+    isWide: Boolean = false
+) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("u1_filaments", Context.MODE_PRIVATE) }
+
+    var slots by remember {
+        mutableStateOf(
+            List(4) { i ->
+                FilamentSlotInfo(
+                    material = prefs.getString("mat_$i", "PLA") ?: "PLA",
+                    colorHex = prefs.getLong("col_$i", FilamentPalette[i % FilamentPalette.size]),
+                    temp = prefs.getInt("tmp_$i", 210)
+                )
+            }
+        )
+    }
+
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Horní panel
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.headsAndFilaments, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Karty pro hlavy (na šířku v mřížce 2x2, na výšku pod sebou)
+        state.toolheads.withIndex().toList().chunked(if (isWide) 2 else 1).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rowItems.forEach { (idx, tool) ->
+                    val localInfo = slots.getOrElse(idx) { FilamentSlotInfo(colorHex = FilamentPalette[idx % FilamentPalette.size]) }
+                    val info = resolveFilamentSlot(tool, localInfo)
+                    val isActive = state.activeExtruder == tool.objectName
+                    val subLabel = listOfNotNull(
+                        tool.filamentSubType?.takeIf { it.isNotBlank() },
+                        if (tool.filamentOfficial) "RFID" else null
+                    ).joinToString(" • ")
+
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { editingIndex = idx }
+                                        .padding(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(info.colorHex))
+                                    )
+                                    Column {
+                                        val titleStr = buildString {
+                                            append(tool.label)
+                                            if (isActive) append(" ★")
+                                            append("  •  ")
+                                            append(info.material)
+                                            if (subLabel.isNotBlank()) append(" ($subLabel)")
+                                        }
+                                        Text(
+                                            text = titleStr,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${tool.objectName}  •  ${String.format(Locale.US, "%.1f", tool.temp)}°C / ${tool.target.toInt()}°C (preset ${info.temp}°C)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.Gray
+                                        )
+                                    }
+                                }
+
+                                IconButton(onClick = { editingIndex = idx }) {
+                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (state.toolheads.size > 1) {
+                                    if (isActive) {
+                                        Button(
+                                            onClick = { moonraker.detachToolhead() },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
+                                        ) { Text(s.detachHead, maxLines = 1) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { moonraker.selectToolhead(tool.index) },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp)
+                                        ) { Text("${s.takeHead} ${tool.label}", maxLines = 1) }
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { moonraker.loadFilament(tool.index, info.temp) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) { Text(s.loadFilament, maxLines = 1) }
+
+                                OutlinedButton(
+                                    onClick = { moonraker.unloadFilament(tool.index, info.temp) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) { Text(s.unloadFilament, maxLines = 1) }
+                            }
+                        }
+                    }
+                }
+                if (isWide && rowItems.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    // Dialog pro úpravu materiálu, barvy a teploty
+    editingIndex?.let { idx ->
+        val editTool = state.toolheads.getOrNull(idx)
+        val localCur = slots.getOrElse(idx) { FilamentSlotInfo(colorHex = FilamentPalette[idx % FilamentPalette.size]) }
+        val current = resolveFilamentSlot(editTool, localCur)
+        val canEditPrinter = editTool?.filamentEditable != false
+        var selectedMat by remember(idx, current.material) { mutableStateOf(current.material) }
+        var selectedColor by remember(idx, current.colorHex) { mutableLongStateOf(current.colorHex) }
+        var selectedTemp by remember(idx, current.temp) { mutableIntStateOf(current.temp) }
+
+        val paletteWithCurrent = remember(current.colorHex) {
+            if (FilamentPalette.any { (it and 0xFFFFFFL) == (current.colorHex and 0xFFFFFFL) }) {
+                FilamentPalette
+            } else {
+                listOf(current.colorHex) + FilamentPalette
+            }
+        }
+        val presetsWithCurrent = remember(current.material) {
+            if (MaterialPresets.any { it.first.equals(current.material, ignoreCase = true) }) {
+                MaterialPresets
+            } else {
+                MaterialPresets + (current.material to current.temp)
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingIndex = null },
+            title = { Text("T$idx – ${s.material}" + if (editTool?.filamentOfficial == true) " (RFID)" else "") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(s.material, style = MaterialTheme.typography.labelMedium)
+                    presetsWithCurrent.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            row.forEach { (mat, presetTemp) ->
+                                FilterChip(
+                                    selected = selectedMat.equals(mat, ignoreCase = true),
+                                    enabled = canEditPrinter,
+                                    onClick = {
+                                        selectedMat = mat
+                                        selectedTemp = presetTemp
+                                    },
+                                    label = { Text(mat, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (row.size < 3) {
+                                repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+
+                    Text(s.color, style = MaterialTheme.typography.labelMedium)
+                    paletteWithCurrent.chunked(5).forEach { row ->
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            row.forEach { hex ->
+                                val isSel = (selectedColor and 0xFFFFFFL) == (hex and 0xFFFFFFL)
+                                val r = (hex shr 16) and 0xFF
+                                val g = (hex shr 8) and 0xFF
+                                val b = hex and 0xFF
+                                val isLight = (r * 299 + g * 587 + b * 114) / 1000 > 160
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .clickable(enabled = canEditPrinter) { selectedColor = hex }
+                                ) {
+                                    if (isSel) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = if (isLight) Color.Black else Color.White,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text("${s.loadTempLabel}: $selectedTemp °C", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = selectedTemp.toFloat(),
+                        onValueChange = { selectedTemp = it.toInt() },
+                        valueRange = 180f..300f
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val updated = FilamentSlotInfo(selectedMat, selectedColor, selectedTemp)
+                    slots = slots.toMutableList().also {
+                        while (it.size <= idx) it.add(FilamentSlotInfo())
+                        it[idx] = updated
+                    }
+                    prefs.edit {
+                        putString("mat_$idx", selectedMat)
+                        putLong("col_$idx", selectedColor)
+                        putInt("tmp_$idx", selectedTemp)
+                    }
+                    if (canEditPrinter) {
+                        moonraker.setFilamentConfig(idx, selectedMat, selectedColor)
+                    }
+                    editingIndex = null
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingIndex = null }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+fun ExcludeObjectDialog(
+    state: PrinterState,
+    moonraker: MoonrakerClient,
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    var selectedObjectName by remember { mutableStateOf<String?>(null) }
+    var confirmObjectName by remember { mutableStateOf<String?>(null) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val bedW = (state.bedMaxX - state.bedMinX).coerceAtLeast(10f)
+    val bedH = (state.bedMaxY - state.bedMinY).coerceAtLeast(10f)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.excludeTitle) },
+        text = {
+            if (state.excludeObjects.isEmpty()) {
+                Text(s.excludeNoObjects, style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        LegendDot(s.statusActive, Color(0xFF40C4FF))
+                        LegendDot(s.statusPrinting, Color(0xFF69F0AE))
+                        LegendDot(s.statusSelected, Color(0xFFFFD740))
+                        LegendDot(s.statusExcluded, Color(0xFFFF5252))
+                    }
+
+                    // Interaktivní 2D mapa podložky
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio((bedW / bedH).coerceIn(0.7f, 1.4f))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF141414))
+                            .onSizeChanged { canvasSize = it }
+                            .pointerInput(state.excludeObjects, canvasSize, bedW, bedH) {
+                                detectTapGestures { tapOffset ->
+                                    if (canvasSize.width == 0 || canvasSize.height == 0) return@detectTapGestures
+                                    val tapX = state.bedMinX + (tapOffset.x / canvasSize.width) * bedW
+                                    val tapY = state.bedMinY + (1f - (tapOffset.y / canvasSize.height)) * bedH
+
+                                    val hitPoly = state.excludeObjects.firstOrNull { obj ->
+                                        obj.polygon.size >= 3 && isPointInPolygon(tapX, tapY, obj.polygon)
+                                    }
+                                    val hit = hitPoly ?: state.excludeObjects
+                                        .filter { it.centerX != null && it.centerY != null }
+                                        .minByOrNull { hypot(it.centerX!! - tapX, it.centerY!! - tapY) }
+                                        ?.takeIf { hypot(it.centerX!! - tapX, it.centerY!! - tapY) <= 25f }
+
+                                    if (hit != null) {
+                                        selectedObjectName = hit.name
+                                    }
+                                }
+                            }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+
+                            fun toScreen(x: Float, y: Float): Offset {
+                                val sx = ((x - state.bedMinX) / bedW) * w
+                                val sy = h - ((y - state.bedMinY) / bedH) * h
+                                return Offset(sx, sy)
+                            }
+
+                            for (i in 1..3) {
+                                val gx = w * (i / 4f)
+                                val gy = h * (i / 4f)
+                                drawLine(Color.White.copy(alpha = 0.1f), Offset(gx, 0f), Offset(gx, h), 1f)
+                                drawLine(Color.White.copy(alpha = 0.1f), Offset(0f, gy), Offset(w, gy), 1f)
+                            }
+
+                            state.excludeObjects.forEach { obj ->
+                                val isExcluded = obj.name in state.excludedObjectNames
+                                val isSelected = obj.name == selectedObjectName
+                                val isCurrent = obj.name == state.currentObject
+
+                                val baseColor = when {
+                                    isExcluded -> Color(0xFFFF5252)
+                                    isSelected -> Color(0xFFFFD740)
+                                    isCurrent -> Color(0xFF69F0AE)
+                                    else -> Color(0xFF40C4FF)
+                                }
+
+                                if (obj.polygon.size >= 3) {
+                                    val path = Path()
+                                    obj.polygon.forEachIndexed { idx, (px, py) ->
+                                        val pt = toScreen(px, py)
+                                        if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                                    }
+                                    path.close()
+                                    drawPath(path, color = baseColor.copy(alpha = if (isExcluded) 0.18f else 0.35f))
+                                    drawPath(
+                                        path,
+                                        color = baseColor,
+                                        style = Stroke(width = if (isSelected) 5f else 2.5f)
+                                    )
+                                } else if (obj.centerX != null && obj.centerY != null) {
+                                    val c = toScreen(obj.centerX, obj.centerY)
+                                    drawCircle(baseColor.copy(alpha = 0.35f), radius = 16f, center = c)
+                                    drawCircle(baseColor, radius = 16f, center = c, style = Stroke(width = 3f))
+                                }
+
+                                if (isExcluded && obj.centerX != null && obj.centerY != null) {
+                                    val c = toScreen(obj.centerX, obj.centerY)
+                                    drawLine(Color(0xFFFF5252), Offset(c.x - 10f, c.y - 10f), Offset(c.x + 10f, c.y + 10f), 3f)
+                                    drawLine(Color(0xFFFF5252), Offset(c.x + 10f, c.y - 10f), Offset(c.x - 10f, c.y + 10f), 3f)
+                                }
+                            }
+
+                            if (state.toolheadX != null && state.toolheadY != null) {
+                                val headPos = toScreen(state.toolheadX, state.toolheadY)
+                                drawCircle(Color.White, radius = 7f, center = headPos)
+                                drawCircle(Color.Black, radius = 7f, center = headPos, style = Stroke(width = 2f))
+                            }
+                        }
+
+                        Text(
+                            "${s.frontLabel} (${bedW.toInt()}×${bedH.toInt()} mm)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                        )
+                    }
+
+                    val selectedObj = state.excludeObjects.firstOrNull { it.name == selectedObjectName }
+                    if (selectedObj != null) {
+                        val isExcluded = selectedObj.name in state.excludedObjectNames
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, Color(0xFFFFD740))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(selectedObj.name, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (isExcluded) s.statusExcluded else s.statusSelected,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.Gray
+                                    )
+                                }
+                                if (!isExcluded) {
+                                    Button(
+                                        onClick = { confirmObjectName = selectedObj.name },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                    ) { Text(s.excludeAction) }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(s.tapPartHint, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    }
+
+                    state.excludeObjects.forEach { obj ->
+                        val isExcluded = obj.name in state.excludedObjectNames
+                        val isSelected = obj.name == selectedObjectName
+                        val isCurrent = obj.name == state.currentObject
+
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedObjectName = obj.name },
+                            border = if (isSelected) BorderStroke(1.dp, Color(0xFFFFD740)) else null,
+                            colors = CardDefaults.cardColors(
+                                containerColor = when {
+                                    isExcluded -> Color(0xFF2B1B1B)
+                                    isCurrent -> Color(0xFF1B2B22)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = obj.name,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isExcluded) Color.Gray else Color.Unspecified
+                                    )
+                                    val subtitle = when {
+                                        isExcluded -> s.statusExcluded
+                                        isCurrent -> s.statusPrinting
+                                        else -> s.statusActive
+                                    }
+                                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                }
+
+                                if (isExcluded) {
+                                    Text(s.statusExcluded, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF5252))
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { confirmObjectName = obj.name },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) { Text(s.excludeAction) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        }
+    )
+
+    confirmObjectName?.let { nameToExclude ->
+        AlertDialog(
+            onDismissRequest = { confirmObjectName = null },
+            title = { Text(s.confirmExcludeTitle) },
+            text = { Text("${s.confirmExcludeMsg}\n\n'$nameToExclude'") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        moonraker.excludeObject(nameToExclude)
+                        confirmObjectName = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text(s.excludeAction) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmObjectName = null }) { Text(s.back) }
+            }
+        )
+    }
+}
+
+private fun isPointInPolygon(x: Float, y: Float, poly: List<Pair<Float, Float>>): Boolean {
+    var inside = false
+    var j = poly.lastIndex
+    for (i in poly.indices) {
+        val (xi, yi) = poly[i]
+        val (xj, yj) = poly[j]
+        val intersect = ((yi > y) != (yj > y)) &&
+                (x < (xj - xi) * (y - yi) / ((yj - yi).takeIf { it != 0f } ?: 0.0001f) + xi)
+        if (intersect) inside = !inside
+        j = i
+    }
+    return inside
+}
+
+@Composable
+fun MjpegStreamView(url: String, modifier: Modifier = Modifier) {
+    AndroidView(
+        factory = { ctx ->
+            android.webkit.WebView(ctx).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                loadDataWithBaseURL(
+                    null,
+                    "<html><body style='margin:0;padding:0;background:black;display:flex;justify-content:center;align-items:center;height:100vh;'>" +
+                            "<img src='$url' style='width:100%;height:100%;object-fit:contain;'/></body></html>",
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            }
+        },
+        update = { webView ->
+            webView.loadDataWithBaseURL(
+                null,
+                "<html><body style='margin:0;padding:0;background:black;display:flex;justify-content:center;align-items:center;height:100vh;'>" +
+                        "<img src='$url' style='width:100%;height:100%;object-fit:contain;'/></body></html>",
+                "text/html",
+                "UTF-8",
+                null
+            )
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun FullscreenCameraDialog(
+    cameraUrl: String,
+    webrtcMode: WebRtcMode,
+    isWebRtc: Boolean = true,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf(if (isWebRtc) "WebRTC..." else "MJPEG") }
+    var clientRef by remember { mutableStateOf<WebRtcClient?>(null) }
+
+    DisposableEffect(Unit) {
+        val activity = context as? Activity
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+        onDispose {
+            clientRef?.release()
+            activity?.requestedOrientation = originalOrientation
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+        SideEffect {
+            dialogWindowProvider?.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .systemBarsPadding()
+        ) {
+            if (isWebRtc) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceViewRenderer(ctx).also { renderer ->
+                            val client = WebRtcClient(ctx, renderer) { st -> status = st }
+                            clientRef = client
+                            if (cameraUrl.isNotBlank()) {
+                                client.start(cameraUrl, webrtcMode)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                MjpegStreamView(url = cameraUrl, modifier = Modifier.fillMaxSize())
+            }
+
+            Text(
+                text = status,
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+            )
+
+            FilledTonalIconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+            ) {
+                Icon(Icons.Default.Close, contentDescription = null)
+            }
+        }
+    }
+}
+
+fun loadFilamentSlots(context: Context): List<FilamentSlotInfo> {
+    val prefs = context.getSharedPreferences("u1_filaments", Context.MODE_PRIVATE)
+    return List(4) { i ->
+        FilamentSlotInfo(
+            material = prefs.getString("mat_$i", "PLA") ?: "PLA",
+            colorHex = prefs.getLong("col_$i", FilamentPalette[i % FilamentPalette.size]),
+            temp = prefs.getInt("tmp_$i", 210)
+        )
+    }
+}
+
+@Composable
+fun SensorsAndFansSection(state: PrinterState, moonraker: MoonrakerClient) {
+    // Další teploty (komora, motory, MCU, host...)
+    val s = LocalStrings.current
+    if (state.sensors.isNotEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(s.otherTempsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                state.sensors.withIndex().toList().chunked(2).forEach { rowSensors ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowSensors.forEach { (idx, sensor) ->
+                            val dotColor = SensorColors[idx % SensorColors.size]
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF1A1A1A))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        sensor.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.LightGray,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    String.format(Locale.US,"%.1f °C", sensor.temp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (rowSensors.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}

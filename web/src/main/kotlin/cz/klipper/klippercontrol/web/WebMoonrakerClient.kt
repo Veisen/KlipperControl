@@ -1,0 +1,1818 @@
+package cz.klipper.klippercontrol.web
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.Collections
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+
+data class ToolheadState(
+    val index: Int,
+    val objectName: String,
+    val label: String,
+    val temp: Double = 0.0,
+    val target: Double = 0.0,
+    val pressureAdvance: Double = 0.0,
+    val smoothTime: Double = 0.04,
+    val filamentMaterial: String? = null,
+    val filamentSubType: String? = null,
+    val filamentVendor: String? = null,
+    val filamentColorHex: Long? = null,
+    val filamentTemp: Int? = null,
+    val filamentLoaded: Boolean? = null,
+    val filamentOfficial: Boolean = false,
+    val filamentEditable: Boolean = true
+)
+
+data class SensorState(
+    val objectName: String,
+    val label: String,
+    val temp: Double = 0.0
+)
+
+data class FanState(
+    val objectName: String,
+    val label: String,
+    val speed: Float = 0f,
+    val isGeneric: Boolean = false,
+    val controllable: Boolean = true,
+    val rpm: Double? = null
+)
+
+data class LightState(
+    val objectName: String,
+    val label: String,
+    val brightness: Float = 0f,
+    val isOutputPin: Boolean = true
+)
+
+data class WebcamInfo(
+    val name: String,
+    val streamUrl: String,
+    val service: String,
+    val snapshotUrl: String = ""
+) {
+    val isRemoteScreen: Boolean
+        get() {
+            val n = name.trim().lowercase()
+            val svc = service.trim().lowercase()
+            val u = streamUrl.trim().lowercase()
+            val snap = snapshotUrl.trim().lowercase()
+            return n == "gui" ||
+                n.startsWith("gui ") ||
+                n.endsWith(" gui") ||
+                n.contains("screen") ||
+                n == "display" ||
+                svc.contains("iframe") ||
+                svc.contains("webpage") ||
+                svc == "web" ||
+                u.contains("/screen") ||
+                u.endsWith("/gui") ||
+                snap.contains("/screen")
+        }
+
+    val isWebRtc: Boolean
+        get() = service.contains("webrtc", ignoreCase = true) || streamUrl.contains("webrtc", ignoreCase = true)
+
+    val webrtcMode: WebRtcMode
+        get() = if (service.contains("go2rtc", ignoreCase = true) ||
+            service.contains("mediamtx", ignoreCase = true) ||
+            streamUrl.contains("whep", ignoreCase = true)
+        ) {
+            WebRtcMode.WHEP
+        } else {
+            WebRtcMode.CAMERA_STREAMER
+        }
+}
+
+data class ExcludeObjectItem(
+    val name: String,
+    val centerX: Float? = null,
+    val centerY: Float? = null,
+    val polygon: List<Pair<Float, Float>> = emptyList()
+)
+
+data class TempSample(
+    val bed: Float,
+    val tools: List<Float>,
+    val sensors: List<Float> = emptyList()
+)
+
+data class ConsoleEntry(
+    val text: String,
+    val isCommand: Boolean = false
+)
+
+data class RemoteFileItem(
+    val path: String,
+    val size: Long,
+    val modified: Double
+)
+
+data class PrintHistoryItem(
+    val jobId: String,
+    val filename: String,
+    val status: String,
+    val startTimeSec: Long,
+    val endTimeSec: Long,
+    val printDurationSec: Double,
+    val totalDurationSec: Double,
+    val filamentUsedMm: Double
+)
+
+data class PrintHistoryTotals(
+    val totalJobs: Int,
+    val totalTimeSec: Double,
+    val totalPrintTimeSec: Double,
+    val totalFilamentMm: Double
+)
+
+data class PrinterState(
+    val connected: Boolean = false,
+    val statusText: String = "Odpojeno",
+    val hasExtendedFw: Boolean = false,
+    val activeExtruder: String = "extruder",
+    val homedAxes: String = "",
+    val bedMinX: Float = 0f,
+    val printMessage: String = "",
+    val bedMinY: Float = 0f,
+    val bedMaxX: Float = 270f,
+    val bedMaxY: Float = 270f,
+    val toolheadX: Float? = null,
+    val toolheadY: Float? = null,
+    val toolheadZ: Float? = null,
+    val bedTemp: Double = 0.0,
+    val bedTarget: Double = 0.0,
+    val printState: String = "standby",
+    val filename: String = "",
+    val progress: Float = 0f,
+    val toolheads: List<ToolheadState> = listOf(ToolheadState(0, "extruder", "T0")),
+    val sensors: List<SensorState> = emptyList(),
+    val fans: List<FanState> = emptyList(),
+    val webcams: List<WebcamInfo> = emptyList(),
+    val aceUnits: List<String> = emptyList(),
+    val macros: List<String> = emptyList(),
+    val consoleLog: List<ConsoleEntry> = emptyList(),
+    val excludeObjects: List<ExcludeObjectItem> = emptyList(),
+    val excludedObjectNames: Set<String> = emptySet(),
+    val currentObject: String? = null,
+    val tempHistory: List<TempSample> = emptyList(),
+    val lights: List<LightState> = emptyList(),
+    val printDurationSec: Double = 0.0,
+    val estimatedTimeSec: Double = 0.0,
+    val filamentUsedMm: Double = 0.0,
+    val currentLayer: Int = 0,
+    val totalLayers: Int = 0,
+    val zOffset: Double = 0.0,
+    val speedFactor: Int = 100,
+    val extrudeFactor: Int = 100,
+    val liveVelocity: Double = 0.0,
+    val liveExtruderVelocity: Double = 0.0,
+    val requestedSpeed: Double = 0.0,
+    val maxVelocity: Double = 0.0,
+    val maxAccel: Double = 0.0,
+    val minCruiseRatio: Double? = null,
+    val maxAccelToDecel: Double? = null,
+    val squareCornerVelocity: Double = 0.0,
+    val pressureAdvance: Double = 0.0,
+    val smoothTime: Double = 0.04,
+    val hasFirmwareRetraction: Boolean = false,
+    val retractLength: Double = 0.0,
+    val retractSpeed: Double = 0.0,
+    val unretractExtraLength: Double = 0.0,
+    val unretractSpeed: Double = 0.0,
+    val klippyState: String = "ready",
+    val klippyMessage: String = "",
+    val supportsPrinterFilamentConfig: Boolean = false
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("connected", connected)
+        put("statusText", statusText)
+        put("hasExtendedFw", hasExtendedFw)
+        put("activeExtruder", activeExtruder)
+        put("homedAxes", homedAxes)
+        put("bedMinX", bedMinX)
+        put("bedMinY", bedMinY)
+        put("bedMaxX", bedMaxX)
+        put("bedMaxY", bedMaxY)
+        put("toolheadX", toolheadX ?: JSONObject.NULL)
+        put("toolheadY", toolheadY ?: JSONObject.NULL)
+        put("toolheadZ", toolheadZ ?: JSONObject.NULL)
+        put("bedTemp", bedTemp)
+        put("bedTarget", bedTarget)
+        put("printState", printState)
+        put("printMessage", printMessage)
+        put("filename", filename)
+        put("progress", progress)
+        put("printDurationSec", printDurationSec)
+        put("estimatedTimeSec", estimatedTimeSec)
+        put("filamentUsedMm", filamentUsedMm)
+        put("currentLayer", currentLayer)
+        put("totalLayers", totalLayers)
+        put("zOffset", zOffset)
+        put("speedFactor", speedFactor)
+        put("extrudeFactor", extrudeFactor)
+        put("liveVelocity", liveVelocity)
+        put("liveExtruderVelocity", liveExtruderVelocity)
+        put("requestedSpeed", requestedSpeed)
+        put("maxVelocity", maxVelocity)
+        put("maxAccel", maxAccel)
+        put("minCruiseRatio", minCruiseRatio ?: JSONObject.NULL)
+        put("maxAccelToDecel", maxAccelToDecel ?: JSONObject.NULL)
+        put("squareCornerVelocity", squareCornerVelocity)
+        put("pressureAdvance", pressureAdvance)
+        put("smoothTime", smoothTime)
+        put("hasFirmwareRetraction", hasFirmwareRetraction)
+        put("retractLength", retractLength)
+        put("retractSpeed", retractSpeed)
+        put("unretractExtraLength", unretractExtraLength)
+        put("unretractSpeed", unretractSpeed)
+        put("klippyState", klippyState)
+        put("klippyMessage", klippyMessage)
+        put("currentObject", currentObject ?: JSONObject.NULL)
+        put("supportsPrinterFilamentConfig", supportsPrinterFilamentConfig)
+
+        put("toolheads", JSONArray().apply {
+            toolheads.forEach { t ->
+                put(JSONObject().apply {
+                    put("index", t.index)
+                    put("objectName", t.objectName)
+                    put("label", t.label)
+                    put("temp", t.temp)
+                    put("target", t.target)
+                    put("pressureAdvance", t.pressureAdvance)
+                    put("smoothTime", t.smoothTime)
+                    if (t.filamentMaterial != null) put("filamentMaterial", t.filamentMaterial)
+                    if (t.filamentSubType != null) put("filamentSubType", t.filamentSubType)
+                    if (t.filamentVendor != null) put("filamentVendor", t.filamentVendor)
+                    if (t.filamentColorHex != null) {
+                        put("filamentColorHex", t.filamentColorHex)
+                        put("filamentColorCss", String.format("#%06X", (t.filamentColorHex and 0xFFFFFFL)))
+                    }
+                    if (t.filamentTemp != null) put("filamentTemp", t.filamentTemp)
+                    if (t.filamentLoaded != null) put("filamentLoaded", t.filamentLoaded)
+                    put("filamentOfficial", t.filamentOfficial)
+                    put("filamentEditable", t.filamentEditable)
+                })
+            }
+        })
+        put("sensors", JSONArray().apply {
+            sensors.forEach { s ->
+                put(JSONObject().apply {
+                    put("objectName", s.objectName)
+                    put("label", s.label)
+                    put("temp", s.temp)
+                })
+            }
+        })
+        put("fans", JSONArray().apply {
+            fans.forEach { f ->
+                put(JSONObject().apply {
+                    put("objectName", f.objectName)
+                    put("label", f.label)
+                    put("speed", f.speed)
+                    put("rpm", f.rpm ?: JSONObject.NULL)
+                    put("isGeneric", f.isGeneric)
+                    put("controllable", f.controllable)
+                })
+            }
+        })
+        put("lights", JSONArray().apply {
+            lights.forEach { l ->
+                put(JSONObject().apply {
+                    put("objectName", l.objectName)
+                    put("label", l.label)
+                    put("brightness", l.brightness)
+                    put("isOutputPin", l.isOutputPin)
+                })
+            }
+        })
+        put("webcams", JSONArray().apply {
+            webcams.forEach { w ->
+                put(JSONObject().apply {
+                    put("name", w.name)
+                    put("streamUrl", w.streamUrl)
+                    put("service", w.service)
+                    put("snapshotUrl", w.snapshotUrl)
+                    put("isRemoteScreen", w.isRemoteScreen)
+                    put("isWebRtc", w.isWebRtc)
+                    put("webrtcMode", w.webrtcMode.name)
+                })
+            }
+        })
+        put("aceUnits", JSONArray(aceUnits))
+        put("macros", JSONArray(macros))
+        put("consoleLog", JSONArray().apply {
+            consoleLog.forEach { c ->
+                put(JSONObject().apply {
+                    put("text", c.text)
+                    put("isCommand", c.isCommand)
+                })
+            }
+        })
+        put("excludeObjects", JSONArray().apply {
+            excludeObjects.forEach { o ->
+                put(JSONObject().apply {
+                    put("name", o.name)
+                    put("centerX", o.centerX ?: JSONObject.NULL)
+                    put("centerY", o.centerY ?: JSONObject.NULL)
+                    put("polygon", JSONArray().apply {
+                        o.polygon.forEach { (x, y) -> put(JSONArray().put(x).put(y)) }
+                    })
+                })
+            }
+        })
+        put("excludedObjectNames", JSONArray(excludedObjectNames.toList()))
+        put("tempHistory", JSONArray().apply {
+            tempHistory.forEach { sample ->
+                put(JSONObject().apply {
+                    put("bed", sample.bed)
+                    put("tools", JSONArray(sample.tools))
+                    put("sensors", JSONArray(sample.sensors))
+                })
+            }
+        })
+    }
+}
+
+class WebMoonrakerClient {
+    @Volatile private var remoteToken: String = ""
+
+    fun setRemoteToken(token: String) {
+        remoteToken = token.trim()
+    }
+
+    fun currentAuthHeader(): String {
+        val token = remoteToken
+        if (!isHttps || token.isBlank()) return ""
+        return if (token.startsWith("Bearer ", true) || token.startsWith("Basic ", true)) {
+            token
+        } else {
+            "Bearer $token"
+        }
+    }
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val token = remoteToken
+            if (isHttps && token.isNotBlank()) {
+                val value = if (token.startsWith("Bearer ", true) || token.startsWith("Basic ", true)) {
+                    token
+                } else {
+                    "Bearer $token"
+                }
+                chain.proceed(req.newBuilder().header("Authorization", value).build())
+            } else {
+                chain.proceed(req)
+            }
+        }
+        .pingInterval(15, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val wsClient: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val token = remoteToken
+            if (isHttps && token.isNotBlank()) {
+                val value = if (token.startsWith("Bearer ", true) || token.startsWith("Basic ", true)) {
+                    token
+                } else {
+                    "Bearer $token"
+                }
+                chain.proceed(req.newBuilder().header("Authorization", value).build())
+            } else {
+                chain.proceed(req)
+            }
+        }
+        .pingInterval(15, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val _state = MutableStateFlow(PrinterState())
+    val state: StateFlow<PrinterState> = _state.asStateFlow()
+
+    private var webSocket: WebSocket? = null
+    private var currentHost: String = ""
+    @Volatile private var isHttps: Boolean = false
+    private val reqCounter = AtomicInteger(1)
+    private var listObjectsReqId = -1
+    private var tempStoreReqId = -1
+    private var webcamsReqId = -1
+    private var laneDataReqId = -1
+    private var lastSampleTimeMs = 0L
+    private var afcLaneNames: List<String> = emptyList()
+    private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
+
+    private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor()
+    private var reconnectFuture: ScheduledFuture<*>? = null
+    @Volatile private var shouldReconnect = false
+    @Volatile private var lastHostAndPort: String = ""
+
+    fun baseHttpUrl(): String {
+        val clean = lastHostAndPort
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("wss://")
+            .removePrefix("ws://")
+            .trimEnd('/')
+        if (clean.isBlank()) return ""
+        val scheme = if (isHttps) "https" else "http"
+        return "$scheme://$clean"
+    }
+
+    private fun encodeFilePath(path: String): String {
+        return path.split("/").joinToString("/") { segment ->
+            URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        }
+    }
+
+    fun clearConsole() {
+        _state.update { it.copy(consoleLog = emptyList()) }
+    }
+
+    private fun appendConsole(text: String, isCommand: Boolean = false) {
+        if (text.isBlank()) return
+        _state.update { st ->
+            st.copy(consoleLog = (st.consoleLog + ConsoleEntry(text, isCommand)).takeLast(200))
+        }
+    }
+
+    fun startPrint(filename: String) {
+        sendRpc("printer.print.start", JSONObject().put("filename", filename))
+    }
+
+    suspend fun listFiles(root: String): Pair<List<RemoteFileItem>, String?> =
+        suspendCancellableCoroutine { cont ->
+            if (lastHostAndPort.isBlank()) {
+                cont.resume(emptyList<RemoteFileItem>() to "Není připojeno")
+                return@suspendCancellableCoroutine
+            }
+            val req = Request.Builder()
+                .url("${baseHttpUrl()}/server/files/list?root=$root")
+                .get()
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(emptyList<RemoteFileItem>() to (e.message ?: "Chyba sítě"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (!res.isSuccessful) {
+                            if (cont.isActive) cont.resume(emptyList<RemoteFileItem>() to "HTTP ${res.code}")
+                            return
+                        }
+                        try {
+                            val body = res.body.string()
+                            val arr = JSONObject(body).optJSONArray("result")
+                            val items = mutableListOf<RemoteFileItem>()
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    items.add(
+                                        RemoteFileItem(
+                                            path = o.optString("path", ""),
+                                            size = o.optLong("size", 0L),
+                                            modified = o.optDouble("modified", 0.0)
+                                        )
+                                    )
+                                }
+                            }
+                            items.sortByDescending { it.modified }
+                            if (cont.isActive) cont.resume(items to null)
+                        } catch (e: Exception) {
+                            if (cont.isActive) cont.resume(emptyList<RemoteFileItem>() to e.message)
+                        }
+                    }
+                }
+            })
+        }
+
+    suspend fun downloadFileBytes(root: String, path: String): Pair<ByteArray?, String?> =
+        suspendCancellableCoroutine { cont ->
+            val base = baseHttpUrl()
+            if (base.isBlank()) {
+                cont.resume(null to "Není připojeno")
+                return@suspendCancellableCoroutine
+            }
+            val req = Request.Builder()
+                .url("$base/server/files/$root/${encodeFilePath(path)}")
+                .get()
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null to (e.message ?: "Chyba stahování"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (!res.isSuccessful) {
+                            if (cont.isActive) cont.resume(null to "HTTP ${res.code}")
+                            return
+                        }
+                        val bytes = res.body.bytes()
+                        if (cont.isActive) cont.resume(bytes to null)
+                    }
+                }
+            })
+        }
+
+    suspend fun fetchPrintHistory(limit: Int = 50): Triple<List<PrintHistoryItem>, PrintHistoryTotals?, String?> =
+        suspendCancellableCoroutine { cont ->
+            val base = baseHttpUrl()
+            if (base.isBlank()) {
+                cont.resume(Triple(emptyList(), null, "Není připojeno"))
+                return@suspendCancellableCoroutine
+            }
+            val listReq = Request.Builder()
+                .url("$base/server/history/list?limit=$limit&order=desc")
+                .get()
+                .build()
+            val call = httpClient.newCall(listReq)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(Triple(emptyList(), null, e.message ?: "Chyba sítě"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val jobs = mutableListOf<PrintHistoryItem>()
+                    val errorMsg = response.use { res ->
+                        if (!res.isSuccessful) return@use "HTTP ${res.code}"
+                        try {
+                            val arr = JSONObject(res.body.string())
+                                .optJSONObject("result")
+                                ?.optJSONArray("jobs")
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val j = arr.optJSONObject(i) ?: continue
+                                    jobs.add(
+                                        PrintHistoryItem(
+                                            jobId = j.optString("job_id", "$i"),
+                                            filename = j.optString("filename", ""),
+                                            status = j.optString("status", ""),
+                                            startTimeSec = j.optDouble("start_time", 0.0).toLong(),
+                                            endTimeSec = j.optDouble("end_time", 0.0).toLong(),
+                                            printDurationSec = j.optDouble("print_duration", 0.0),
+                                            totalDurationSec = j.optDouble("total_duration", 0.0),
+                                            filamentUsedMm = j.optDouble("filament_used", 0.0)
+                                        )
+                                    )
+                                }
+                            }
+                            null
+                        } catch (e: Exception) {
+                            e.message
+                        }
+                    }
+                    if (errorMsg != null) {
+                        if (cont.isActive) cont.resume(Triple(emptyList(), null, errorMsg))
+                        return
+                    }
+                    val totalsReq = Request.Builder().url("$base/server/history/totals").get().build()
+                    httpClient.newCall(totalsReq).enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (cont.isActive) cont.resume(Triple(jobs, null, null))
+                        }
+
+                        override fun onResponse(call: Call, resp: Response) {
+                            val totals = resp.use { r ->
+                                if (!r.isSuccessful) return@use null
+                                try {
+                                    val jt = JSONObject(r.body.string())
+                                        .optJSONObject("result")
+                                        ?.optJSONObject("job_totals") ?: return@use null
+                                    PrintHistoryTotals(
+                                        totalJobs = jt.optInt("total_jobs", 0),
+                                        totalTimeSec = jt.optDouble("total_time", 0.0),
+                                        totalPrintTimeSec = jt.optDouble("total_print_time", 0.0),
+                                        totalFilamentMm = jt.optDouble("total_filament_used", 0.0)
+                                    )
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                            if (cont.isActive) cont.resume(Triple(jobs, totals, null))
+                        }
+                    })
+                }
+            })
+        }
+
+    suspend fun uploadFileBytes(
+        root: String,
+        path: String,
+        bytes: ByteArray,
+        startPrint: Boolean = false
+    ): Pair<Boolean, String?> = suspendCancellableCoroutine { cont ->
+        val fileName = path.substringAfterLast("/")
+        val dirPath = if (path.contains("/")) path.substringBeforeLast("/") else ""
+
+        val bodyBuilder = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("root", root)
+            .addFormDataPart(
+                "file",
+                fileName,
+                bytes.toRequestBody("application/octet-stream".toMediaType())
+            )
+        if (dirPath.isNotBlank()) bodyBuilder.addFormDataPart("path", dirPath)
+        if (startPrint && root == "gcodes") bodyBuilder.addFormDataPart("print", "true")
+
+        val req = Request.Builder()
+            .url("${baseHttpUrl()}/server/files/upload")
+            .post(bodyBuilder.build())
+            .build()
+        val call = httpClient.newCall(req)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resume(false to (e.message ?: "Chyba nahrávání"))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (cont.isActive) cont.resume(res.isSuccessful to if (res.isSuccessful) null else "HTTP ${res.code}")
+                }
+            }
+        })
+    }
+
+    suspend fun deleteFile(root: String, path: String): Pair<Boolean, String?> =
+        suspendCancellableCoroutine { cont ->
+            val req = Request.Builder()
+                .url("${baseHttpUrl()}/server/files/$root/${encodeFilePath(path)}")
+                .delete()
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(false to (e.message ?: "Chyba mazání"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (cont.isActive) cont.resume(res.isSuccessful to if (res.isSuccessful) null else "HTTP ${res.code}")
+                    }
+                }
+            })
+        }
+
+    suspend fun moveFile(source: String, dest: String): Pair<Boolean, String?> =
+        suspendCancellableCoroutine { cont ->
+            val base = baseHttpUrl()
+            if (base.isBlank()) {
+                cont.resume(false to "Není připojeno")
+                return@suspendCancellableCoroutine
+            }
+            val payload = JSONObject().put("source", source).put("dest", dest)
+            val req = Request.Builder()
+                .url("$base/server/files/move")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(false to (e.message ?: "Chyba přesunu"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (cont.isActive) cont.resume(res.isSuccessful to if (res.isSuccessful) null else "HTTP ${res.code}")
+                    }
+                }
+            })
+        }
+
+    private val thumbCache: MutableMap<String, ByteArray> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, ByteArray>(80, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 80
+        }
+    )
+
+    suspend fun fetchGcodeThumbnailBytes(path: String): ByteArray? = suspendCancellableCoroutine { cont ->
+        thumbCache[path]?.let { cached ->
+            cont.resume(cached)
+            return@suspendCancellableCoroutine
+        }
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val metaReq = Request.Builder()
+            .url("$base/server/files/metadata?filename=${encodeFilePath(path)}")
+            .get()
+            .build()
+        val call = httpClient.newCall(metaReq)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resume(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val relPath = response.use { res ->
+                    if (!res.isSuccessful) return@use null
+                    try {
+                        val thumbs = JSONObject(res.body.string())
+                            .optJSONObject("result")
+                            ?.optJSONArray("thumbnails") ?: return@use null
+                        var bestPath: String? = null
+                        var bestWidth = -1
+                        for (i in 0 until thumbs.length()) {
+                            val t = thumbs.optJSONObject(i) ?: continue
+                            val w = t.optInt("width", 0)
+                            val p = t.optString("relative_path", "")
+                            if (p.isNotBlank() && w > bestWidth) {
+                                bestWidth = w
+                                bestPath = p
+                            }
+                        }
+                        bestPath
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (relPath.isNullOrBlank()) {
+                    if (cont.isActive) cont.resume(null)
+                    return
+                }
+                val dir = if (path.contains("/")) path.substringBeforeLast("/") + "/" else ""
+                val fullThumbPath = "$dir$relPath"
+                val imgReq = Request.Builder()
+                    .url("$base/server/files/gcodes/${encodeFilePath(fullThumbPath)}")
+                    .get()
+                    .build()
+                httpClient.newCall(imgReq).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val bytes = response.use { r -> if (r.isSuccessful) r.body.bytes() else null }
+                        if (bytes != null && bytes.isNotEmpty()) thumbCache[path] = bytes
+                        if (cont.isActive) cont.resume(bytes)
+                    }
+                })
+            }
+        })
+    }
+
+    suspend fun fetchFileMetadataJson(path: String): JSONObject? = suspendCancellableCoroutine { cont ->
+        val base = baseHttpUrl()
+        if (base.isBlank() || path.isBlank()) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val req = Request.Builder()
+            .url("$base/server/files/metadata?filename=${encodeFilePath(path)}")
+            .get()
+            .build()
+        val call = httpClient.newCall(req)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resume(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val resObj = response.use { r ->
+                    if (!r.isSuccessful) return@use null
+                    runCatching { JSONObject(r.body.string()).optJSONObject("result") }.getOrNull()
+                }
+                if (cont.isActive) cont.resume(resObj)
+            }
+        })
+    }
+
+    fun setLightBrightness(light: LightState, brightness0to1: Float) {
+        val v = brightness0to1.coerceIn(0f, 1f)
+        val formatted = String.format(Locale.US, "%.2f", v)
+        if (light.isOutputPin) {
+            val pinName = light.objectName.removePrefix("output_pin ")
+            sendGcode("SET_PIN PIN=$pinName VALUE=$formatted")
+        } else {
+            val ledName = light.objectName.substringAfter(" ")
+            sendGcode("SET_LED LED=$ledName RED=$formatted GREEN=$formatted BLUE=$formatted WHITE=$formatted")
+        }
+    }
+
+    fun connect(endpoint: String) {
+        reconnectFuture?.cancel(false)
+        shouldReconnect = true
+        val isSameHost = (endpoint == lastHostAndPort)
+        lastHostAndPort = endpoint
+
+        webSocket?.close(1000, "Reconnect")
+        webSocket = null
+
+        isHttps = endpoint.startsWith("https://", ignoreCase = true) ||
+            endpoint.startsWith("wss://", ignoreCase = true)
+
+        val clean = endpoint
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("wss://")
+            .removePrefix("ws://")
+            .trimEnd('/')
+
+        currentHost = clean.substringBefore("/").substringBefore(":")
+        val wsScheme = if (isHttps) "wss" else "ws"
+        val wsUrl = "$wsScheme://$clean/websocket"
+
+        if (isSameHost) {
+            _state.update { it.copy(connected = false, statusText = "Připojuji k $clean...") }
+        } else {
+            _state.value = PrinterState(connected = false, statusText = "Připojuji k $clean...")
+        }
+        checkExtendedFw(clean)
+
+        val request = Request.Builder().url(wsUrl).build()
+        webSocket = wsClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== this@WebMoonrakerClient.webSocket) return
+                reconnectFuture?.cancel(false)
+                _state.update { it.copy(connected = true, statusText = "Připojeno ($clean)") }
+                laneDataTemps.clear()
+                afcLaneNames = emptyList()
+                listObjectsReqId = sendRpc("printer.objects.list")
+                webcamsReqId = sendRpc("server.webcams.list")
+                laneDataReqId = sendRpc("server.database.get_item", JSONObject().put("namespace", "lane_data"))
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== this@WebMoonrakerClient.webSocket) return
+                handleMessage(text)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== this@WebMoonrakerClient.webSocket) return
+                _state.update { it.copy(connected = false, statusText = "Odpojeno – zkouším znovu za 3 s...") }
+                scheduleReconnect()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== this@WebMoonrakerClient.webSocket) return
+                _state.update { it.copy(connected = false, statusText = "Odpojeno – zkouším znovu za 3 s...") }
+                scheduleReconnect()
+            }
+        })
+    }
+
+    private fun scheduleReconnect() {
+        if (!shouldReconnect || lastHostAndPort.isBlank()) return
+        reconnectFuture?.cancel(false)
+        reconnectFuture = reconnectExecutor.schedule({
+            if (shouldReconnect && lastHostAndPort.isNotBlank()) {
+                connect(lastHostAndPort)
+            }
+        }, 3, TimeUnit.SECONDS)
+    }
+
+    fun disconnect() {
+        shouldReconnect = false
+        reconnectFuture?.cancel(false)
+        lastHostAndPort = ""
+        webSocket?.close(1000, "Client disconnect")
+        webSocket = null
+        _state.value = PrinterState(connected = false, statusText = "Odpojeno")
+    }
+
+    private fun checkExtendedFw(cleanEndpoint: String) {
+        if (cleanEndpoint.isBlank()) return
+        val url = if (isHttps) {
+            "https://$cleanEndpoint/firmware-config/"
+        } else {
+            "http://${cleanEndpoint.substringBefore(":")}/firmware-config/"
+        }
+        val req = Request.Builder().url(url).head().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                _state.update { it.copy(hasExtendedFw = false) }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val exists = response.isSuccessful
+                response.close()
+                _state.update { it.copy(hasExtendedFw = exists) }
+            }
+        })
+    }
+
+    private fun sendRpc(method: String, params: JSONObject? = null): Int {
+        val id = reqCounter.getAndIncrement()
+        val payload = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("method", method)
+            put("id", id)
+            if (params != null) put("params", params)
+        }
+        webSocket?.send(payload.toString())
+        return id
+    }
+
+    fun sendGcode(script: String) {
+        appendConsole("> $script", isCommand = true)
+        sendRpc("printer.gcode.script", JSONObject().put("script", script))
+    }
+
+    fun setToolheadTemp(objectName: String, temp: Int) =
+        sendGcode("SET_HEATER_TEMPERATURE HEATER=$objectName TARGET=$temp")
+
+    fun setBedTemp(temp: Int) =
+        sendGcode("SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=$temp")
+
+    fun cooldownAll() = sendGcode("TURN_OFF_HEATERS")
+    fun selectToolhead(index: Int) = sendGcode("T$index")
+    fun detachToolhead() = sendGcode("PARK_EXTRUDER")
+    fun loadFilament(index: Int, temp: Int) = sendGcode("T$index\nM109 S$temp\nM83\nG1 E60 F300")
+    fun unloadFilament(index: Int, temp: Int) = sendGcode("T$index\nM109 S$temp\nM83\nG1 E-60 F300")
+
+    fun setFilamentConfig(index: Int, material: String, colorHex: Long, subType: String = "") {
+        if (!_state.value.supportsPrinterFilamentConfig) return
+        val tool = _state.value.toolheads.getOrNull(index)
+        if (tool != null && !tool.filamentEditable) return
+        val laneName = afcLaneNames.firstOrNull { it.endsWith("E$index", ignoreCase = true) }
+            ?.removePrefix("AFC_lane ")
+            ?: "E$index"
+        val cleanMat = material.trim().replace("'", "").replace("\n", " ")
+        val cleanSub = subType.trim().replace("'", "").replace("\n", " ")
+        val rgba = String.format(Locale.US, "%06XFF", (colorHex and 0xFFFFFFL))
+        val cmds = buildList {
+            if (cleanMat.isNotBlank() && !cleanMat.contains(" ")) {
+                val subPart = if (cleanSub.isNotBlank() && !cleanSub.contains(" ")) " SUBTYPE=$cleanSub" else ""
+                add("SET_MATERIAL LANE=$laneName MATERIAL=$cleanMat$subPart")
+            }
+            add("SET_COLOR LANE=$laneName COLOR=$rgba")
+        }
+        if (cmds.isNotEmpty()) {
+            sendGcode(cmds.joinToString("\n"))
+        }
+    }
+
+    fun setFanSpeed(fan: FanState, speed0to1: Float) {
+        if (!fan.controllable) return
+        val clamped = speed0to1.coerceIn(0f, 1f)
+        if (fan.isGeneric) {
+            val fanName = fan.objectName.removePrefix("fan_generic ")
+            sendGcode("SET_FAN_SPEED FAN=$fanName SPEED=${String.format(Locale.US, "%.2f", clamped)}")
+        } else {
+            val pwm = (clamped * 255f).toInt()
+            sendGcode("M106 S$pwm")
+        }
+    }
+
+    fun home(axes: String = "") = sendGcode(if (axes.isBlank()) "G28" else "G28 $axes")
+    fun jog(axis: String, dist: Float, feedrate: Int = 6000) =
+        sendGcode("G91\nG1 $axis${String.format(Locale.US, "%.2f", dist)} F$feedrate\nG90")
+
+    fun extrude(dist: Float, feedrate: Int = 300) =
+        sendGcode("M83\nG1 E${String.format(Locale.US, "%.1f", dist)} F$feedrate")
+
+    fun pausePrint() = sendRpc("printer.print.pause")
+    fun resumePrint() = sendRpc("printer.print.resume")
+    fun cancelPrint() = sendRpc("printer.print.cancel")
+    fun emergencyStop() = sendRpc("printer.emergency_stop")
+    fun excludeObject(name: String) = sendGcode("EXCLUDE_OBJECT NAME=$name")
+    fun restartKlipper() = sendRpc("printer.restart")
+    fun firmwareRestart() = sendRpc("printer.firmware_restart")
+    fun rebootHost() = sendRpc("machine.reboot")
+    fun bedMeshCalibrate() = sendGcode("BED_MESH_CALIBRATE")
+    fun motorsOff() = sendGcode("M84")
+    fun saveConfig() = sendGcode("SAVE_CONFIG")
+    fun pidCalibrate(heater: String, target: Int) = sendGcode("PID_CALIBRATE HEATER=$heater TARGET=$target")
+
+    private fun subscribeObjects(
+        extruderObjects: List<String>,
+        aceObjects: List<String>,
+        sensorObjects: List<String>,
+        fanObjects: List<String>,
+        lightObjects: List<String>,
+        afcLaneObjects: List<String>,
+        hasPrintTaskConfig: Boolean,
+        hasFilamentDetect: Boolean,
+        hasMotionReport: Boolean,
+        hasFirmwareRetraction: Boolean
+    ) {
+        val objects = JSONObject().apply {
+            put(
+                "toolhead",
+                JSONArray(
+                    listOf(
+                        "extruder", "homed_axes", "axis_minimum", "axis_maximum", "position",
+                        "max_velocity", "max_accel", "minimum_cruise_ratio", "max_accel_to_decel",
+                        "square_corner_velocity"
+                    )
+                )
+            )
+            put("heater_bed", JSONArray(listOf("temperature", "target")))
+            put("display_status", JSONArray(listOf("progress")))
+            put("virtual_sdcard", JSONArray(listOf("progress")))
+            put("exclude_object", JSONArray(listOf("objects", "excluded_objects", "current_object")))
+            put("print_stats", JSONArray(listOf("state", "filename", "message", "print_duration", "filament_used", "info")))
+            put("gcode_move", JSONArray(listOf("homing_origin", "speed_factor", "extrude_factor", "speed")))
+            put("webhooks", JSONArray(listOf("state", "state_message")))
+            if (hasMotionReport) {
+                put("motion_report", JSONArray(listOf("live_velocity", "live_extruder_velocity", "live_position")))
+            }
+            if (hasFirmwareRetraction) {
+                put(
+                    "firmware_retraction",
+                    JSONArray(listOf("retract_length", "retract_speed", "unretract_extra_length", "unretract_speed"))
+                )
+            }
+            if (hasPrintTaskConfig) {
+                put(
+                    "print_task_config",
+                    JSONArray(
+                        listOf(
+                            "filament_vendor", "filament_type", "filament_sub_type",
+                            "filament_color", "filament_color_rgba",
+                            "filament_official", "filament_edit", "filament_exist"
+                        )
+                    )
+                )
+            }
+            if (hasFilamentDetect) {
+                put("filament_detect", JSONArray(listOf("info", "state")))
+            }
+            afcLaneObjects.forEach { lane ->
+                put(
+                    lane,
+                    JSONArray(listOf("lane", "extruder", "map", "material", "filament_name", "color", "load", "tool_loaded", "prep"))
+                )
+            }
+            extruderObjects.forEach { ext ->
+                put(ext, JSONArray(listOf("temperature", "target", "pressure_advance", "smooth_time")))
+            }
+            aceObjects.forEach { ace -> put(ace, JSONObject.NULL) }
+            val mergedSubFields = linkedMapOf<String, MutableSet<String>>()
+            sensorObjects.forEach { sensor ->
+                mergedSubFields.getOrPut(sensor) { linkedSetOf() }.add("temperature")
+            }
+            fanObjects.forEach { fan ->
+                mergedSubFields.getOrPut(fan) { linkedSetOf() }.addAll(listOf("speed", "rpm"))
+            }
+            mergedSubFields.forEach { (objName, fields) ->
+                put(objName, JSONArray(fields.toList()))
+            }
+            lightObjects.forEach { light ->
+                val field = if (light.startsWith("output_pin ")) "value" else "color_data"
+                put(light, JSONArray(listOf(field)))
+            }
+        }
+        sendRpc("printer.objects.subscribe", JSONObject().put("objects", objects))
+        tempStoreReqId = sendRpc("server.temperature_store")
+    }
+
+    private fun handleMessage(text: String) {
+        try {
+            val json = JSONObject(text)
+            val id = json.optInt("id", -1)
+            val method = json.optString("method", "")
+
+            if (method == "notify_gcode_response") {
+                val params = json.optJSONArray("params")
+                if (params != null) {
+                    for (i in 0 until params.length()) {
+                        appendConsole(params.optString(i, ""), isCommand = false)
+                    }
+                }
+                return
+            }
+
+            if (id == webcamsReqId && json.has("result")) {
+                val camsArr = json.getJSONObject("result").optJSONArray("webcams")
+                val cams = mutableListOf<WebcamInfo>()
+                if (camsArr != null) {
+                    for (i in 0 until camsArr.length()) {
+                        val c = camsArr.optJSONObject(i) ?: continue
+                        if (!c.optBoolean("enabled", true)) continue
+                        val name = c.optString("name", "Camera ${i + 1}")
+                        val service = c.optString("service", "")
+                        var url = c.optString("stream_url", "")
+                        if (url.startsWith("/")) {
+                            url = if (isHttps) "${baseHttpUrl()}$url" else "http://$currentHost$url"
+                        }
+                        var snapUrl = c.optString("snapshot_url", "")
+                        if (snapUrl.startsWith("/")) {
+                            snapUrl = if (isHttps) "${baseHttpUrl()}$snapUrl" else "http://$currentHost$snapUrl"
+                        }
+                        if (url.isNotBlank() || snapUrl.isNotBlank()) {
+                            cams.add(WebcamInfo(name, url, service, snapUrl))
+                        }
+                    }
+                }
+                _state.value = _state.value.copy(webcams = cams)
+                return
+            }
+
+            if (id == laneDataReqId && json.has("result")) {
+                val valueObj = json.getJSONObject("result").optJSONObject("value")
+                if (valueObj != null) {
+                    val keys = valueObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val entry = valueObj.optJSONObject(key) ?: continue
+                        val idx = key.removePrefix("T").toIntOrNull()
+                            ?: entry.optString("lane", "").toIntOrNull()
+                            ?: continue
+                        val mat = entry.optString("material", "").trim()
+                        val nozzleTemp = entry.optInt("nozzle_temp", 0)
+                        if (mat.isNotBlank() && nozzleTemp in 150..350) {
+                            laneDataTemps[idx] = mat to nozzleTemp
+                        }
+                    }
+                    _state.update { cur ->
+                        val updated = cur.toolheads.map { t ->
+                            val ld = laneDataTemps[t.index]
+                            if (ld != null && !t.filamentOfficial &&
+                                (t.filamentMaterial.isNullOrBlank() || t.filamentMaterial.equals(ld.first, ignoreCase = true))
+                            ) {
+                                t.copy(filamentTemp = ld.second)
+                            } else t
+                        }
+                        cur.copy(toolheads = updated)
+                    }
+                }
+                return
+            }
+
+            if (id == listObjectsReqId && json.has("result")) {
+                val arr = json.getJSONObject("result").optJSONArray("objects") ?: return
+                val foundExtruders = mutableListOf<String>()
+                val foundAce = mutableListOf<String>()
+                val foundMacros = mutableListOf<String>()
+                val foundSensors = mutableListOf<String>()
+                val foundFans = mutableListOf<String>()
+                val foundLights = mutableListOf<String>()
+                val foundAfcLanes = mutableListOf<String>()
+                var hasMotionReport = false
+                var hasFirmwareRetraction = false
+                var hasPrintTaskConfig = false
+                var hasFilamentDetect = false
+                var hasSetMaterialMacro = false
+                var hasSetColorMacro = false
+
+                for (i in 0 until arr.length()) {
+                    val name = arr.optString(i, "")
+                    when {
+                        name == "motion_report" -> hasMotionReport = true
+                        name == "firmware_retraction" -> hasFirmwareRetraction = true
+                        name == "print_task_config" -> hasPrintTaskConfig = true
+                        name == "filament_detect" -> hasFilamentDetect = true
+                        name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
+                        name == "extruder" || name.matches(Regex("^extruder\\d+$")) -> foundExtruders.add(name)
+                        name.startsWith("ace") -> foundAce.add(name)
+                        name.startsWith("gcode_macro ") -> {
+                            val m = name.removePrefix("gcode_macro ")
+                            if (m.equals("SET_MATERIAL", ignoreCase = true)) hasSetMaterialMacro = true
+                            if (m.equals("SET_COLOR", ignoreCase = true)) hasSetColorMacro = true
+                            if (!m.startsWith("_")) foundMacros.add(m)
+                        }
+                        name.startsWith("temperature_sensor ") -> foundSensors.add(name)
+                        name.startsWith("temperature_fan ") -> {
+                            foundSensors.add(name)
+                            foundFans.add(name)
+                        }
+                        name == "fan" ||
+                            name.startsWith("fan_generic ") ||
+                            name.startsWith("heater_fan ") ||
+                            name.startsWith("controller_fan ") -> foundFans.add(name)
+                        name.startsWith("led ") || name.startsWith("neopixel ") || name.startsWith("dotstar ") -> {
+                            foundLights.add(name)
+                        }
+                        name.startsWith("output_pin ") -> {
+                            val low = name.lowercase()
+                            if (low.contains("light") || low.contains("led") || low.contains("lamp") || low.contains("case")) {
+                                foundLights.add(name)
+                            }
+                        }
+                    }
+                }
+
+                val sortedAfcLanes = foundAfcLanes.sorted()
+                afcLaneNames = sortedAfcLanes
+
+                val lights = foundLights.sorted().map { objName ->
+                    val isPin = objName.startsWith("output_pin ")
+                    val nice = objName.substringAfter(" ").replace("_", " ").replaceFirstChar { it.uppercase() }
+                    LightState(objectName = objName, label = nice, isOutputPin = isPin)
+                }
+
+                val sortedExtruders = foundExtruders.sortedBy {
+                    if (it == "extruder") 0 else it.removePrefix("extruder").toIntOrNull() ?: 99
+                }
+                val toolheads = sortedExtruders.mapIndexed { idx, objName ->
+                    ToolheadState(index = idx, objectName = objName, label = "T$idx")
+                }
+                val sensors = foundSensors.sorted().map { objName ->
+                    val nice = objName.substringAfter(" ").replace("_", " ").replaceFirstChar { it.uppercase() }
+                    SensorState(objectName = objName, label = nice)
+                }
+                val fans = foundFans.sortedWith(
+                    compareBy<String>(
+                        { !(it == "fan" || it.startsWith("fan_generic ")) },
+                        { it != "fan" },
+                        { it }
+                    )
+                ).map { objName ->
+                    val isGen = objName.startsWith("fan_generic ")
+                    val controllable = objName == "fan" || isGen
+                    val nice = if (objName == "fan") {
+                        "Part Cooling"
+                    } else {
+                        objName.substringAfter(" ").replace("_", " ").replaceFirstChar { it.uppercase() }
+                    }
+                    FanState(
+                        objectName = objName,
+                        label = nice,
+                        isGeneric = isGen,
+                        controllable = controllable
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        toolheads = toolheads.ifEmpty { listOf(ToolheadState(0, "extruder", "T0")) },
+                        aceUnits = foundAce,
+                        sensors = sensors,
+                        fans = fans,
+                        lights = lights,
+                        macros = foundMacros.sorted(),
+                        hasFirmwareRetraction = hasFirmwareRetraction,
+                        supportsPrinterFilamentConfig = hasSetMaterialMacro && hasSetColorMacro
+                    )
+                }
+                subscribeObjects(
+                    extruderObjects = sortedExtruders.ifEmpty { listOf("extruder") },
+                    aceObjects = foundAce,
+                    sensorObjects = foundSensors,
+                    fanObjects = foundFans,
+                    lightObjects = foundLights,
+                    afcLaneObjects = sortedAfcLanes,
+                    hasPrintTaskConfig = hasPrintTaskConfig,
+                    hasFilamentDetect = hasFilamentDetect,
+                    hasMotionReport = hasMotionReport,
+                    hasFirmwareRetraction = hasFirmwareRetraction
+                )
+                return
+            }
+
+            if (id == tempStoreReqId && json.has("result")) {
+                val result = json.getJSONObject("result")
+                val bedTemps = result.optJSONObject("heater_bed")?.optJSONArray("temperatures")
+                val toolArrays = _state.value.toolheads.map { tool ->
+                    result.optJSONObject(tool.objectName)?.optJSONArray("temperatures")
+                }
+                val sensorArrays = _state.value.sensors.map { sensor ->
+                    result.optJSONObject(sensor.objectName)?.optJSONArray("temperatures")
+                }
+                val totalPoints = maxOf(
+                    bedTemps?.length() ?: 0,
+                    toolArrays.maxOfOrNull { it?.length() ?: 0 } ?: 0,
+                    sensorArrays.maxOfOrNull { it?.length() ?: 0 } ?: 0
+                )
+                if (totalPoints > 0) {
+                    val startIdx = (totalPoints - 120).coerceAtLeast(0)
+                    val history = mutableListOf<TempSample>()
+                    for (i in startIdx until totalPoints) {
+                        val b = bedTemps?.optDouble(i, 0.0)?.toFloat() ?: 0f
+                        val ts = toolArrays.map { it?.optDouble(i, 0.0)?.toFloat() ?: 0f }
+                        val ss = sensorArrays.map { it?.optDouble(i, 0.0)?.toFloat() ?: 0f }
+                        history.add(TempSample(b, ts, ss))
+                    }
+                    _state.value = _state.value.copy(tempHistory = history)
+                }
+                return
+            }
+
+            if (json.has("result")) {
+                json.getJSONObject("result").optJSONObject("status")?.let { applyStatusUpdate(it) }
+            } else if (method == "notify_status_update") {
+                val params = json.optJSONArray("params")
+                if (params != null && params.length() > 0) {
+                    params.optJSONObject(0)?.let { applyStatusUpdate(it) }
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun applyStatusUpdate(status: JSONObject) {
+        var current = _state.value
+
+        status.optJSONObject("webhooks")?.let { wh ->
+            current = current.copy(
+                klippyState = wh.optString("state", current.klippyState),
+                klippyMessage = wh.optString("state_message", current.klippyMessage)
+            )
+        }
+
+        status.optJSONObject("toolhead")?.let { th ->
+            val minArr = th.optJSONArray("axis_minimum")
+            val maxArr = th.optJSONArray("axis_maximum")
+            val posArr = th.optJSONArray("position")
+            val newCruise = if (th.has("minimum_cruise_ratio") && !th.isNull("minimum_cruise_ratio")) {
+                th.optDouble("minimum_cruise_ratio")
+            } else current.minCruiseRatio
+            val newAccelToDecel = if (th.has("max_accel_to_decel") && !th.isNull("max_accel_to_decel")) {
+                th.optDouble("max_accel_to_decel")
+            } else current.maxAccelToDecel
+
+            current = current.copy(
+                activeExtruder = th.optString("extruder", current.activeExtruder),
+                homedAxes = th.optString("homed_axes", current.homedAxes),
+                bedMinX = minArr?.optDouble(0, current.bedMinX.toDouble())?.toFloat() ?: current.bedMinX,
+                bedMinY = minArr?.optDouble(1, current.bedMinY.toDouble())?.toFloat() ?: current.bedMinY,
+                bedMaxX = maxArr?.optDouble(0, current.bedMaxX.toDouble())?.toFloat() ?: current.bedMaxX,
+                bedMaxY = maxArr?.optDouble(1, current.bedMaxY.toDouble())?.toFloat() ?: current.bedMaxY,
+                toolheadX = posArr?.optDouble(0)?.toFloat() ?: current.toolheadX,
+                toolheadY = posArr?.optDouble(1)?.toFloat() ?: current.toolheadY,
+                toolheadZ = posArr?.optDouble(2)?.toFloat() ?: current.toolheadZ,
+                maxVelocity = if (th.has("max_velocity")) th.optDouble("max_velocity", current.maxVelocity) else current.maxVelocity,
+                maxAccel = if (th.has("max_accel")) th.optDouble("max_accel", current.maxAccel) else current.maxAccel,
+                minCruiseRatio = newCruise,
+                maxAccelToDecel = newAccelToDecel,
+                squareCornerVelocity = if (th.has("square_corner_velocity")) {
+                    th.optDouble("square_corner_velocity", current.squareCornerVelocity)
+                } else current.squareCornerVelocity
+            )
+        }
+
+        status.optJSONObject("motion_report")?.let { mr ->
+            val livePos = mr.optJSONArray("live_position")
+            current = current.copy(
+                liveVelocity = if (mr.has("live_velocity")) mr.optDouble("live_velocity", current.liveVelocity) else current.liveVelocity,
+                liveExtruderVelocity = if (mr.has("live_extruder_velocity")) {
+                    mr.optDouble("live_extruder_velocity", current.liveExtruderVelocity)
+                } else current.liveExtruderVelocity,
+                toolheadZ = if (livePos != null && livePos.length() >= 3) livePos.optDouble(2).toFloat() else current.toolheadZ
+            )
+        }
+
+        status.optJSONObject("firmware_retraction")?.let { fr ->
+            current = current.copy(
+                hasFirmwareRetraction = true,
+                retractLength = if (fr.has("retract_length")) fr.optDouble("retract_length", current.retractLength) else current.retractLength,
+                retractSpeed = if (fr.has("retract_speed")) fr.optDouble("retract_speed", current.retractSpeed) else current.retractSpeed,
+                unretractExtraLength = if (fr.has("unretract_extra_length")) fr.optDouble("unretract_extra_length", current.unretractExtraLength) else current.unretractExtraLength,
+                unretractSpeed = if (fr.has("unretract_speed")) fr.optDouble("unretract_speed", current.unretractSpeed) else current.unretractSpeed
+            )
+        }
+
+        status.optJSONObject("display_status")?.let { ds ->
+            if (ds.has("progress")) {
+                current = current.copy(progress = ds.optDouble("progress", current.progress.toDouble()).toFloat())
+            }
+        }
+
+        status.optJSONObject("virtual_sdcard")?.let { vsd ->
+            if (vsd.has("progress")) {
+                val vsdProg = vsd.optDouble("progress", 0.0).toFloat()
+                if (vsdProg > 0f || current.progress == 0f) {
+                    current = current.copy(progress = vsdProg)
+                }
+            }
+        }
+
+        status.optJSONObject("heater_bed")?.let { bed ->
+            current = current.copy(
+                bedTemp = bed.optDouble("temperature", current.bedTemp),
+                bedTarget = bed.optDouble("target", current.bedTarget)
+            )
+        }
+
+        val ptc = status.optJSONObject("print_task_config")
+        val fdInfo = status.optJSONObject("filament_detect")?.optJSONArray("info")
+        val afcLanesInStatus = mutableMapOf<Int, JSONObject>()
+        val statusKeys = status.keys()
+        while (statusKeys.hasNext()) {
+            val k = statusKeys.next()
+            if (k.startsWith("AFC_lane ")) {
+                val laneObj = status.optJSONObject(k) ?: continue
+                val laneIdx = if (laneObj.has("lane")) {
+                    laneObj.optInt("lane", -1)
+                } else {
+                    k.removePrefix("AFC_lane ").removePrefix("E").toIntOrNull() ?: -1
+                }
+                if (laneIdx >= 0) afcLanesInStatus[laneIdx] = laneObj
+            }
+        }
+
+        val updatedTools = current.toolheads.map { tool ->
+            val tJson = status.optJSONObject(tool.objectName)
+            val nextTool = if (tJson != null) {
+                tool.copy(
+                    temp = tJson.optDouble("temperature", tool.temp),
+                    target = tJson.optDouble("target", tool.target),
+                    pressureAdvance = if (tJson.has("pressure_advance")) {
+                        tJson.optDouble("pressure_advance", tool.pressureAdvance)
+                    } else tool.pressureAdvance,
+                    smoothTime = if (tJson.has("smooth_time")) {
+                        tJson.optDouble("smooth_time", tool.smoothTime)
+                    } else tool.smoothTime
+                )
+            } else tool
+
+            var mat = nextTool.filamentMaterial
+            var sub = nextTool.filamentSubType
+            var vendor = nextTool.filamentVendor
+            var colorHex = nextTool.filamentColorHex
+            var filTemp = nextTool.filamentTemp
+            var loaded = nextTool.filamentLoaded
+            var official = nextTool.filamentOfficial
+            var editable = nextTool.filamentEditable
+
+            afcLanesInStatus[tool.index]?.let { lJson ->
+                if (lJson.has("material")) {
+                    val m = lJson.optString("material", "").trim()
+                    if (m.isNotBlank() && !m.equals("NONE", ignoreCase = true)) mat = m
+                }
+                if (lJson.has("color")) {
+                    parseHexColorLong(lJson.optString("color", ""))?.let { colorHex = it }
+                }
+                if (lJson.has("tool_loaded") || lJson.has("load")) {
+                    loaded = lJson.optBoolean("tool_loaded", lJson.optBoolean("load", loaded ?: false))
+                }
+            }
+
+            ptc?.let { pObj ->
+                pObj.optJSONArray("filament_exist")?.let { arr ->
+                    if (tool.index < arr.length()) loaded = arr.optBoolean(tool.index, loaded ?: true)
+                }
+                pObj.optJSONArray("filament_type")?.let { arr ->
+                    if (tool.index < arr.length()) {
+                        val m = arr.optString(tool.index, "").trim()
+                        if (m.isNotBlank() && !m.equals("NONE", ignoreCase = true)) mat = m
+                    }
+                }
+                pObj.optJSONArray("filament_sub_type")?.let { arr ->
+                    if (tool.index < arr.length()) {
+                        val st = arr.optString(tool.index, "").trim()
+                        if (st.isNotBlank() && !st.equals("NONE", ignoreCase = true)) sub = st
+                    }
+                }
+                pObj.optJSONArray("filament_vendor")?.let { arr ->
+                    if (tool.index < arr.length()) {
+                        val v = arr.optString(tool.index, "").trim()
+                        if (v.isNotBlank() && !v.equals("NONE", ignoreCase = true)) vendor = v
+                    }
+                }
+                var parsedPtcColor: Long? = null
+                pObj.optJSONArray("filament_color_rgba")?.let { arr ->
+                    if (tool.index < arr.length()) {
+                        parsedPtcColor = parseRgbaColorLong(arr.optString(tool.index, ""))
+                    }
+                }
+                if (parsedPtcColor == null) {
+                    pObj.optJSONArray("filament_color")?.let { arr ->
+                        if (tool.index < arr.length()) {
+                            val argb = arr.optLong(tool.index, -1L)
+                            if (argb >= 0L) parsedPtcColor = (argb or 0xFF000000L) and 0xFFFFFFFFL
+                        }
+                    }
+                }
+                if (parsedPtcColor != null) colorHex = parsedPtcColor
+                pObj.optJSONArray("filament_official")?.let { arr ->
+                    if (tool.index < arr.length()) official = arr.optBoolean(tool.index, official)
+                }
+                pObj.optJSONArray("filament_edit")?.let { arr ->
+                    if (tool.index < arr.length()) editable = arr.optBoolean(tool.index, editable)
+                }
+            }
+
+            if (fdInfo != null && tool.index < fdInfo.length()) {
+                fdInfo.optJSONObject(tool.index)?.let { d ->
+                    val mainType = d.optString("MAIN_TYPE", "").trim()
+                    val isOff = d.optBoolean("OFFICIAL", false)
+                    if (mainType.isNotBlank() && !mainType.equals("NONE", ignoreCase = true)) {
+                        if (isOff || mat.isNullOrBlank()) mat = mainType
+                        val subT = d.optString("SUB_TYPE", "").trim()
+                        if (subT.isNotBlank() && !subT.equals("NONE", ignoreCase = true) && (isOff || sub.isNullOrBlank())) sub = subT
+                        val vend = d.optString("VENDOR", "").trim()
+                        if (vend.isNotBlank() && !vend.equals("NONE", ignoreCase = true) && (isOff || vendor.isNullOrBlank())) vendor = vend
+                        val otherT = d.optInt("OTHER_LAYER_TEMP", 0)
+                        val firstT = d.optInt("FIRST_LAYER_TEMP", 0)
+                        val minT = d.optInt("HOTEND_MIN_TEMP", 0)
+                        val maxT = d.optInt("HOTEND_MAX_TEMP", 0)
+                        val rfidTemp = when {
+                            otherT in 150..350 -> otherT
+                            firstT in 150..350 -> firstT
+                            minT in 150..350 && maxT in 150..350 -> (minT + maxT) / 2
+                            maxT in 150..350 -> maxT
+                            else -> null
+                        }
+                        if (rfidTemp != null) filTemp = rfidTemp
+                        val argb = d.optLong("ARGB_COLOR", -1L)
+                        if (colorHex == null && argb > 0L && argb != 0xFFFFFFFFL) {
+                            colorHex = (argb or 0xFF000000L) and 0xFFFFFFFFL
+                        }
+                    }
+                }
+            }
+
+            if (!mat.isNullOrBlank() && (filTemp == null || !mat.equals(nextTool.filamentMaterial, ignoreCase = true))) {
+                val ld = laneDataTemps[tool.index]
+                filTemp = if (ld != null && ld.first.equals(mat, ignoreCase = true)) {
+                    ld.second
+                } else {
+                    defaultTempForMaterial(mat)
+                }
+            }
+
+            nextTool.copy(
+                filamentMaterial = mat,
+                filamentSubType = sub,
+                filamentVendor = vendor,
+                filamentColorHex = colorHex,
+                filamentTemp = filTemp,
+                filamentLoaded = loaded,
+                filamentOfficial = official,
+                filamentEditable = editable
+            )
+        }
+        val activeTool = updatedTools.firstOrNull { it.objectName == current.activeExtruder } ?: updatedTools.firstOrNull()
+        current = current.copy(
+            toolheads = updatedTools,
+            pressureAdvance = activeTool?.pressureAdvance ?: current.pressureAdvance,
+            smoothTime = activeTool?.smoothTime ?: current.smoothTime
+        )
+
+        if (current.sensors.isNotEmpty()) {
+            val updatedSensors = current.sensors.map { sensor ->
+                val sJson = status.optJSONObject(sensor.objectName)
+                if (sJson != null) sensor.copy(temp = sJson.optDouble("temperature", sensor.temp)) else sensor
+            }
+            current = current.copy(sensors = updatedSensors)
+        }
+
+        if (current.fans.isNotEmpty()) {
+            val updatedFans = current.fans.map { fan ->
+                val fJson = status.optJSONObject(fan.objectName)
+                if (fJson != null) {
+                    val newSpeed = if (fJson.has("speed") && !fJson.isNull("speed")) {
+                        fJson.optDouble("speed", fan.speed.toDouble()).toFloat()
+                    } else fan.speed
+                    val newRpm = if (fJson.has("rpm")) {
+                        if (fJson.isNull("rpm")) null else fJson.optDouble("rpm")
+                    } else fan.rpm
+                    fan.copy(speed = newSpeed, rpm = newRpm)
+                } else fan
+            }
+            current = current.copy(fans = updatedFans)
+        }
+
+        if (current.lights.isNotEmpty()) {
+            val updatedLights = current.lights.map { light ->
+                val lJson = status.optJSONObject(light.objectName)
+                if (lJson != null) {
+                    val b = if (light.isOutputPin) {
+                        lJson.optDouble("value", light.brightness.toDouble()).toFloat()
+                    } else {
+                        val firstLed = lJson.optJSONArray("color_data")?.optJSONArray(0)
+                        if (firstLed != null && firstLed.length() >= 3) {
+                            var maxC = 0f
+                            for (i in 0 until firstLed.length()) {
+                                maxC = maxOf(maxC, firstLed.optDouble(i, 0.0).toFloat())
+                            }
+                            maxC
+                        } else light.brightness
+                    }
+                    light.copy(brightness = b)
+                } else light
+            }
+            current = current.copy(lights = updatedLights)
+        }
+
+        status.optJSONObject("print_stats")?.let { ps ->
+            val newFile = ps.optString("filename", current.filename)
+            val info = ps.optJSONObject("info")
+            val curLayer = info?.optInt("current_layer", current.currentLayer) ?: current.currentLayer
+            val totLayer = info?.optInt("total_layer", current.totalLayers) ?: current.totalLayers
+
+            if (newFile.isNotBlank() && newFile != current.filename) {
+                fetchFileMetadata(newFile)
+            }
+
+            current = current.copy(
+                printState = ps.optString("state", current.printState),
+                filename = newFile,
+                printMessage = ps.optString("message", current.printMessage),
+                printDurationSec = ps.optDouble("print_duration", current.printDurationSec),
+                filamentUsedMm = ps.optDouble("filament_used", current.filamentUsedMm),
+                currentLayer = curLayer,
+                totalLayers = totLayer
+            )
+        }
+
+        status.optJSONObject("gcode_move")?.let { gm ->
+            val origin = gm.optJSONArray("homing_origin")
+            val zOff = if (origin != null && origin.length() >= 3) origin.optDouble(2, current.zOffset) else current.zOffset
+            val spd = if (gm.has("speed_factor")) (gm.optDouble("speed_factor", 1.0) * 100).toInt() else current.speedFactor
+            val flw = if (gm.has("extrude_factor")) (gm.optDouble("extrude_factor", 1.0) * 100).toInt() else current.extrudeFactor
+            val reqSpeedMmSec = if (gm.has("speed")) gm.optDouble("speed", 0.0) / 60.0 else current.requestedSpeed
+            current = current.copy(
+                zOffset = zOff,
+                speedFactor = spd,
+                extrudeFactor = flw,
+                requestedSpeed = reqSpeedMmSec
+            )
+        }
+
+        status.optJSONObject("exclude_object")?.let { ex ->
+            if (ex.has("objects")) {
+                val arr = ex.optJSONArray("objects")
+                val list = mutableListOf<ExcludeObjectItem>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name", "")
+                        if (name.isNotBlank()) {
+                            val center = obj.optJSONArray("center")
+                            val polyArr = obj.optJSONArray("polygon")
+                            val polyPoints = mutableListOf<Pair<Float, Float>>()
+                            if (polyArr != null) {
+                                for (p in 0 until polyArr.length()) {
+                                    val pt = polyArr.optJSONArray(p)
+                                    if (pt != null && pt.length() >= 2) {
+                                        polyPoints.add(pt.optDouble(0).toFloat() to pt.optDouble(1).toFloat())
+                                    }
+                                }
+                            }
+                            list.add(
+                                ExcludeObjectItem(
+                                    name = name,
+                                    centerX = center?.optDouble(0)?.toFloat(),
+                                    centerY = center?.optDouble(1)?.toFloat(),
+                                    polygon = polyPoints
+                                )
+                            )
+                        }
+                    }
+                }
+                current = current.copy(excludeObjects = list)
+            }
+            if (ex.has("excluded_objects")) {
+                val arr = ex.optJSONArray("excluded_objects")
+                val excluded = mutableSetOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val n = arr.optString(i, "")
+                        if (n.isNotBlank()) excluded.add(n)
+                    }
+                }
+                current = current.copy(excludedObjectNames = excluded)
+            }
+            if (ex.has("current_object")) {
+                val curr = if (ex.isNull("current_object")) null else ex.optString("current_object")
+                current = current.copy(currentObject = curr)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastSampleTimeMs >= 2000L) {
+            lastSampleTimeMs = now
+            val sample = TempSample(
+                bed = current.bedTemp.toFloat(),
+                tools = current.toolheads.map { it.temp.toFloat() },
+                sensors = current.sensors.map { it.temp.toFloat() }
+            )
+            current = current.copy(tempHistory = (current.tempHistory + sample).takeLast(120))
+        }
+
+        _state.value = current
+    }
+
+    private fun fetchFileMetadata(filename: String) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val encoded = URLEncoder.encode(filename, "UTF-8")
+        val req = Request.Builder()
+            .url("$base/server/files/metadata?filename=$encoded")
+            .get()
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    try {
+                        val result = JSONObject(res.body.string()).optJSONObject("result") ?: return
+                        val est = result.optDouble("estimated_time", 0.0)
+                        val layers = result.optInt("layer_count", 0)
+                        _state.update {
+                            it.copy(
+                                estimatedTimeSec = est,
+                                totalLayers = if (it.totalLayers > 0) it.totalLayers else layers
+                            )
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+        })
+    }
+
+    fun adjustZOffset(deltaMm: Double) {
+        val sign = if (deltaMm >= 0) "+" else ""
+        sendGcode(String.format(Locale.US, "SET_GCODE_OFFSET Z_ADJUST=%s%.3f MOVE=1", sign, deltaMm))
+    }
+
+    fun setSpeedFactor(percent: Int) = sendGcode("M220 S${percent.coerceIn(10, 300)}")
+    fun setExtrudeFactor(percent: Int) = sendGcode("M221 S${percent.coerceIn(50, 200)}")
+
+    fun setVelocityLimit(
+        velocity: Double? = null,
+        accel: Double? = null,
+        minCruiseRatio: Double? = null,
+        accelToDecel: Double? = null,
+        scv: Double? = null
+    ) {
+        val parts = mutableListOf("SET_VELOCITY_LIMIT")
+        velocity?.let { parts.add(String.format(Locale.US, "VELOCITY=%.1f", it.coerceAtLeast(1.0))) }
+        accel?.let { parts.add(String.format(Locale.US, "ACCEL=%.0f", it.coerceAtLeast(100.0))) }
+        minCruiseRatio?.let { parts.add(String.format(Locale.US, "MINIMUM_CRUISE_RATIO=%.2f", it.coerceIn(0.0, 0.99))) }
+        accelToDecel?.let { parts.add(String.format(Locale.US, "ACCEL_TO_DECEL=%.0f", it.coerceAtLeast(100.0))) }
+        scv?.let { parts.add(String.format(Locale.US, "SQUARE_CORNER_VELOCITY=%.1f", it.coerceAtLeast(0.1))) }
+        if (parts.size > 1) sendGcode(parts.joinToString(" "))
+    }
+
+    fun setPressureAdvance(advance: Double, smoothTime: Double? = null, extruder: String? = null) {
+        val parts = mutableListOf("SET_PRESSURE_ADVANCE")
+        if (!extruder.isNullOrBlank()) parts.add("EXTRUDER=$extruder")
+        parts.add(String.format(Locale.US, "ADVANCE=%.4f", advance.coerceAtLeast(0.0)))
+        smoothTime?.let { parts.add(String.format(Locale.US, "SMOOTH_TIME=%.3f", it.coerceIn(0.005, 0.2))) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun setFirmwareRetraction(
+        retractLength: Double? = null,
+        retractSpeed: Double? = null,
+        unretractExtra: Double? = null,
+        unretractSpeed: Double? = null
+    ) {
+        val parts = mutableListOf("SET_RETRACTION")
+        retractLength?.let { parts.add(String.format(Locale.US, "RETRACT_LENGTH=%.2f", it.coerceAtLeast(0.0))) }
+        retractSpeed?.let { parts.add(String.format(Locale.US, "RETRACT_SPEED=%.0f", it.coerceAtLeast(1.0))) }
+        unretractExtra?.let { parts.add(String.format(Locale.US, "UNRETRACT_EXTRA_LENGTH=%.2f", it.coerceAtLeast(0.0))) }
+        unretractSpeed?.let { parts.add(String.format(Locale.US, "UNRETRACT_SPEED=%.0f", it.coerceAtLeast(1.0))) }
+        if (parts.size > 1) sendGcode(parts.joinToString(" "))
+    }
+
+    private fun parseHexColorLong(hex: String): Long? {
+        val clean = hex.trim().removePrefix("#")
+        if (clean.length < 6) return null
+        val rgb = clean.take(6).toLongOrNull(16) ?: return null
+        return 0xFF000000L or rgb
+    }
+
+    private fun parseRgbaColorLong(rgba: String): Long? {
+        val clean = rgba.trim().removePrefix("#")
+        if (clean.length < 6) return null
+        val rgb = clean.take(6).toLongOrNull(16) ?: return null
+        return 0xFF000000L or rgb
+    }
+
+    private fun defaultTempForMaterial(material: String): Int {
+        val m = material.trim().uppercase()
+        return when {
+            m.contains("PC") || m.contains("PA") || m.contains("NYLON") -> 275
+            m.contains("ABS") || m.contains("ASA") -> 255
+            m.contains("HIPS") -> 245
+            m.contains("PETG") || m.contains("PP") -> 240
+            m.contains("TPU") || m.contains("TPE") -> 220
+            m.contains("PLA+") -> 215
+            else -> 210
+        }
+    }
+}

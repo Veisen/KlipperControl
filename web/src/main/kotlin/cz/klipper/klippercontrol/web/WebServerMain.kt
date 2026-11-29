@@ -1,0 +1,1363 @@
+package cz.klipper.klippercontrol.web
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.PartData
+import io.ktor.http.content.forEachPart
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.content.staticResources
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.cors.routing.CORS
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.receiveMultipart
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondOutputStream
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.head
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.utils.io.toByteArray
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readBytes
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.util.Collections
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+
+private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
+    val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
+    if (cleanHost.isBlank()) return false
+    val portNum = port.trim().toIntOrNull() ?: 7125
+    return try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(cleanHost, portNum), timeoutMs)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun isLanOrProfileHost(host: String?, profileHost: String?): Boolean {
+    val h = host?.lowercase()?.trim().orEmpty()
+    if (h.isBlank()) return true
+    val cleanProfileHost = profileHost.orEmpty()
+        .removePrefix("http://")
+        .removePrefix("https://")
+        .trim()
+        .trimEnd('/')
+        .substringBefore(":")
+        .lowercase()
+    if (cleanProfileHost.isNotBlank() && h == cleanProfileHost) return true
+    return h == "localhost" ||
+        h == "127.0.0.1" ||
+        h.endsWith(".local") ||
+        h.startsWith("192.168.") ||
+        h.startsWith("10.") ||
+        Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(h)
+}
+
+private fun formatAuthHeader(rawToken: String): String {
+    val token = rawToken.trim()
+    if (token.isBlank()) return ""
+    return if (token.startsWith("Bearer ", true) || token.startsWith("Basic ", true)) {
+        token
+    } else {
+        "Bearer $token"
+    }
+}
+
+class KlipperWebBackend {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile var config: WebConfig = WebConfigStore.load()
+        private set
+
+    val moonraker = WebMoonrakerClient()
+    val powerController = PowerController()
+    val autoPowerOffFlow = MutableStateFlow(false)
+    val eventBus = MutableSharedFlow<JSONObject>(extraBufferCapacity = 32)
+    val stateChangeTick = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
+
+    private val generalHttp = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val camStreamHttp = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    private var lastAppliedEndpoint = ""
+    private var lastAppliedToken = ""
+    private var lastAppliedProfileId = ""
+
+    fun activeProfile(): PrinterProfile? =
+        config.profiles.firstOrNull { it.id == config.activeProfileId } ?: config.profiles.firstOrNull()
+
+    fun start() {
+        applyActiveConnections(resetAutoOff = true)
+
+        scope.launch {
+            moonraker.state.collect { st ->
+                stateChangeTick.tryEmit(Unit)
+                val pid = activeProfile()?.id.orEmpty()
+                if (pid.isNotBlank()) {
+                    WebEnergyTracker.onPrintStateUpdate(
+                        profileId = pid,
+                        printState = st.printState,
+                        filename = st.filename,
+                        powerState = powerController.state.value
+                    )
+                }
+            }
+        }
+
+        scope.launch {
+            powerController.state.collect {
+                stateChangeTick.tryEmit(Unit)
+            }
+        }
+
+        // Auto-switch LAN / Cloudflare every 15s
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(15.seconds)
+                val cfg = config
+                val prof = activeProfile()
+                if (cfg.autoSwitchLanCf && prof != null && prof.remoteUrl.isNotBlank() && prof.host.isNotBlank()) {
+                    val lanOk = isLanReachable(prof.host, prof.port)
+                    val desiredRemote = !lanOk
+                    if (prof.useRemote != desiredRemote) {
+                        val updated = prof.copy(useRemote = desiredRemote)
+                        updateConfig(
+                            cfg.copy(profiles = cfg.profiles.map { if (it.id == updated.id) updated else it }),
+                            resetAutoOff = false
+                        )
+                    }
+                }
+            }
+        }
+
+        // Auto-OFF after cooldown + Power alert monitor + Print state event notifications
+        scope.launch {
+            var cooledSinceMs = 0L
+            var lastPowerAlertMs = 0L
+            var lastNotifiedPrintState = moonraker.state.value.printState
+
+            while (isActive) {
+                delay(2000L)
+                val now = System.currentTimeMillis()
+                val st = moonraker.state.value
+                val pwr = powerController.state.value
+                val prof = activeProfile()
+                val profileName = prof?.name ?: "Klipper"
+                val energyCfg = WebEnergyTracker.loadSettings(config.language)
+
+                if (st.printState != lastNotifiedPrintState) {
+                    val prev = lastNotifiedPrintState
+                    lastNotifiedPrintState = st.printState
+                    if (prev == "printing" && st.printState in listOf("complete", "paused", "error")) {
+                        val level = when (st.printState) {
+                            "complete" -> "success"
+                            "paused" -> "warning"
+                            else -> "error"
+                        }
+                        val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
+                        val file = st.filename.substringAfterLast("/").ifBlank { "—" }
+                        val reason = st.printMessage.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+                        eventBus.tryEmit(
+                            JSONObject().apply {
+                                put("type", "notification")
+                                put("level", level)
+                                put("title", "$profileName: ${st.printState.uppercase()}")
+                                put("message", "$file ($pct%)$reason")
+                            }
+                        )
+                    }
+                }
+
+                if (energyCfg.maxWattsAlert > 0.0 && pwr.online && pwr.powerW > energyCfg.maxWattsAlert) {
+                    if (now - lastPowerAlertMs >= 5 * 60_000L) {
+                        lastPowerAlertMs = now
+                        eventBus.tryEmit(
+                            JSONObject().apply {
+                                put("type", "notification")
+                                put("level", "warning")
+                                put("title", "$profileName: Limit příkonu")
+                                put("message", String.format(Locale.US, "%.0f W (limit %.0f W)", pwr.powerW, energyCfg.maxWattsAlert))
+                            }
+                        )
+                    }
+                }
+
+                val canAutoOffState = st.printState in listOf("complete", "cancelled", "standby")
+                val allCooled = st.toolheads.all { it.temp < 50.0 && it.target <= 0.0 } &&
+                    st.bedTemp < 50.0 && st.bedTarget <= 0.0
+                val isIdle = st.liveVelocity < 0.5 && st.liveExtruderVelocity < 0.1
+
+                if (autoPowerOffFlow.value && st.connected && canAutoOffState && allCooled && isIdle) {
+                    if (cooledSinceMs == 0L) {
+                        cooledSinceMs = now
+                    } else if (now - cooledSinceMs >= 3 * 60_000L && pwr.configured && pwr.online && pwr.isOn) {
+                        cooledSinceMs = 0L
+                        autoPowerOffFlow.value = false
+                        powerController.setPower(false)
+                        stateChangeTick.tryEmit(Unit)
+                        eventBus.tryEmit(
+                            JSONObject().apply {
+                                put("type", "notification")
+                                put("level", "info")
+                                put("title", "$profileName: Auto-OFF")
+                                put("message", "Tiskárna vychladla pod 50 °C a byla automaticky vypnuta.")
+                            }
+                        )
+                    }
+                } else {
+                    cooledSinceMs = 0L
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun updateConfig(newCfg: WebConfig, resetAutoOff: Boolean = false) {
+        val prevActiveId = config.activeProfileId
+        config = newCfg
+        WebConfigStore.save(newCfg)
+        applyActiveConnections(resetAutoOff = resetAutoOff || prevActiveId != newCfg.activeProfileId)
+        stateChangeTick.tryEmit(Unit)
+    }
+
+    private fun applyActiveConnections(resetAutoOff: Boolean) {
+        val prof = activeProfile()
+        if (resetAutoOff) {
+            autoPowerOffFlow.value = false
+        }
+        if (prof == null) {
+            lastAppliedProfileId = ""
+            lastAppliedEndpoint = ""
+            lastAppliedToken = ""
+            moonraker.disconnect()
+            powerController.stop()
+            return
+        }
+
+        val token = if (prof.useRemote) prof.remoteToken else ""
+        val endpoint = prof.effectiveEndpoint()
+        if (prof.id != lastAppliedProfileId || endpoint != lastAppliedEndpoint || token != lastAppliedToken) {
+            lastAppliedProfileId = prof.id
+            lastAppliedEndpoint = endpoint
+            lastAppliedToken = token
+            moonraker.setRemoteToken(token)
+            if (endpoint.isNotBlank()) moonraker.connect(endpoint) else moonraker.disconnect()
+        }
+        powerController.configure(prof, config.mqttConfig)
+    }
+
+    fun buildBootstrapJson(): JSONObject {
+        val cfg = config
+        val active = activeProfile()
+        val energySettings = WebEnergyTracker.loadSettings(cfg.language)
+        return JSONObject().apply {
+            put("config", JSONObject().apply {
+                put("activeProfileId", cfg.activeProfileId)
+                put("language", cfg.language.code)
+                put("snapshotIntervalMs", cfg.snapshotIntervalMs)
+                put("autoSwitchLanCf", cfg.autoSwitchLanCf)
+                put("mqtt", JSONObject().apply {
+                    put("host", cfg.mqttConfig.host)
+                    put("port", cfg.mqttConfig.port)
+                    put("user", cfg.mqttConfig.user)
+                    put("pass", cfg.mqttConfig.pass)
+                })
+                put("profiles", JSONArray().apply {
+                    cfg.profiles.forEach { put(it.toJsonObject()) }
+                })
+            })
+            put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
+            put("printer", moonraker.state.value.toJsonObject())
+            put("power", powerController.state.value.toJsonObject())
+            put("autoPowerOff", autoPowerOffFlow.value)
+            put("filaments", WebFilamentStore.toJsonArray())
+            put("energySettings", JSONObject().apply {
+                put("pricePerKwh", energySettings.pricePerKwh)
+                put("estimatedAvgWatts", energySettings.estimatedAvgWatts)
+                put("currency", energySettings.currency)
+                put("maxWattsAlert", energySettings.maxWattsAlert)
+            })
+        }
+    }
+
+    fun buildLivePayloadJson(): JSONObject = JSONObject().apply {
+        put("type", "state")
+        put("activeProfileId", activeProfile()?.id.orEmpty())
+        put("useRemote", activeProfile()?.useRemote ?: false)
+        put("autoPowerOff", autoPowerOffFlow.value)
+        put("printer", moonraker.state.value.toJsonObject())
+        put("power", powerController.state.value.toJsonObject())
+    }
+
+    fun resolveWebcamList(profile: PrinterProfile?): List<WebcamInfo> {
+        val cams = moonraker.state.value.webcams
+        if (cams.isNotEmpty()) return cams
+        val fallback = profile?.fallbackCamUrl?.trim().orEmpty()
+        if (fallback.isBlank()) return emptyList()
+        val svc = if (profile?.fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
+        return listOf(WebcamInfo("Camera", fallback, svc, ""))
+    }
+
+    fun resolveCamSnapshotUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        val base = profile?.effectiveEndpoint().orEmpty().trimEnd('/')
+        val raw = cam.snapshotUrl.ifBlank {
+            when {
+                cam.streamUrl.contains("action=stream") -> cam.streamUrl.replace("action=stream", "action=snapshot")
+                base.isNotBlank() -> "$base/webcam/snapshot.jpg"
+                else -> ""
+            }
+        }
+        return rewriteLanUrlIfRemote(raw, profile)
+    }
+
+    fun resolveCamMjpegUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        val base = profile?.effectiveEndpoint().orEmpty().trimEnd('/')
+        val raw = when {
+            !cam.isWebRtc -> cam.streamUrl
+            cam.streamUrl.contains("/webrtc") -> cam.streamUrl.substringBefore("/webrtc") + "/?action=stream"
+            base.isNotBlank() -> "$base/webcam/?action=stream"
+            else -> cam.streamUrl
+        }
+        return rewriteLanUrlIfRemote(raw, profile)
+    }
+
+    fun resolveWebRtcUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        return rewriteLanUrlIfRemote(cam.streamUrl, profile)
+    }
+
+    private fun rewriteLanUrlIfRemote(rawUrl: String, profile: PrinterProfile?): String {
+        val u = rawUrl.trim()
+        if (u.isBlank() || profile == null) return u
+        val base = profile.effectiveEndpoint().trimEnd('/')
+        if (u.startsWith("/")) return "$base$u"
+        if (profile.useRemote && profile.remoteUrl.isNotBlank() && u.startsWith("http", true)) {
+            val uri = runCatching { URI(u) }.getOrNull()
+            if (uri != null && isLanOrProfileHost(uri.host, profile.host)) {
+                val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+                val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+                return "$base$path$q"
+            }
+        }
+        return u
+    }
+
+    fun buildTargetRequest(url: String, profile: PrinterProfile?): Request.Builder {
+        val b = Request.Builder().url(url)
+        val token = if (profile?.useRemote == true) profile.remoteToken.trim() else ""
+        if (url.startsWith("https://", true) && token.isNotBlank()) {
+            b.header("Authorization", formatAuthHeader(token))
+        }
+        return b
+    }
+
+    fun resolveProxyTargetOrigin(kind: String, profile: PrinterProfile): Pair<String, String> {
+        val auth = if (profile.useRemote) formatAuthHeader(profile.remoteToken) else ""
+        if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
+            val trimmed = profile.remoteUrl.trim().trimEnd('/')
+            val origin = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            return origin to auth
+        }
+
+        if (kind == "screen") {
+            val guiCam = moonraker.state.value.webcams.firstOrNull { it.isRemoteScreen }
+            val raw = guiCam?.streamUrl?.trim().orEmpty()
+            if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
+                val uri = runCatching { URI(raw) }.getOrNull()
+                if (uri != null && !uri.host.isNullOrBlank()) {
+                    val portPart = if (uri.port > 0) ":${uri.port}" else ""
+                    return "${uri.scheme}://${uri.host}$portPart" to ""
+                }
+            }
+        }
+
+        val cleanHost = profile.host
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .trim()
+            .trimEnd('/')
+            .substringBefore(":")
+        val origin = if (cleanHost.isBlank()) "" else "http://$cleanHost"
+        return origin to ""
+    }
+
+    suspend fun fetchFleetSnapshots(): List<JSONObject> = coroutineScope {
+        config.profiles.map { profile ->
+            async(Dispatchers.IO) {
+                val ep = profile.effectiveEndpoint()
+                if (ep.isBlank()) {
+                    return@async JSONObject().apply {
+                        put("profile", profile.toJsonObject())
+                        put("online", false)
+                        put("printState", "offline")
+                    }
+                }
+                val url = "$ep/printer/objects/query?print_stats&display_status&virtual_sdcard&heater_bed&extruder"
+                val req = buildTargetRequest(url, profile).get().build()
+                try {
+                    generalHttp.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) {
+                            return@async JSONObject().apply {
+                                put("profile", profile.toJsonObject())
+                                put("online", false)
+                                put("printState", "offline")
+                            }
+                        }
+                        val status = JSONObject(res.body.string())
+                            .optJSONObject("result")
+                            ?.optJSONObject("status")
+                            ?: return@async JSONObject().apply {
+                                put("profile", profile.toJsonObject())
+                                put("online", false)
+                                put("printState", "offline")
+                            }
+                        val ps = status.optJSONObject("print_stats")
+                        val ds = status.optJSONObject("display_status")
+                        val vsd = status.optJSONObject("virtual_sdcard")
+                        val bed = status.optJSONObject("heater_bed")
+                        val ext = status.optJSONObject("extruder")
+                        val dsProg = ds?.optDouble("progress", 0.0)?.toFloat() ?: 0f
+                        val vsdProg = vsd?.optDouble("progress", 0.0)?.toFloat() ?: 0f
+                        val prog = (if (dsProg > 0f) dsProg else vsdProg).coerceIn(0f, 1f)
+                        JSONObject().apply {
+                            put("profile", profile.toJsonObject())
+                            put("online", true)
+                            put("printState", ps?.optString("state", "standby") ?: "standby")
+                            put("filename", ps?.optString("filename", "") ?: "")
+                            put("progress", prog)
+                            put("extruderTemp", ext?.optDouble("temperature", 0.0) ?: 0.0)
+                            put("extruderTarget", ext?.optDouble("target", 0.0) ?: 0.0)
+                            put("bedTemp", bed?.optDouble("temperature", 0.0) ?: 0.0)
+                            put("bedTarget", bed?.optDouble("target", 0.0) ?: 0.0)
+                        }
+                    }
+                } catch (_: Exception) {
+                    JSONObject().apply {
+                        put("profile", profile.toJsonObject())
+                        put("online", false)
+                        put("printState", "offline")
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
+    fun httpClient() = generalHttp
+    fun streamClient() = camStreamHttp
+}
+
+private suspend fun ApplicationCall.respondJson(obj: JSONObject, status: HttpStatusCode = HttpStatusCode.OK) {
+    respondText(obj.toString(), ContentType.Application.Json, status)
+}
+
+fun main(args: Array<String>) {
+    val portArg = args.firstOrNull { it.startsWith("--port=") }?.substringAfter("=")?.toIntOrNull()
+    val port = portArg
+        ?: System.getenv("KLIPPER_WEB_PORT")?.toIntOrNull()
+        ?: System.getenv("PORT")?.toIntOrNull()
+        ?: 8080
+    val host = System.getenv("KLIPPER_WEB_HOST")?.ifBlank { null } ?: "0.0.0.0"
+
+    val backend = KlipperWebBackend()
+    backend.start()
+
+    println("=================================================")
+    println("  KlipperControl Web Server běží na http://$host:$port")
+    println("  Data složka: ${WebDataPaths.dataDir().absolutePath}")
+    println("=================================================")
+
+    embeddedServer(Netty, port = port, host = host) {
+        install(WebSockets) {
+            pingPeriod = 15.seconds
+            timeout = 20.seconds
+            maxFrameSize = Long.MAX_VALUE
+        }
+        install(CORS) {
+            anyHost()
+            allowMethod(HttpMethod.Options)
+            allowMethod(HttpMethod.Get)
+            allowMethod(HttpMethod.Post)
+            allowMethod(HttpMethod.Put)
+            allowMethod(HttpMethod.Delete)
+            allowHeader(HttpHeaders.ContentType)
+            allowHeader(HttpHeaders.Authorization)
+        }
+
+        routing {
+            webSocket("/ws") {
+                send(Frame.Text(backend.buildLivePayloadJson().toString()))
+
+                val stateJob = launch {
+                    var lastSentMs = 0L
+                    backend.stateChangeTick.collect {
+                        val now = System.currentTimeMillis()
+                        if (now - lastSentMs < 350L) {
+                            delay(350L - (now - lastSentMs))
+                        }
+                        lastSentMs = System.currentTimeMillis()
+                        runCatching { send(Frame.Text(backend.buildLivePayloadJson().toString())) }
+                    }
+                }
+                val eventJob = launch {
+                    backend.eventBus.collect { ev ->
+                        runCatching { send(Frame.Text(ev.toString())) }
+                    }
+                }
+                try {
+                    for (frame in incoming) {
+                        if (frame is Frame.Text && frame.readText() == "ping") {
+                            send(Frame.Text("{\"type\":\"pong\"}"))
+                        }
+                    }
+                } finally {
+                    stateJob.cancel()
+                    eventJob.cancel()
+                }
+            }
+
+            route("/api") {
+                get("/bootstrap") {
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/fleet") {
+                    val snapshots = backend.fetchFleetSnapshots()
+                    call.respondJson(JSONObject().put("items", JSONArray(snapshots)))
+                }
+
+                post("/profiles/select") {
+                    val body = JSONObject(call.receiveText())
+                    val id = body.optString("id", "")
+                    val cfg = backend.config
+                    if (cfg.profiles.none { it.id == id }) {
+                        call.respondJson(JSONObject().put("error", "Profil nenalezen"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    backend.updateConfig(cfg.copy(activeProfileId = id), resetAutoOff = true)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                post("/profiles/toggle-remote") {
+                    val body = JSONObject(call.receiveText())
+                    val id = body.optString("id", backend.activeProfile()?.id.orEmpty())
+                    val cfg = backend.config
+                    val target = cfg.profiles.firstOrNull { it.id == id }
+                    if (target == null) {
+                        call.respondJson(JSONObject().put("error", "Profil nenalezen"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val desired = if (body.has("useRemote")) body.optBoolean("useRemote") else !target.useRemote
+                    val updated = target.copy(useRemote = desired)
+                    backend.updateConfig(
+                        cfg.copy(profiles = cfg.profiles.map { if (it.id == id) updated else it }),
+                        resetAutoOff = false
+                    )
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                post("/profiles/save") {
+                    val o = JSONObject(call.receiveText())
+                    val rawId = o.optString("id", "").trim()
+                    val id = rawId.ifBlank { UUID.randomUUID().toString() }
+                    val profile = PrinterProfile(
+                        id = id,
+                        name = o.optString("name", "Klipper").trim().ifBlank { "Klipper" },
+                        host = o.optString("host", "").trim(),
+                        port = o.optString("port", "7125").trim().ifBlank { "7125" },
+                        remoteUrl = o.optString("remote_url", o.optString("remoteUrl", "")).trim(),
+                        useRemote = o.optBoolean("use_remote", o.optBoolean("useRemote", false)),
+                        remoteToken = o.optString("remote_token", o.optString("remoteToken", "")).trim(),
+                        fallbackCamUrl = o.optString("cam_url", o.optString("fallbackCamUrl", "")).trim(),
+                        fallbackCamMode = if (o.optString("cam_mode", o.optString("fallbackCamMode", "")) == "WHEP") {
+                            WebRtcMode.WHEP
+                        } else {
+                            WebRtcMode.CAMERA_STREAMER
+                        },
+                        powerMode = PowerMode.entries.firstOrNull {
+                            it.name == o.optString("power_mode", o.optString("powerMode", "NONE"))
+                        } ?: PowerMode.NONE,
+                        shellyHost = o.optString("shelly_host", o.optString("shellyHost", "")).trim(),
+                        shellyRemoteUrl = o.optString("shelly_remote_url", o.optString("shellyRemoteUrl", "")).trim(),
+                        mqttPrefix = o.optString("mqtt_prefix", o.optString("mqttPrefix", "")).trim()
+                    )
+                    val cfg = backend.config
+                    val exists = cfg.profiles.any { it.id == id }
+                    val updatedList = if (exists) {
+                        cfg.profiles.map { if (it.id == id) profile else it }
+                    } else {
+                        cfg.profiles + profile
+                    }
+                    val activeId = if (cfg.activeProfileId.isBlank() || !exists) id else cfg.activeProfileId
+                    backend.updateConfig(cfg.copy(profiles = updatedList, activeProfileId = activeId))
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                delete("/profiles/{id}") {
+                    val id = call.parameters["id"].orEmpty()
+                    val cfg = backend.config
+                    val remaining = cfg.profiles.filterNot { it.id == id }
+                    val nextActive = if (cfg.activeProfileId == id) remaining.firstOrNull()?.id.orEmpty() else cfg.activeProfileId
+                    backend.updateConfig(cfg.copy(profiles = remaining, activeProfileId = nextActive), resetAutoOff = true)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                post("/settings") {
+                    val o = JSONObject(call.receiveText())
+                    var cfg = backend.config
+
+                    o.optJSONObject("mqtt")?.let { m ->
+                        cfg = cfg.copy(
+                            mqttConfig = MqttConfig(
+                                host = m.optString("host", cfg.mqttConfig.host).trim(),
+                                port = m.optString("port", cfg.mqttConfig.port).trim().ifBlank { "1883" },
+                                user = m.optString("user", cfg.mqttConfig.user).trim(),
+                                pass = m.optString("pass", cfg.mqttConfig.pass)
+                            )
+                        )
+                    }
+                    if (o.has("language")) {
+                        val lang = AppLanguage.entries.firstOrNull { it.code == o.optString("language") } ?: AppLanguage.AUTO
+                        cfg = cfg.copy(language = lang)
+                    }
+                    if (o.has("snapshotIntervalMs")) {
+                        cfg = cfg.copy(snapshotIntervalMs = o.optLong("snapshotIntervalMs", cfg.snapshotIntervalMs).coerceIn(250L, 10000L))
+                    }
+                    if (o.has("autoSwitchLanCf")) {
+                        cfg = cfg.copy(autoSwitchLanCf = o.optBoolean("autoSwitchLanCf", cfg.autoSwitchLanCf))
+                    }
+                    o.optJSONObject("energySettings")?.let { e ->
+                        WebEnergyTracker.saveSettings(
+                            EnergySettings(
+                                pricePerKwh = e.optDouble("pricePerKwh", 6.0).coerceAtLeast(0.0),
+                                estimatedAvgWatts = e.optDouble("estimatedAvgWatts", 150.0).coerceAtLeast(1.0),
+                                currency = e.optString("currency", "Kč").ifBlank { "Kč" },
+                                maxWattsAlert = e.optDouble("maxWattsAlert", 0.0).coerceAtLeast(0.0)
+                            )
+                        )
+                    }
+
+                    backend.updateConfig(cfg)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/backup/export") {
+                    val jsonStr = WebConfigStore.toJson(backend.config)
+                    call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"klippercontrol-backup.json\"")
+                    call.respondText(jsonStr, ContentType.Application.Json)
+                }
+
+                post("/backup/import") {
+                    val raw = call.receiveText()
+                    val parsed = WebConfigStore.importBackupJson(raw)
+                    parsed.onSuccess { imported ->
+                        backend.updateConfig(imported, resetAutoOff = true)
+                        call.respondJson(backend.buildBootstrapJson())
+                    }.onFailure { err ->
+                        call.respondJson(JSONObject().put("error", err.message ?: "Neplatná záloha"), HttpStatusCode.BadRequest)
+                    }
+                }
+
+                post("/printer/command") {
+                    val o = JSONObject(call.receiveText())
+                    val action = o.optString("action", "")
+                    val m = backend.moonraker
+                    when (action) {
+                        "pause" -> m.pausePrint()
+                        "resume" -> m.resumePrint()
+                        "cancel" -> m.cancelPrint()
+                        "estop" -> m.emergencyStop()
+                        "restart_klipper" -> m.restartKlipper()
+                        "firmware_restart" -> m.firmwareRestart()
+                        "reboot_host" -> m.rebootHost()
+                        "bed_mesh" -> m.bedMeshCalibrate()
+                        "motors_off" -> m.motorsOff()
+                        "save_config" -> m.saveConfig()
+                        "cooldown" -> m.cooldownAll()
+                        "detach_tool" -> m.detachToolhead()
+                        "clear_console" -> m.clearConsole()
+                        "gcode" -> m.sendGcode(o.optString("script", ""))
+                        "home" -> m.home(o.optString("axes", ""))
+                        "jog" -> m.jog(
+                            axis = o.optString("axis", "X"),
+                            dist = o.optDouble("dist", 0.0).toFloat(),
+                            feedrate = o.optInt("feedrate", 6000)
+                        )
+                        "extrude" -> m.extrude(
+                            dist = o.optDouble("dist", 0.0).toFloat(),
+                            feedrate = o.optInt("feedrate", 300)
+                        )
+                        "tool_temp" -> m.setToolheadTemp(o.optString("objectName", "extruder"), o.optInt("temp", 0))
+                        "bed_temp" -> m.setBedTemp(o.optInt("temp", 0))
+                        "select_tool" -> m.selectToolhead(o.optInt("index", 0))
+                        "load_filament" -> m.loadFilament(o.optInt("index", 0), o.optInt("temp", 210))
+                        "unload_filament" -> m.unloadFilament(o.optInt("index", 0), o.optInt("temp", 210))
+                        "fan" -> {
+                            val obj = o.optString("objectName", "fan")
+                            val fan = m.state.value.fans.firstOrNull { it.objectName == obj }
+                                ?: FanState(
+                                    objectName = obj,
+                                    label = obj,
+                                    speed = 0f,
+                                    isGeneric = obj.startsWith("fan_generic "),
+                                    controllable = obj == "fan" || obj.startsWith("fan_generic ")
+                                )
+                            m.setFanSpeed(fan, o.optDouble("speed", 0.0).toFloat())
+                        }
+                        "light" -> {
+                            val obj = o.optString("objectName", "")
+                            val light = m.state.value.lights.firstOrNull { it.objectName == obj }
+                            if (light != null) m.setLightBrightness(light, o.optDouble("brightness", 0.0).toFloat())
+                        }
+                        "z_offset" -> m.adjustZOffset(o.optDouble("delta", 0.0))
+                        "speed_factor" -> m.setSpeedFactor(o.optInt("percent", 100))
+                        "extrude_factor" -> m.setExtrudeFactor(o.optInt("percent", 100))
+                        "velocity_limit" -> m.setVelocityLimit(
+                            velocity = if (o.has("velocity")) o.optDouble("velocity") else null,
+                            accel = if (o.has("accel")) o.optDouble("accel") else null,
+                            minCruiseRatio = if (o.has("minCruiseRatio") && !o.isNull("minCruiseRatio")) o.optDouble("minCruiseRatio") else null,
+                            accelToDecel = if (o.has("accelToDecel") && !o.isNull("accelToDecel")) o.optDouble("accelToDecel") else null,
+                            scv = if (o.has("scv")) o.optDouble("scv") else null
+                        )
+                        "pressure_advance" -> m.setPressureAdvance(
+                            advance = o.optDouble("advance", 0.0),
+                            smoothTime = if (o.has("smoothTime")) o.optDouble("smoothTime") else null,
+                            extruder = o.optString("extruder", "").ifBlank { null }
+                        )
+                        "retraction" -> m.setFirmwareRetraction(
+                            retractLength = if (o.has("retractLength")) o.optDouble("retractLength") else null,
+                            retractSpeed = if (o.has("retractSpeed")) o.optDouble("retractSpeed") else null,
+                            unretractExtra = if (o.has("unretractExtra")) o.optDouble("unretractExtra") else null,
+                            unretractSpeed = if (o.has("unretractSpeed")) o.optDouble("unretractSpeed") else null
+                        )
+                        "exclude_object" -> m.excludeObject(o.optString("name", ""))
+                        "pid_calibrate" -> m.pidCalibrate(o.optString("heater", "extruder"), o.optInt("target", 200))
+                        else -> {
+                            call.respondJson(JSONObject().put("error", "Neznámá akce: $action"), HttpStatusCode.BadRequest)
+                            return@post
+                        }
+                    }
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/power/toggle") {
+                    val o = JSONObject(call.receiveText())
+                    val on = if (o.has("on")) o.optBoolean("on") else !backend.powerController.state.value.isOn
+                    backend.powerController.setPower(on)
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/power/auto-off") {
+                    val o = JSONObject(call.receiveText())
+                    val enabled = if (o.has("enabled")) o.optBoolean("enabled") else !backend.autoPowerOffFlow.value
+                    backend.autoPowerOffFlow.value = enabled
+                    backend.stateChangeTick.tryEmit(Unit)
+                    call.respondJson(JSONObject().put("autoPowerOff", enabled))
+                }
+
+                post("/filaments") {
+                    val o = JSONObject(call.receiveText())
+                    val idx = o.optInt("index", 0).coerceIn(0, 3)
+                    val colorHex = when {
+                        o.has("colorHex") -> o.optLong("colorHex")
+                        o.has("colorCss") -> {
+                            val clean = o.optString("colorCss", "#3B82F6").removePrefix("#")
+                            (clean.toLongOrNull(16) ?: 0x3B82F6L) or 0xFF000000L
+                        }
+                        else -> FilamentPalette[idx % FilamentPalette.size]
+                    }
+                    val material = o.optString("material", "PLA").ifBlank { "PLA" }
+                    val temp = o.optInt("temp", 210).coerceIn(150, 350)
+                    WebFilamentStore.updateSlot(
+                        idx,
+                        FilamentSlotInfo(
+                            material = material,
+                            colorHex = colorHex,
+                            temp = temp
+                        )
+                    )
+                    val tool = backend.moonraker.state.value.toolheads.getOrNull(idx)
+                    if (backend.moonraker.state.value.supportsPrinterFilamentConfig && tool?.filamentEditable != false) {
+                        backend.moonraker.setFilamentConfig(idx, material, colorHex)
+                    }
+                    call.respondJson(JSONObject().put("filaments", WebFilamentStore.toJsonArray()))
+                }
+
+                get("/files") {
+                    val root = call.request.queryParameters["root"] ?: "gcodes"
+                    val (items, err) = backend.moonraker.listFiles(root)
+                    if (err != null) {
+                        call.respondJson(JSONObject().put("error", err), HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val arr = JSONArray().apply {
+                        items.forEach { f ->
+                            put(JSONObject().apply {
+                                put("path", f.path)
+                                put("size", f.size)
+                                put("modified", f.modified)
+                            })
+                        }
+                    }
+                    call.respondJson(JSONObject().put("items", arr))
+                }
+
+                get("/files/thumbnail") {
+                    val path = call.request.queryParameters["path"].orEmpty()
+                    if (path.isBlank()) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val bytes = backend.moonraker.fetchGcodeThumbnailBytes(path)
+                    if (bytes == null || bytes.isEmpty()) {
+                        call.respond(HttpStatusCode.NotFound)
+                    } else {
+                        val ctype = if (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) {
+                            ContentType.Image.JPEG
+                        } else {
+                            ContentType.Image.PNG
+                        }
+                        call.respondBytes(bytes, ctype)
+                    }
+                }
+
+                get("/files/download") {
+                    val root = call.request.queryParameters["root"] ?: "gcodes"
+                    val path = call.request.queryParameters["path"].orEmpty()
+                    val (bytes, err) = backend.moonraker.downloadFileBytes(root, path)
+                    if (bytes == null) {
+                        call.respondJson(JSONObject().put("error", err ?: "Nenalezeno"), HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val filename = path.substringAfterLast("/").ifBlank { "file" }
+                    val ctype = when {
+                        filename.endsWith(".mp4", true) -> ContentType.Video.MP4
+                        filename.endsWith(".webm", true) -> ContentType.parse("video/webm")
+                        filename.endsWith(".jpg", true) || filename.endsWith(".jpeg", true) -> ContentType.Image.JPEG
+                        filename.endsWith(".png", true) -> ContentType.Image.PNG
+                        filename.endsWith(".webp", true) -> ContentType.parse("image/webp")
+                        filename.endsWith(".cfg", true) || filename.endsWith(".conf", true) || filename.endsWith(".txt", true) || filename.endsWith(".log", true) -> ContentType.Text.Plain
+                        else -> ContentType.Application.OctetStream
+                    }
+                    if (call.request.queryParameters["inline"] != "1") {
+                        call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"$filename\"")
+                    }
+                    call.respondBytes(bytes, ctype)
+                }
+
+                post("/files/upload") {
+                    val multipart = call.receiveMultipart()
+                    var root = "gcodes"
+                    var targetDir = ""
+                    var startPrint = false
+                    var fileName = ""
+                    var fileBytes: ByteArray? = null
+
+                    multipart.forEachPart { part ->
+                        when (part) {
+                            is PartData.FormItem -> {
+                                when (part.name) {
+                                    "root" -> root = part.value.ifBlank { "gcodes" }
+                                    "path" -> targetDir = part.value.trim().trim('/')
+                                    "print" -> startPrint = part.value.equals("true", true)
+                                }
+                            }
+                            is PartData.FileItem -> {
+                                fileName = part.originalFileName ?: "upload.gcode"
+                                fileBytes = part.provider().toByteArray()
+                            }
+                            else -> {}
+                        }
+                        part.dispose()
+                    }
+
+                    val bytes = fileBytes
+                    if (bytes == null || fileName.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí soubor"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val fullPath = if (targetDir.isNotBlank()) "$targetDir/$fileName" else fileName
+                    val (ok, err) = backend.moonraker.uploadFileBytes(root, fullPath, bytes, startPrint)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Nahrání selhalo"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/files/start") {
+                    val o = JSONObject(call.receiveText())
+                    val path = o.optString("path", "")
+                    if (path.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí cesta"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    backend.moonraker.startPrint(path)
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/files/delete") {
+                    val o = JSONObject(call.receiveText())
+                    val root = o.optString("root", "gcodes")
+                    val path = o.optString("path", "")
+                    val (ok, err) = backend.moonraker.deleteFile(root, path)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Mazání selhalo"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/files/move") {
+                    val o = JSONObject(call.receiveText())
+                    val source = o.optString("source", "")
+                    val dest = o.optString("dest", "")
+                    val (ok, err) = backend.moonraker.moveFile(source, dest)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Přesun selhal"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                get("/files/metadata") {
+                    val path = call.request.queryParameters["path"].orEmpty()
+                    if (path.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí cesta"), HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    val meta = backend.moonraker.fetchFileMetadataJson(path)
+                    call.respondJson(meta ?: JSONObject())
+                }
+
+                post("/files/save-text") {
+                    val o = JSONObject(call.receiveText())
+                    val root = o.optString("root", "config").ifBlank { "config" }
+                    val path = o.optString("path", "").trim().trimStart('/')
+                    val content = o.optString("content", "")
+                    val restart = o.optBoolean("restart", false)
+                    if (path.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí cesta"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val (ok, err) = backend.moonraker.uploadFileBytes(
+                        root = root,
+                        path = path,
+                        bytes = content.toByteArray(Charsets.UTF_8),
+                        startPrint = false
+                    )
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Uložení selhalo"), HttpStatusCode.BadGateway)
+                        return@post
+                    }
+                    if (restart && root == "config") {
+                        backend.moonraker.firmwareRestart()
+                    }
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                get("/history") {
+                    val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 100
+                    val (jobs, totals, err) = backend.moonraker.fetchPrintHistory(limit)
+                    if (err != null) {
+                        call.respondJson(JSONObject().put("error", err), HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val profileId = backend.activeProfile()?.id.orEmpty()
+                    val records = WebEnergyTracker.loadRecords()
+                    val settings = WebEnergyTracker.loadSettings(backend.config.language)
+                    val autoAvgWatts = WebEnergyTracker.calculateAutoAvgWatts(profileId, records)
+                    val monthKwh = WebEnergyTracker.calculateCurrentMonthKwh(profileId, jobs, records, settings)
+
+                    val jobsArr = JSONArray().apply {
+                        jobs.forEach { job ->
+                            val (kwh, isMeasured) = WebEnergyTracker.resolveEnergyKwh(profileId, job, records, settings)
+                            put(JSONObject().apply {
+                                put("jobId", job.jobId)
+                                put("filename", job.filename)
+                                put("status", job.status)
+                                put("startTimeSec", job.startTimeSec)
+                                put("endTimeSec", job.endTimeSec)
+                                put("printDurationSec", job.printDurationSec)
+                                put("totalDurationSec", job.totalDurationSec)
+                                put("filamentUsedMm", job.filamentUsedMm)
+                                put("kwh", kwh)
+                                put("isMeasured", isMeasured)
+                                put("cost", kwh * settings.pricePerKwh)
+                            })
+                        }
+                    }
+                    call.respondJson(JSONObject().apply {
+                        put("jobs", jobsArr)
+                        put("totals", if (totals != null) JSONObject().apply {
+                            put("totalJobs", totals.totalJobs)
+                            put("totalTimeSec", totals.totalTimeSec)
+                            put("totalPrintTimeSec", totals.totalPrintTimeSec)
+                            put("totalFilamentMm", totals.totalFilamentMm)
+                        } else JSONObject.NULL)
+                        put("monthKwh", monthKwh)
+                        put("monthCost", monthKwh * settings.pricePerKwh)
+                        put("autoAvgWatts", autoAvgWatts ?: JSONObject.NULL)
+                        put("energySettings", JSONObject().apply {
+                            put("pricePerKwh", settings.pricePerKwh)
+                            put("estimatedAvgWatts", settings.estimatedAvgWatts)
+                            put("currency", settings.currency)
+                            put("maxWattsAlert", settings.maxWattsAlert)
+                        })
+                    })
+                }
+
+                get("/cam/snapshot") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val snapUrl = backend.resolveCamSnapshotUrl(cam, profile)
+                    if (snapUrl.isBlank()) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val sep = if (snapUrl.contains("?")) "&" else "?"
+                    val req = backend.buildTargetRequest("$snapUrl${sep}_t=${System.currentTimeMillis()}", profile).get().build()
+                    val bytes = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                if (res.isSuccessful) res.body.bytes() else null
+                            }
+                        }.getOrNull()
+                    }
+                    if (bytes == null || bytes.isEmpty()) {
+                        call.respond(HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondBytes(bytes, ContentType.Image.JPEG)
+                    }
+                }
+
+                get("/cam/stream") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val mjpegUrl = backend.resolveCamMjpegUrl(cam, profile)
+                    if (mjpegUrl.isBlank()) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val req = backend.buildTargetRequest(mjpegUrl, profile).get().build()
+                    val upstreamRes = withContext(Dispatchers.IO) {
+                        runCatching { backend.streamClient().newCall(req).execute() }.getOrNull()
+                    }
+                    if (upstreamRes == null || !upstreamRes.isSuccessful) {
+                        upstreamRes?.close()
+                        call.respond(HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val ctype = upstreamRes.header("Content-Type") ?: "multipart/x-mixed-replace; boundary=frame"
+                    call.respondOutputStream(contentType = ContentType.parse(ctype)) {
+                        upstreamRes.use { resp ->
+                            resp.body.byteStream().use { input ->
+                                val buf = ByteArray(8192)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    write(buf, 0, n)
+                                    flush()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                post("/cam/webrtc/request") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respondJson(JSONObject().put("error", "Kamera nenalezena"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val url = backend.resolveWebRtcUrl(cam, profile)
+                    val body = JSONObject().put("type", "request").toString()
+                        .toRequestBody("application/json".toMediaType())
+                    val req = backend.buildTargetRequest(url, profile).post(body).build()
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to JSONObject().put("error", it.message ?: "Chyba").toString() }
+                    }
+                    val statusCode = runCatching {
+                        val parsed = JSONObject(result.second)
+                        if (result.first in 200..299 && parsed.has("error") && !parsed.has("sdp")) {
+                            503
+                        } else {
+                            result.first
+                        }
+                    }.getOrDefault(result.first)
+                    call.respondText(result.second, ContentType.Application.Json, HttpStatusCode.fromValue(statusCode))
+                }
+
+                post("/cam/webrtc/answer") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respondJson(JSONObject().put("error", "Kamera nenalezena"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val payload = JSONObject(call.receiveText())
+                    val ansJson = JSONObject().apply {
+                        put("type", "answer")
+                        put("id", payload.opt("id"))
+                        put("sdp", payload.optString("sdp", ""))
+                    }
+                    val url = backend.resolveWebRtcUrl(cam, profile)
+                    val req = backend.buildTargetRequest(url, profile)
+                        .post(ansJson.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to JSONObject().put("error", it.message ?: "Chyba").toString() }
+                    }
+                    val statusCode = runCatching {
+                        val parsed = JSONObject(result.second)
+                        if (result.first in 200..299 && parsed.has("error")) 502 else result.first
+                    }.getOrDefault(result.first)
+                    call.respondText(result.second.ifBlank { "{}" }, ContentType.Application.Json, HttpStatusCode.fromValue(statusCode))
+                }
+
+                post("/cam/webrtc/whep") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respondJson(JSONObject().put("error", "Kamera nenalezena"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val payload = JSONObject(call.receiveText())
+                    val offerSdp = payload.optString("sdp", "")
+                    val url = backend.resolveWebRtcUrl(cam, profile)
+                    val req = backend.buildTargetRequest(url, profile)
+                        .post(offerSdp.toRequestBody("application/sdp".toMediaType()))
+                        .build()
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to (it.message ?: "Chyba") }
+                    }
+                    if (result.first in 200..299) {
+                        call.respondJson(JSONObject().put("sdp", result.second))
+                    } else {
+                        call.respondJson(JSONObject().put("error", "WHEP HTTP ${result.first}: ${result.second}"), HttpStatusCode.fromValue(result.first))
+                    }
+                }
+            }
+
+            // Reverse proxy for Extended FW (/firmware-config/) & Remote Screen (/screen/) inside <iframe>
+            route("/proxy/{kind}/{profileId}/{path...}") {
+                val proxyHandler: suspend (ApplicationCall) -> Unit = { call ->
+                    val kind = call.parameters["kind"] ?: "fw"
+                    val profileId = call.parameters["profileId"].orEmpty()
+                    val profile = backend.config.profiles.firstOrNull { it.id == profileId } ?: backend.activeProfile()
+                    if (profile == null) {
+                        call.respond(HttpStatusCode.NotFound, "Profile not found")
+                    } else {
+                        val (targetOrigin, authHeader) = backend.resolveProxyTargetOrigin(kind, profile)
+                        if (targetOrigin.isBlank()) {
+                            call.respond(HttpStatusCode.BadGateway, "Target offline")
+                        } else {
+                            val relSegments = call.parameters.getAll("path").orEmpty().joinToString("/")
+                            val rawQuery = call.request.local.uri.substringAfter("?", "")
+                            val queryPart = if (rawQuery.isNotBlank()) "?$rawQuery" else ""
+                            val trailingSlash = if (call.request.local.uri.substringBefore("?").endsWith("/") && relSegments.isNotBlank()) "/" else ""
+                            val upstreamPath = if (relSegments.isBlank()) "/" else "/$relSegments$trailingSlash"
+                            val upstreamUrl = "$targetOrigin$upstreamPath$queryPart"
+                            val method = call.request.httpMethod.value
+                            val ctype = call.request.headers[HttpHeaders.ContentType]
+                            val bodyBytes = if (method == "GET" || method == "HEAD") {
+                                ByteArray(0)
+                            } else {
+                                call.receiveText().toByteArray(Charsets.UTF_8)
+                            }
+                            val reqBuilder = Request.Builder().url(upstreamUrl)
+                            if (authHeader.isNotBlank()) reqBuilder.header("Authorization", authHeader)
+                            val reqBody = when {
+                                method == "GET" || method == "HEAD" -> null
+                                else -> bodyBytes.toRequestBody(ctype?.toMediaTypeOrNull())
+                            }
+                            reqBuilder.method(method, reqBody)
+
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    backend.httpClient().newCall(reqBuilder.build()).execute().use { resp ->
+                                        val respCtype = resp.header("Content-Type") ?: "application/octet-stream"
+                                        val lowerCtype = respCtype.lowercase()
+                                        val prefixBase = "/proxy/$kind/$profileId"
+                                        if (lowerCtype.contains("text/html")) {
+                                            var html = resp.body.string()
+                                            // Rewrite root-relative links so assets & API calls stay under /proxy/{kind}/{profileId}
+                                            html = html.replace(
+                                                Regex("""(href|src|action)=["']/(?!/)"""),
+                                                "$1=\"$prefixBase/"
+                                            )
+                                            val baseInject = """<base href="$prefixBase$upstreamPath"><script>(function(){var p="$prefixBase";var oFetch=window.fetch;if(oFetch){window.fetch=function(u,i){if(typeof u==="string"&&u.startsWith("/")&&!u.startsWith(p)){u=p+u;}return oFetch.call(this,u,i);};}var oOpen=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){if(typeof u==="string"&&u.startsWith("/")&&!u.startsWith(p)){arguments[1]=p+u;}return oOpen.apply(this,arguments);};})();</script>"""
+                                            html = if (html.contains("<head>", ignoreCase = true)) {
+                                                html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>$baseInject")
+                                            } else {
+                                                "$baseInject$html"
+                                            }
+                                            call.respondText(html, ContentType.Text.Html, HttpStatusCode.fromValue(resp.code))
+                                        } else {
+                                            val bytes = if (method == "HEAD") ByteArray(0) else resp.body.bytes()
+                                            call.respondBytes(bytes, ContentType.parse(respCtype), HttpStatusCode.fromValue(resp.code))
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    call.respondText("Proxy error: ${e.message}", ContentType.Text.Plain, HttpStatusCode.BadGateway)
+                                }
+                            }
+                        }
+                    }
+                }
+                get { proxyHandler(call) }
+                post { proxyHandler(call) }
+                put { proxyHandler(call) }
+                delete { proxyHandler(call) }
+                head { proxyHandler(call) }
+            }
+
+            webSocket("/proxy/{kind}/{profileId}/{path...}") {
+                val kind = call.parameters["kind"] ?: "fw"
+                val profileId = call.parameters["profileId"].orEmpty()
+                val profile = backend.config.profiles.firstOrNull { it.id == profileId } ?: backend.activeProfile()
+                if (profile == null) {
+                    close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "No profile"))
+                    return@webSocket
+                }
+                val (targetOrigin, authHeader) = backend.resolveProxyTargetOrigin(kind, profile)
+                if (targetOrigin.isBlank()) {
+                    close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "No upstream"))
+                    return@webSocket
+                }
+                val relSegments = call.parameters.getAll("path").orEmpty().joinToString("/")
+                val wsOrigin = targetOrigin.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+                val wsUrl = "$wsOrigin/$relSegments"
+                val reqBuilder = Request.Builder().url(wsUrl)
+                if (authHeader.isNotBlank()) reqBuilder.header("Authorization", authHeader)
+
+                val session: DefaultWebSocketServerSession = this
+                val upstreamWs = backend.streamClient().newWebSocket(reqBuilder.build(), object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        launch { runCatching { session.send(Frame.Text(text)) } }
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                        launch { runCatching { session.send(Frame.Binary(true, bytes.toByteArray())) } }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        launch { runCatching { session.close() } }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        launch { runCatching { session.close() } }
+                    }
+                })
+                try {
+                    incoming.consumeEach { frame ->
+                        when (frame) {
+                            is Frame.Text -> upstreamWs.send(frame.readText())
+                            is Frame.Binary -> upstreamWs.send(frame.readBytes().toByteString())
+                            else -> {}
+                        }
+                    }
+                } finally {
+                    upstreamWs.close(1000, "Client closed")
+                }
+            }
+
+            staticResources("/", "static") {
+                default("index.html")
+            }
+        }
+    }.start(wait = true)
+}

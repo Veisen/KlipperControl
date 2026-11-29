@@ -1,0 +1,2970 @@
+package cz.klipper.klippercontrol
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.edit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.webrtc.SurfaceViewRenderer
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.util.Locale
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+
+data class PrinterProfile(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: String = "7125",
+    val remoteUrl: String = "",
+    val useRemote: Boolean = false,
+    val remoteToken: String = "",
+    val fallbackCamUrl: String = "",
+    val fallbackCamMode: WebRtcMode = WebRtcMode.CAMERA_STREAMER,
+    val powerMode: PowerMode = PowerMode.NONE,
+    val shellyHost: String = "",
+    val shellyRemoteUrl: String = "",
+    val mqttPrefix: String = ""
+) {
+    fun effectiveEndpoint(): String {
+        if (useRemote && remoteUrl.isNotBlank()) {
+            val trimmed = remoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+        if (cleanHost.isBlank()) return ""
+        val cleanPort = port.trim().ifBlank { "7125" }
+        return "http://$cleanHost:$cleanPort"
+    }
+
+    fun effectiveShellyUrl(): String {
+        if (useRemote && shellyRemoteUrl.isNotBlank()) {
+            val trimmed = shellyRemoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val clean = shellyHost.trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "http://$clean"
+        }
+    }
+}
+
+internal fun loadProfiles(context: Context): List<PrinterProfile> {
+    val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+    val raw = prefs.getString("profiles_json", null)
+    if (!raw.isNullOrBlank()) {
+        try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<PrinterProfile>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    PrinterProfile(
+                        id = o.optString("id", "p_$i"),
+                        name = o.optString("name", "Klipper"),
+                        host = o.optString("host", "192.168.1.100"),
+                        port = o.optString("port", "7125"),
+                        fallbackCamUrl = o.optString("cam_url", ""),
+                        fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
+                        powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
+                        shellyHost = o.optString("shelly_host", ""),
+                        mqttPrefix = o.optString("mqtt_prefix", ""),
+                        remoteUrl = o.optString("remote_url", ""),
+                        useRemote = o.optBoolean("use_remote", false),
+                        remoteToken = o.optString("remote_token", ""),
+                        shellyRemoteUrl = o.optString("shelly_remote_url", "")
+                    )
+                )
+            }
+            if (list.isNotEmpty()) return list
+        } catch (_: Exception) { }
+    }
+    val oldHost = prefs.getString("host", "192.168.1.100") ?: "192.168.1.100"
+    val oldPort = prefs.getString("port", "7125") ?: "7125"
+    val oldCam = prefs.getString("cam_url", "") ?: ""
+    val oldMode = if (prefs.getString("cam_mode", "CAMERA_STREAMER") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER
+    return listOf(
+        PrinterProfile(
+            id = "default",
+            name = "Snapmaker U1",
+            host = oldHost,
+            port = oldPort,
+            fallbackCamUrl = oldCam,
+            fallbackCamMode = oldMode
+        )
+    )
+}
+
+internal fun saveProfiles(context: Context, profiles: List<PrinterProfile>, activeId: String) {
+    val arr = JSONArray()
+    profiles.forEach { p ->
+        arr.put(JSONObject().apply {
+            put("id", p.id)
+            put("name", p.name)
+            put("host", p.host)
+            put("port", p.port)
+            put("cam_url", p.fallbackCamUrl)
+            put("cam_mode", p.fallbackCamMode.name)
+            put("power_mode", p.powerMode.name)
+            put("shelly_host", p.shellyHost)
+            put("mqtt_prefix", p.mqttPrefix)
+            put("remote_url", p.remoteUrl)
+            put("use_remote", p.useRemote)
+            put("remote_token", p.remoteToken)
+            put("shelly_remote_url", p.shellyRemoteUrl)
+        })
+    }
+    context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
+        putString("profiles_json", arr.toString())
+        putString("active_profile_id", activeId)
+    }
+    cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
+}
+
+internal fun loadMqttConfig(context: Context): MqttConfig {
+    val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+    return MqttConfig(
+        host = prefs.getString("mqtt_host", "") ?: "",
+        port = prefs.getString("mqtt_port", "1883") ?: "1883",
+        user = prefs.getString("mqtt_user", "") ?: "",
+        pass = prefs.getString("mqtt_pass", "") ?: ""
+    )
+}
+
+internal fun saveMqttConfig(context: Context, cfg: MqttConfig) {
+    context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
+        putString("mqtt_host", cfg.host.trim())
+        putString("mqtt_port", cfg.port.trim().ifBlank { "1883" })
+        putString("mqtt_user", cfg.user.trim())
+        putString("mqtt_pass", cfg.pass)
+    }
+}
+
+private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
+    val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+    if (cleanHost.isBlank()) return false
+    val portNum = port.trim().toIntOrNull() ?: 7125
+    return try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(cleanHost, portNum), timeoutMs)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val sharedUriState = mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CrashLogger.install(applicationContext)
+        NotificationHelper.createChannel(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+        }
+        handleIncomingIntent(intent)
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    U1ControlApp(
+                        sharedUri = sharedUriState.value,
+                        onClearSharedUri = { sharedUriState.value = null }
+                    )
+                }
+            }
+            CrashReportDialog()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            Intent.ACTION_VIEW -> intent.data
+            else -> null
+        }
+        if (uri != null) {
+            sharedUriState.value = uri
+        }
+    }
+}
+
+@Composable
+fun U1ControlApp(
+    sharedUri: Uri? = null,
+    onClearSharedUri: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val isWide = config.screenWidthDp >= 600 || config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val prefs = remember { context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE) }
+    val moonraker = PrinterSession.moonraker
+    val powerController = PrinterSession.powerController
+    val state by moonraker.state.collectAsState()
+    val autoPowerOff by PrinterSession.autoPowerOff.collectAsState()
+
+    var mqttConfig by remember { mutableStateOf(loadMqttConfig(context)) }
+    val powerState by powerController.state.collectAsState()
+
+    var runInBackground by remember {
+        mutableStateOf(prefs.getBoolean("run_in_background", false))
+    }
+
+    var snapshotIntervalMs by remember {
+        mutableLongStateOf(prefs.getLong("snapshot_interval_ms", 600L))
+    }
+
+    var autoSwitchLanCf by remember {
+        mutableStateOf(prefs.getBoolean("auto_switch_lan_cf", true))
+    }
+    var networkChangeTick by remember { mutableIntStateOf(0) }
+
+    var profiles by remember { mutableStateOf(loadProfiles(context)) }
+    var activeProfileId by remember {
+        mutableStateOf(prefs.getString("active_profile_id", null) ?: profiles.first().id)
+    }
+    val activeProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
+
+    var selectedLang by remember {
+        val saved = prefs.getString("lang", AppLanguage.AUTO.code)
+        mutableStateOf(AppLanguage.entries.firstOrNull { it.code == saved } ?: AppLanguage.AUTO)
+    }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
+
+    DisposableEffect(Unit) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                mainHandler.post { networkChangeTick++ }
+            }
+            override fun onLost(network: Network) {
+                mainHandler.post { networkChangeTick++ }
+            }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    mainHandler.post { networkChangeTick++ }
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) { }
+        onDispose {
+            try {
+                cm.unregisterNetworkCallback(callback)
+            } catch (_: Exception) { }
+        }
+    }
+
+    LaunchedEffect(activeProfile.id, state.printState, state.filename, powerState.totalKwh, powerState.online) {
+        PrintEnergyTracker.onPrintStateUpdate(
+            context = context,
+            profileId = activeProfile.id,
+            printState = state.printState,
+            filename = state.filename,
+            powerState = powerState
+        )
+    }
+
+    LaunchedEffect(activeProfile.id, autoSwitchLanCf, networkChangeTick) {
+        if (autoSwitchLanCf && activeProfile.remoteUrl.isNotBlank() && activeProfile.host.isNotBlank()) {
+            // Chvíli počkej, než Android dokončí přepnutí routovací tabulky na Wi-Fi
+            kotlinx.coroutines.delay(800)
+            var lanOk = withContext(Dispatchers.IO) {
+                isLanReachable(activeProfile.host, activeProfile.port)
+            }
+            // Pokud zrovna nabíhá Wi-Fi, zkus ještě jednou za sekundu
+            if (!lanOk && activeProfile.useRemote) {
+                kotlinx.coroutines.delay(1500)
+                lanOk = withContext(Dispatchers.IO) {
+                    isLanReachable(activeProfile.host, activeProfile.port)
+                }
+            }
+            val desiredRemote = !lanOk
+            if (activeProfile.useRemote != desiredRemote) {
+                val updated = activeProfile.copy(useRemote = desiredRemote)
+                profiles = profiles.map { if (it.id == updated.id) updated else it }
+                saveProfiles(context, profiles, activeProfileId)
+                PrinterSession.applyProfile(updated, mqttConfig)
+                PrinterStatusWidget.requestAllUpdates(context)
+                PrinterCameraWidget.requestAllUpdates(context)
+            }
+        }
+    }
+
+    LaunchedEffect(activeProfile, mqttConfig) {
+        PrinterSession.applyProfile(activeProfile, mqttConfig)
+        cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
+    }
+
+    LaunchedEffect(Unit) {
+        cz.klipper.klippercontrol.auto.CarMediaBridge.syncFromPrefs(context)
+        cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
+    }
+
+    LaunchedEffect(state.connected, state.printState, state.progress, state.bedTemp, activeProfile.id) {
+        cz.klipper.klippercontrol.wear.PhoneWearSyncManager.pushStateToWatches(context)
+    }
+
+    LaunchedEffect(runInBackground) {
+        if (runInBackground) {
+            PrinterBackgroundService.start(context)
+        } else {
+            PrinterBackgroundService.stop(context)
+        }
+    }
+
+    LaunchedEffect(state.hasExtendedFw) {
+        if (!state.hasExtendedFw && selectedTab == 3) {
+            selectedTab = 0
+        }
+    }
+
+    var lastPrintState by remember { mutableStateOf(state.printState) }
+    LaunchedEffect(state.printState, state.printMessage) {
+        if (!runInBackground && state.printState != lastPrintState) {
+            val strings = resolveStrings(selectedLang)
+            val file = state.filename.ifBlank { strings.notifUnknownFile }
+            val pct = "${(state.progress * 100).toInt()}% ${strings.notifProgressSuffix}"
+            val reason = state.printMessage.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+
+            when (state.printState) {
+                "complete" -> NotificationHelper.sendPrintAlert(
+                    context,
+                    "${activeProfile.name}: ${strings.notifPrintComplete}",
+                    "$file ($pct)"
+                )
+                "paused" -> NotificationHelper.sendPrintAlert(
+                    context,
+                    "${activeProfile.name}: ${strings.notifPrintPaused}",
+                    "$file ($pct)"
+                )
+                "error" -> NotificationHelper.sendPrintAlert(
+                    context,
+                    "${activeProfile.name}: ${strings.notifPrintError}",
+                    "$file ($pct)$reason"
+                )
+            }
+            lastPrintState = state.printState
+        }
+    }
+
+    val currentRunInBackground by rememberUpdatedState(runInBackground)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!currentRunInBackground) {
+                moonraker.disconnect()
+                powerController.stop()
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalStrings provides resolveStrings(selectedLang)) {
+        val s = LocalStrings.current
+
+        val navItems = buildList {
+            add(Triple(0, Icons.Default.Home, s.tabPrinter))
+            add(Triple(5, Icons.AutoMirrored.Filled.List, s.tabFiles))
+            add(Triple(1, Icons.Default.Build, s.tabControl))
+            add(Triple(6, Icons.Default.PlayArrow, s.tabConsole))
+            add(Triple(2, Icons.Default.Menu, s.tabHeads))
+            if (state.hasExtendedFw) {
+                add(Triple(3, Icons.Default.Info, s.tabFw))
+            }
+            add(Triple(4, Icons.Default.Settings, s.tabSettings))
+        }
+
+        val content: @Composable () -> Unit = {
+            when (selectedTab) {
+                0 -> PrinterTab(
+                    state = state,
+                    moonraker = moonraker,
+                    powerState = powerState,
+                    powerController = powerController,
+                    autoPowerOff = autoPowerOff,
+                    snapshotIntervalMs = snapshotIntervalMs,
+                    profiles = profiles,
+                    activeProfile = activeProfile,
+                    isWide = isWide,
+                    onToggleAutoPowerOff = { enabled ->
+                        PrinterSession.setAutoPowerOff(enabled)
+                        if (enabled && !runInBackground) {
+                            runInBackground = true
+                            prefs.edit { putBoolean("run_in_background", true) }
+                        }
+                    },
+                    onSelectProfile = { p ->
+                        activeProfileId = p.id
+                        saveProfiles(context, profiles, p.id)
+                        PrinterStatusWidget.requestAllUpdates(context)
+                        PrinterCameraWidget.requestAllUpdates(context)
+                    },
+                    onToggleRemote = {
+                        if (activeProfile.remoteUrl.isNotBlank()) {
+                            val updated = activeProfile.copy(useRemote = !activeProfile.useRemote)
+                            profiles = profiles.map { if (it.id == updated.id) updated else it }
+                            saveProfiles(context, profiles, activeProfileId)
+                            PrinterSession.applyProfile(updated, mqttConfig)
+                            PrinterStatusWidget.requestAllUpdates(context)
+                            PrinterCameraWidget.requestAllUpdates(context)
+                        }
+                    }
+                )
+                1 -> VisualControlTab(state, moonraker, isWide)
+                2 -> FilamentHeadsTab(state, moonraker, isWide)
+                3 -> ExtendedFwTab(
+                    activeProfile = activeProfile,
+                    guiCam = guiCam
+                )
+                4 -> SettingsTab(
+                    profiles = profiles,
+                    activeProfile = activeProfile,
+                    mqttConfig = mqttConfig,
+                    selectedLang = selectedLang,
+                    runInBackground = runInBackground,
+                    autoSwitchLanCf = autoSwitchLanCf,
+                    onToggleAutoSwitchLanCf = { enabled ->
+                        autoSwitchLanCf = enabled
+                        prefs.edit { putBoolean("auto_switch_lan_cf", enabled) }
+                    },
+                    connected = state.connected,
+                    statusText = state.statusText,
+                    moonraker = moonraker,
+                    isWide = isWide,
+                    onLanguageChange = { newLang ->
+                        selectedLang = newLang
+                        prefs.edit { putString("lang", newLang.code) }
+                        cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
+                    },
+                    snapshotIntervalMs = snapshotIntervalMs,
+                    onSnapshotIntervalChange = { ms ->
+                        snapshotIntervalMs = ms
+                        prefs.edit { putLong("snapshot_interval_ms", ms) }
+                    },
+                    onToggleBackground = { enabled ->
+                        runInBackground = enabled
+                        prefs.edit { putBoolean("run_in_background", enabled) }
+                    },
+                    onSelectProfile = { p ->
+                        activeProfileId = p.id
+                        saveProfiles(context, profiles, p.id)
+                        PrinterStatusWidget.requestAllUpdates(context)
+                        PrinterCameraWidget.requestAllUpdates(context)
+                    },
+                    onSaveProfile = { updated ->
+                        val exists = profiles.any { it.id == updated.id }
+                        profiles = if (exists) {
+                            profiles.map { if (it.id == updated.id) updated else it }
+                        } else {
+                            profiles + updated
+                        }
+                        activeProfileId = updated.id
+                        saveProfiles(context, profiles, updated.id)
+                        PrinterSession.applyProfile(updated, mqttConfig)
+                        PrinterStatusWidget.requestAllUpdates(context)
+                        PrinterCameraWidget.requestAllUpdates(context)
+                    },
+                    onDeleteProfile = { idToDelete ->
+                        if (profiles.size > 1) {
+                            profiles = profiles.filterNot { it.id == idToDelete }
+                            activeProfileId = profiles.first().id
+                            saveProfiles(context, profiles, activeProfileId)
+                        }
+                    },
+                    onSaveMqttConfig = { cfg ->
+                        mqttConfig = cfg
+                        saveMqttConfig(context, cfg)
+                    },
+                    onImportBackup = { backup ->
+                        profiles = backup.profiles
+                        activeProfileId = backup.activeProfileId
+                        mqttConfig = backup.mqttConfig
+                        selectedLang = backup.language
+                        backup.runInBackground?.let { runInBackground = it }
+                        backup.snapshotIntervalMs?.let { snapshotIntervalMs = it }
+                        backup.autoSwitchLanCf?.let { autoSwitchLanCf = it }
+
+                        saveProfiles(context, backup.profiles, backup.activeProfileId)
+                        saveMqttConfig(context, backup.mqttConfig)
+                        prefs.edit {
+                            putString("lang", backup.language.code)
+                            backup.runInBackground?.let { putBoolean("run_in_background", it) }
+                            backup.snapshotIntervalMs?.let { putLong("snapshot_interval_ms", it) }
+                            backup.autoSwitchLanCf?.let { putBoolean("auto_switch_lan_cf", it) }
+                        }
+
+                        backup.energySettings?.let { PrintEnergyTracker.saveSettings(context, it) }
+                        backup.energyRecords?.let { PrintEnergyTracker.replaceRecords(context, it) }
+                        backup.aaCoolwalkMediaWidget?.let {
+                            cz.klipper.klippercontrol.auto.CarMediaBridge.setEnabled(context, it)
+                        }
+
+                        val newActive = backup.profiles.firstOrNull { it.id == backup.activeProfileId }
+                            ?: backup.profiles.first()
+                        PrinterSession.applyProfile(newActive, backup.mqttConfig)
+                        SettingsBackup.restoreFilaments(context, backup.filaments)
+                        PrinterStatusWidget.requestAllUpdates(context)
+                        PrinterCameraWidget.requestAllUpdates(context)
+                    }
+                )
+                5 -> key(activeProfile.id) {
+                    FilesTab(
+                        moonraker = moonraker,
+                        profileId = activeProfile.id,
+                        onPrintStarted = { selectedTab = 0 }
+                    )
+                }
+                6 -> MacrosConsoleTab(
+                    state = state,
+                    moonraker = moonraker,
+                    isWide = isWide
+                )
+            }
+        }
+
+        Scaffold(
+            bottomBar = {
+                if (!isWide) {
+                    val labelFontSize = if (navItems.size > 6) 9.sp else 10.sp
+                    Surface(
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .height(62.dp)
+                                .padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            navItems.forEach { (idx, icon, label) ->
+                                val selected = selectedTab == idx
+                                val contentColor = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable { selectedTab = idx }
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                                else Color.Transparent
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                contentColor
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = label,
+                                        color = contentColor,
+                                        fontSize = labelFontSize,
+                                        lineHeight = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isWide) Modifier.safeDrawingPadding() else Modifier.padding(padding))
+            ) {
+                if (isWide) {
+                    NavigationRail {
+                        navItems.forEach { (idx, icon, label) ->
+                            NavigationRailItem(
+                                selected = selectedTab == idx,
+                                onClick = { selectedTab = idx },
+                                icon = { Icon(icon, contentDescription = null) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    key("main_tab_host") {
+                        content()
+                    }
+                }
+            }
+        }
+        sharedUri?.let { uri ->
+            val fileName = remember(uri) { getFileNameFromUri(context, uri) ?: "shared.gcode" }
+            var uploading by remember(uri) { mutableStateOf(false) }
+
+            fun doUpload(startPrint: Boolean) {
+                uploading = true
+                val bytes = try {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                } catch (_: Exception) { null }
+                if (bytes == null) {
+                    uploading = false
+                    Toast.makeText(context, s.cannotReadFile, Toast.LENGTH_LONG).show()
+                    return
+                }
+                moonraker.uploadFileBytes("gcodes", fileName, bytes, startPrint) { ok, err ->
+                    uploading = false
+                    if (ok) {
+                        Toast.makeText(context, "${s.uploadedPrefix}: $fileName", Toast.LENGTH_SHORT).show()
+                        if (startPrint) selectedTab = 0
+                        onClearSharedUri()
+                    } else {
+                        Toast.makeText(context, "${s.errorPrefix}: $err", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
+            AlertDialog(
+                onDismissRequest = { if (!uploading) onClearSharedUri() },
+                title = { Text("${s.uploadToPrinterTitle} ${activeProfile.name}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(fileName, fontWeight = FontWeight.Bold)
+                        if (uploading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(enabled = !uploading, onClick = { doUpload(false) }) {
+                            Text(s.uploadOnly)
+                        }
+                        Button(enabled = !uploading, onClick = { doUpload(true) }) {
+                            Text(s.printAction)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !uploading, onClick = onClearSharedUri) { Text(s.cancel) }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun PrinterTab(
+    state: PrinterState,
+    moonraker: MoonrakerClient,
+    powerState: PowerState,
+    powerController: PowerController,
+    autoPowerOff: Boolean,
+    profiles: List<PrinterProfile>,
+    snapshotIntervalMs: Long,
+    activeProfile: PrinterProfile,
+    isWide: Boolean,
+    onToggleAutoPowerOff: (Boolean) -> Unit,
+    onSelectProfile: (PrinterProfile) -> Unit,
+    onToggleRemote: () -> Unit
+) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    val filamentSlots = remember(state.toolheads) { loadFilamentSlots(context) }
+
+    val effectiveCams = remember(state.webcams, activeProfile.fallbackCamUrl, activeProfile.fallbackCamMode) {
+        if (state.webcams.isNotEmpty()) {
+            state.webcams
+        } else if (activeProfile.fallbackCamUrl.isNotBlank()) {
+            val svc = if (activeProfile.fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
+            listOf(
+                WebcamInfo(
+                    name = "Camera",
+                    streamUrl = activeProfile.fallbackCamUrl.trim(),
+                    service = svc,
+                    snapshotUrl = ""
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    var selectedCamIndex by rememberSaveable(activeProfile.id) { mutableStateOf<Int?>(null) }
+    var selectedCamMode by rememberSaveable(activeProfile.id, activeProfile.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
+    var webReloadTrigger by remember { mutableIntStateOf(0) }
+
+    val defaultCamIndex = remember(effectiveCams) {
+        val realIdx = effectiveCams.indexOfFirst { !it.isRemoteScreen }
+        if (realIdx >= 0) realIdx else 0
+    }
+    val safeCamIndex = (selectedCamIndex ?: defaultCamIndex)
+        .coerceIn(0, (effectiveCams.size - 1).coerceAtLeast(0))
+    val detectedCam = effectiveCams.getOrNull(safeCamIndex)
+
+    val defaultCamMode = remember(detectedCam, activeProfile.useRemote) {
+        when {
+            detectedCam?.isRemoteScreen == true -> AndroidCamMode.REMOTE_SCREEN
+            activeProfile.useRemote -> AndroidCamMode.SNAPSHOT
+            detectedCam?.isWebRtc == true -> AndroidCamMode.WEBRTC
+            else -> AndroidCamMode.MJPEG
+        }
+    }
+    val activeCamMode = remember(selectedCamMode, defaultCamMode, detectedCam) {
+        val chosen = selectedCamMode ?: defaultCamMode
+        when {
+            chosen == AndroidCamMode.WEBRTC && detectedCam?.isWebRtc != true -> AndroidCamMode.MJPEG
+            chosen == AndroidCamMode.REMOTE_SCREEN && detectedCam?.isRemoteScreen != true -> defaultCamMode
+            else -> chosen
+        }
+    }
+
+    val effectiveCamUrl = detectedCam?.streamUrl?.ifBlank { activeProfile.fallbackCamUrl } ?: activeProfile.fallbackCamUrl
+    val effectiveIsWebRtc = detectedCam?.isWebRtc ?: true
+    val effectiveWebRtcMode = detectedCam?.webrtcMode ?: activeProfile.fallbackCamMode
+    val remoteScreenUrl = remember(detectedCam, activeProfile.id, activeProfile.useRemote, activeProfile.host, activeProfile.remoteUrl) {
+        if (detectedCam?.isRemoteScreen == true) resolveAndroidRemoteScreenUrl(detectedCam, activeProfile) else ""
+    }
+
+    var cameraStatus by remember { mutableStateOf(s.cameraInactive) }
+    var webrtcClient by remember { mutableStateOf<WebRtcClient?>(null) }
+
+    var tempDialogTarget by remember { mutableStateOf<Triple<String, Int, (Int) -> Unit>?>(null) }
+    var showExcludeDialog by remember { mutableStateOf(false) }
+    var showFullscreenCam by rememberSaveable { mutableStateOf(false) }
+    var showProfileMenu by remember { mutableStateOf(false) }
+    var showPowerOffConfirm by remember { mutableStateOf(false) }
+    var showFleetDialog by remember { mutableStateOf(false) }
+    var showKlipperErrorDialog by remember { mutableStateOf(false) }
+    var showPidDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(activeProfile.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
+        onDispose {
+            webrtcClient?.release()
+            webrtcClient = null
+        }
+    }
+
+    val effectiveSnapshotUrl = detectedCam?.snapshotUrl?.ifBlank {
+        when {
+            effectiveCamUrl.contains("action=stream") -> effectiveCamUrl.replace("action=stream", "action=snapshot")
+            activeProfile.effectiveEndpoint().isNotBlank() -> "${activeProfile.effectiveEndpoint()}/webcam/snapshot.jpg"
+            else -> ""
+        }
+    } ?: "${activeProfile.effectiveEndpoint()}/webcam/snapshot.jpg"
+
+    val effectiveMjpegUrl = when {
+        !effectiveIsWebRtc -> effectiveCamUrl
+        effectiveCamUrl.contains("/webrtc") -> effectiveCamUrl.substringBefore("/webrtc") + "/?action=stream"
+        activeProfile.effectiveEndpoint().isNotBlank() -> "${activeProfile.effectiveEndpoint()}/webcam/?action=stream"
+        else -> effectiveCamUrl
+    }
+
+    val hasCameraContent = when (activeCamMode) {
+        AndroidCamMode.REMOTE_SCREEN -> remoteScreenUrl.isNotBlank()
+        AndroidCamMode.SNAPSHOT -> effectiveSnapshotUrl.isNotBlank()
+        AndroidCamMode.WEBRTC -> effectiveCamUrl.isNotBlank()
+        AndroidCamMode.MJPEG -> effectiveMjpegUrl.isNotBlank()
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    val cameraCard = remember(
+        effectiveCams,
+        safeCamIndex,
+        activeCamMode,
+        effectiveCamUrl,
+        effectiveSnapshotUrl,
+        effectiveMjpegUrl,
+        remoteScreenUrl,
+        effectiveIsWebRtc,
+        effectiveWebRtcMode,
+        activeProfile.useRemote,
+        activeProfile.remoteToken,
+        snapshotIntervalMs,
+        webReloadTrigger
+    ) {
+        movableContentOf {
+            if (hasCameraContent || effectiveCams.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when (activeCamMode) {
+                                AndroidCamMode.REMOTE_SCREEN -> {
+                                    if (!showFullscreenCam && remoteScreenUrl.isNotBlank()) {
+                                        RemoteScreenWebView(
+                                            url = remoteScreenUrl,
+                                            remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                            reloadTrigger = webReloadTrigger,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = s.remoteScreen,
+                                            color = Color.LightGray,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                                AndroidCamMode.SNAPSHOT -> {
+                                    SnapshotCameraView(
+                                        snapshotUrl = effectiveSnapshotUrl,
+                                        remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                        intervalMs = snapshotIntervalMs,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it }
+                                    )
+                                }
+                                AndroidCamMode.WEBRTC -> {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            SurfaceViewRenderer(ctx).also { renderer ->
+                                                webrtcClient?.release()
+                                                val client = WebRtcClient(ctx, renderer) { status ->
+                                                    cameraStatus = status
+                                                }
+                                                webrtcClient = client
+                                                client.start(effectiveCamUrl, effectiveWebRtcMode)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                AndroidCamMode.MJPEG -> {
+                                    MjpegStreamView(url = effectiveMjpegUrl, modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val label = when (activeCamMode) {
+                                AndroidCamMode.REMOTE_SCREEN -> "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})"
+                                AndroidCamMode.SNAPSHOT -> cameraStatus
+                                AndroidCamMode.WEBRTC -> cameraStatus
+                                AndroidCamMode.MJPEG -> "MJPEG (${detectedCam?.name?.ifBlank { "Cam" } ?: "Cam"})"
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (activeCamMode == AndroidCamMode.REMOTE_SCREEN) {
+                                    IconButton(
+                                        onClick = { webReloadTrigger++ },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = s.refresh)
+                                    }
+                                } else if (activeCamMode == AndroidCamMode.WEBRTC) {
+                                    OutlinedButton(onClick = { webrtcClient?.stop(); cameraStatus = s.stop }) {
+                                        Text(s.stop)
+                                    }
+                                    Button(onClick = { webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode) }) {
+                                        Text(s.connectCamera)
+                                    }
+                                }
+                                OutlinedButton(onClick = {
+                                    webrtcClient?.stop()
+                                    showFullscreenCam = true
+                                }) {
+                                    Text("⛶")
+                                }
+                            }
+                        }
+
+                        if (effectiveCams.size > 1 || detectedCam?.isRemoteScreen == true || detectedCam?.isWebRtc == true) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (effectiveCams.size > 1) {
+                                    effectiveCams.forEachIndexed { idx, cam ->
+                                        val chipLabel = if (cam.isRemoteScreen) "${cam.name} (GUI)" else cam.name
+                                        FilterChip(
+                                            selected = idx == safeCamIndex,
+                                            onClick = {
+                                                selectedCamIndex = idx
+                                                selectedCamMode = null
+                                            },
+                                            label = { Text(chipLabel, maxLines = 1) }
+                                        )
+                                    }
+                                }
+                                if (detectedCam?.isRemoteScreen == true) {
+                                    FilterChip(
+                                        selected = activeCamMode == AndroidCamMode.REMOTE_SCREEN,
+                                        onClick = { selectedCamMode = AndroidCamMode.REMOTE_SCREEN },
+                                        label = { Text(s.remoteScreen, maxLines = 1) }
+                                    )
+                                }
+                                if (detectedCam?.isWebRtc == true) {
+                                    FilterChip(
+                                        selected = activeCamMode == AndroidCamMode.WEBRTC,
+                                        onClick = { selectedCamMode = AndroidCamMode.WEBRTC },
+                                        label = { Text("WebRTC", maxLines = 1) }
+                                    )
+                                }
+                                if (effectiveMjpegUrl.isNotBlank()) {
+                                    FilterChip(
+                                        selected = activeCamMode == AndroidCamMode.MJPEG,
+                                        onClick = { selectedCamMode = AndroidCamMode.MJPEG },
+                                        label = { Text("MJPEG", maxLines = 1) }
+                                    )
+                                }
+                                if (effectiveSnapshotUrl.isNotBlank()) {
+                                    FilterChip(
+                                        selected = activeCamMode == AndroidCamMode.SNAPSHOT,
+                                        onClick = { selectedCamMode = AndroidCamMode.SNAPSHOT },
+                                        label = { Text("Snapshot", maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val headerRow: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+            Box {
+                FilledTonalButton(
+                    onClick = { showProfileMenu = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(activeProfile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
+                    profiles.forEach { p ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        p.name,
+                                        fontWeight = if (p.id == activeProfile.id) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                }
+                            },
+                            trailingIcon = {
+                                if (p.id == activeProfile.id) {
+                                    Icon(Icons.Default.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                showProfileMenu = false
+                                onSelectProfile(p)
+                            }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activeProfile.remoteUrl.isNotBlank()) {
+                    FilterChip(
+                        selected = activeProfile.useRemote,
+                        onClick = onToggleRemote,
+                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN") }
+                    )
+                }
+                AssistChip(
+                    onClick = { showFleetDialog = true },
+                    label = { Text("${s.fleetButton} (${profiles.size})") }
+                )
+                AssistChip(
+                    onClick = {},
+                    label = { Text(if (state.connected) s.online else s.offline) }
+                )
+            }
+                val kState = state.klippyState.lowercase()
+                if (state.connected && kState.isNotBlank() && kState != "ready") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showKlipperErrorDialog = true },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Klipper: ${state.klippyState.uppercase()}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (state.klippyMessage.isNotBlank()) {
+                                    Text(
+                                        text = state.klippyMessage.lineSequence().firstOrNull().orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { moonraker.firmwareRestart() }) {
+                                Text(s.fwRestart, color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val powerCard: @Composable () -> Unit = {
+        if (powerState.configured) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (powerState.online) "${s.powerLabel}: ${String.format(Locale.US, "%.1f W", powerState.powerW)}" else powerState.statusText,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (powerState.online) {
+                                val details = buildString {
+                                    if (powerState.voltageV > 0) append(String.format(Locale.US, "%.0f V • %.2f A • ", powerState.voltageV, powerState.currentA))
+                                    append("${s.totalEnergyLabel} ${String.format(Locale.US, "%.2f kWh", powerState.totalKwh)}")
+                                }
+                                Text(details, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                        }
+                        Switch(
+                            checked = powerState.isOn,
+                            enabled = powerState.online,
+                            onCheckedChange = { turnOn ->
+                                if (!turnOn && state.printState == "printing") showPowerOffConfirm = true
+                                else powerController.setPower(turnOn)
+                            }
+                        )
+                    }
+
+                    if (powerState.online && powerState.isOn) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.autoPowerOffTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(s.autoPowerOffDesc, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                            Switch(
+                                checked = autoPowerOff,
+                                onCheckedChange = onToggleAutoPowerOff
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val printStatusCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${s.printLabel}: ${state.printState} (${(state.progress * 100).toInt()}%)")
+                if (state.filename.isNotEmpty()) {
+                    Text(state.filename, style = MaterialTheme.typography.bodySmall)
+                }
+                if (!state.currentObject.isNullOrBlank()) {
+                    Text(
+                        "${s.currentObject}: ${state.currentObject}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { state.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { moonraker.pausePrint() }, modifier = Modifier.weight(1f)) { Text(s.pause) }
+                    Button(onClick = { moonraker.resumePrint() }, modifier = Modifier.weight(1f)) { Text(s.resume) }
+                    OutlinedButton(onClick = { moonraker.cancelPrint() }, modifier = Modifier.weight(1f)) { Text(s.cancel) }
+                }
+                OutlinedButton(
+                    onClick = { showExcludeDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
+                    Text("${s.excludeBtn}$countText")
+                }
+                Button(
+                    onClick = { moonraker.emergencyStop() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("EMERGENCY STOP")
+                }
+            }
+        }
+    }
+
+    val quickActionsCard: @Composable () -> Unit = {
+        val isPrinting = state.printState == "printing"
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    s.quickActionsTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.home() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Home (G28)", maxLines = 1) }
+
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.bedMeshCalibrate() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Bed Mesh", maxLines = 1) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.sendGcode("PROBE_EDDY_NG_TAP") },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("EDDYng Tap", maxLines = 1) }
+
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { showPidDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.pidTuningTitle, maxLines = 1) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.toolheads.size > 1) {
+                        OutlinedButton(
+                            enabled = !isPrinting,
+                            onClick = { moonraker.detachToolhead() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(s.detachHead, maxLines = 1) }
+                    }
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.motorsOff() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.motorsOffAction, maxLines = 1) }
+
+                    FilledTonalButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.saveConfig() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("SAVE_CONFIG", maxLines = 1) }
+                }
+            }
+        }
+    }
+
+    val tempsAndHeadsSection: @Composable () -> Unit = {
+        val isMultiTool = state.toolheads.size > 1
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TemperatureChartCard(state)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.printHeadsHint, style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { moonraker.cooldownAll() }) {
+                    Text(s.cooldownAll)
+                }
+            }
+
+            state.toolheads.chunked(if (isMultiTool) 2 else 1).forEach { rowTools ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowTools.forEach { tool ->
+                        val isActive = state.activeExtruder == tool.objectName
+                        val localSlot = filamentSlots.getOrElse(tool.index) {
+                            FilamentSlotInfo(colorHex = FilamentPalette[tool.index % FilamentPalette.size])
+                        }
+                        val slotInfo = resolveFilamentSlot(tool, localSlot)
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    tempDialogTarget = Triple(
+                                        tool.label,
+                                        tool.target.toInt()
+                                    ) { newTemp -> moonraker.setToolheadTemp(tool.objectName, newTemp) }
+                                },
+                            border = if (isActive && isMultiTool) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(slotInfo.colorHex))
+                                        )
+                                        Text(
+                                            text = if (isActive && isMultiTool) "${tool.label} ★ ${slotInfo.material}" else "${tool.label} ${slotInfo.material}",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            color = if (isActive && isMultiTool) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                        )
+                                    }
+                                    if (isMultiTool) {
+                                        OutlinedButton(
+                                            onClick = { moonraker.selectToolhead(tool.index) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text(s.select, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    String.format(Locale.US, "%.1f °C / %.0f °C", tool.temp, tool.target),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                        }
+                    }
+                    if (isMultiTool && rowTools.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        tempDialogTarget = Triple(s.bedHint, state.bedTarget.toInt()) { newTemp ->
+                            moonraker.setBedTemp(newTemp)
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.bedHint, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        String.format(Locale.US, "%.1f °C / %.0f °C", state.bedTemp, state.bedTarget),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            SensorsAndFansSection(state, moonraker)
+        }
+    }
+
+    if (isWide) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                headerRow()
+                powerCard()
+                cameraCard()
+                printStatusCard()
+                PrintStatsAndTuningCard(state, moonraker)
+                quickActionsCard()
+            }
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                tempsAndHeadsSection()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            headerRow()
+            powerCard()
+            cameraCard()
+            tempsAndHeadsSection()
+            printStatusCard()
+            PrintStatsAndTuningCard(state, moonraker)
+            quickActionsCard()
+        }
+    }
+
+    tempDialogTarget?.let { (title, currentTarget, onConfirm) ->
+        var input by remember(title) { mutableStateOf(currentTarget.toString()) }
+        AlertDialog(
+            onDismissRequest = { tempDialogTarget = null },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.filter { c -> c.isDigit() } },
+                        label = { Text(s.targetTemp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0, 60, 210, 240).forEach { preset ->
+                            AssistChip(onClick = { input = preset.toString() }, label = { Text("$preset°") })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onConfirm(input.toIntOrNull() ?: 0)
+                    tempDialogTarget = null
+                }) { Text(s.set) }
+            },
+            dismissButton = {
+                TextButton(onClick = { tempDialogTarget = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    if (showExcludeDialog) {
+        ExcludeObjectDialog(state = state, moonraker = moonraker, onDismiss = { showExcludeDialog = false })
+    }
+
+    if (showFleetDialog) {
+        FleetDashboardDialog(
+            profiles = profiles,
+            activeProfileId = activeProfile.id,
+            isWide = isWide,
+            onSelectProfile = onSelectProfile,
+            onDismiss = { showFleetDialog = false }
+        )
+    }
+
+    if (showFullscreenCam && hasCameraContent) {
+        when (activeCamMode) {
+            AndroidCamMode.REMOTE_SCREEN -> {
+                FullscreenRemoteScreenDialog(
+                    url = remoteScreenUrl,
+                    title = "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})",
+                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    onDismiss = { showFullscreenCam = false }
+                )
+            }
+            AndroidCamMode.SNAPSHOT -> {
+                FullscreenSnapshotDialog(
+                    snapshotUrl = effectiveSnapshotUrl,
+                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    intervalMs = snapshotIntervalMs,
+                    onDismiss = { showFullscreenCam = false }
+                )
+            }
+            AndroidCamMode.WEBRTC, AndroidCamMode.MJPEG -> {
+                val fsUrl = if (activeCamMode == AndroidCamMode.WEBRTC) effectiveCamUrl else effectiveMjpegUrl
+                FullscreenCameraDialog(
+                    cameraUrl = fsUrl,
+                    webrtcMode = effectiveWebRtcMode,
+                    isWebRtc = activeCamMode == AndroidCamMode.WEBRTC,
+                    onDismiss = {
+                        showFullscreenCam = false
+                        if (activeCamMode == AndroidCamMode.WEBRTC) {
+                            webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    if (showPowerOffConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPowerOffConfirm = false },
+            title = { Text(s.printingPowerWarningTitle) },
+            text = { Text(s.printingPowerWarningText) },
+            confirmButton = {
+                Button(
+                    onClick = { powerController.setPower(false); showPowerOffConfirm = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text(s.turnOffAction) }
+            },
+            dismissButton = { TextButton(onClick = { showPowerOffConfirm = false }) { Text(s.cancel) } }
+        )
+    }
+    if (showKlipperErrorDialog) {
+        AlertDialog(
+            onDismissRequest = { showKlipperErrorDialog = false },
+            title = { Text("Klipper: ${state.klippyState.uppercase()}") },
+            text = {
+                Text(
+                    text = state.klippyMessage.ifBlank { state.printMessage.ifBlank { s.offline } },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        moonraker.restartKlipper()
+                        showKlipperErrorDialog = false
+                    }) { Text(s.restartKlipper) }
+                    Button(onClick = {
+                        moonraker.firmwareRestart()
+                        showKlipperErrorDialog = false
+                    }) { Text(s.fwRestart) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showKlipperErrorDialog = false }) { Text(s.close) }
+            }
+        )
+    }
+
+    if (showPidDialog) {
+        val heaterOptions = buildList {
+            state.toolheads.forEach { add(it.objectName to "${it.label} (${it.objectName})") }
+            add("heater_bed" to "${s.bedLabel} (heater_bed)")
+        }
+        var selectedHeater by remember { mutableStateOf(heaterOptions.first().first) }
+        var targetInput by remember(selectedHeater) {
+            mutableStateOf(if (selectedHeater == "heater_bed") "60" else "210")
+        }
+
+        AlertDialog(
+            onDismissRequest = { showPidDialog = false },
+            title = { Text(s.pidTuningTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        heaterOptions.forEach { (obj, label) ->
+                            FilterChip(
+                                selected = selectedHeater == obj,
+                                onClick = { selectedHeater = obj },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = targetInput,
+                        onValueChange = { targetInput = it.filter { c -> c.isDigit() } },
+                        label = { Text(s.targetTemp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        s.pidSaveHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val temp = targetInput.toIntOrNull() ?: 210
+                    moonraker.pidCalibrate(selectedHeater, temp)
+                    showPidDialog = false
+                }) { Text(s.send) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPidDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+fun ExtendedFwTab(
+    activeProfile: PrinterProfile,
+    guiCam: WebcamInfo?
+) {
+    val s = LocalStrings.current
+    var page by rememberSaveable { mutableStateOf("firmware-config") }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
+    var showFullscreenScreen by rememberSaveable { mutableStateOf(false) }
+
+    val targetUrl = remember(
+        activeProfile.id,
+        activeProfile.host,
+        activeProfile.useRemote,
+        activeProfile.remoteUrl,
+        page,
+        guiCam
+    ) {
+        if (page == "screen" && guiCam != null) {
+            resolveAndroidRemoteScreenUrl(guiCam, activeProfile)
+        } else {
+            resolveAndroidExtendedFwUrl(activeProfile, page)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = page == "firmware-config",
+                onClick = { page = "firmware-config" },
+                label = { Text(s.fwSettings) }
+            )
+            FilterChip(
+                selected = page == "screen",
+                onClick = { page = "screen" },
+                label = { Text(s.remoteScreen) }
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (page == "firmware-config") {
+                AssistChip(
+                    onClick = { reloadTrigger++ },
+                    label = { Text(s.refresh) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                )
+            }
+        }
+
+        if (page == "screen") {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!showFullscreenScreen && targetUrl.isNotBlank()) {
+                                RemoteScreenWebView(
+                                    url = targetUrl,
+                                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                    reloadTrigger = reloadTrigger,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = s.remoteScreen,
+                                    color = Color.LightGray,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${guiCam?.name ?: "GUI"} (${s.remoteScreen})",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { reloadTrigger++ },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = s.refresh)
+                                }
+                                OutlinedButton(
+                                    enabled = targetUrl.isNotBlank(),
+                                    onClick = { showFullscreenScreen = true }
+                                ) {
+                                    Text("⛶")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black)
+            ) {
+                RemoteScreenWebView(
+                    url = targetUrl,
+                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    reloadTrigger = reloadTrigger,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+
+    if (showFullscreenScreen && targetUrl.isNotBlank()) {
+        FullscreenRemoteScreenDialog(
+            url = targetUrl,
+            title = "${guiCam?.name ?: "GUI"} (${s.remoteScreen})",
+            remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+            onDismiss = { showFullscreenScreen = false }
+        )
+    }
+}
+
+@Composable
+fun SettingsTab(
+    profiles: List<PrinterProfile>,
+    activeProfile: PrinterProfile,
+    mqttConfig: MqttConfig,
+    selectedLang: AppLanguage,
+    runInBackground: Boolean,
+    autoSwitchLanCf: Boolean,
+    onToggleAutoSwitchLanCf: (Boolean) -> Unit,
+    snapshotIntervalMs: Long,
+    onSnapshotIntervalChange: (Long) -> Unit,
+    connected: Boolean,
+    statusText: String,
+    moonraker: MoonrakerClient,
+    isWide: Boolean,
+    onLanguageChange: (AppLanguage) -> Unit,
+    onToggleBackground: (Boolean) -> Unit,
+    onSelectProfile: (PrinterProfile) -> Unit,
+    onSaveProfile: (PrinterProfile) -> Unit,
+    onDeleteProfile: (String) -> Unit,
+    onSaveMqttConfig: (MqttConfig) -> Unit,
+    onImportBackup: (AppBackupData) -> Unit
+) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
+
+    var energySettings by remember(selectedLang) {
+        mutableStateOf(PrintEnergyTracker.loadSettings(context))
+    }
+    var showEnergyDialog by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = SettingsBackup.exportToJson(
+                    context = context,
+                    profiles = profiles,
+                    activeProfileId = activeProfile.id,
+                    mqttConfig = mqttConfig,
+                    language = selectedLang,
+                    runInBackground = runInBackground,
+                    snapshotIntervalMs = snapshotIntervalMs,
+                    autoSwitchLanCf = autoSwitchLanCf
+                )
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, s.backupExportSuccess, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Prázdný soubor")
+                SettingsBackup.importFromJson(text)
+                    .onSuccess { backup ->
+                        onImportBackup(backup)
+                        energySettings = PrintEnergyTracker.loadSettings(context)
+                        Toast.makeText(context, s.backupImportSuccess, Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "${s.errorPrefix}: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val printersCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        s.connectionSettings,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FilledTonalButton(onClick = {
+                        editingProfile = PrinterProfile(
+                            id = "p_${System.currentTimeMillis()}",
+                            name = "",
+                            host = "192.168.1.",
+                            port = "7125"
+                        )
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(s.addPrinter)
+                    }
+                }
+
+                Text(
+                    "${s.status}: $statusText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    profiles.forEach { p ->
+                        val isActive = p.id == activeProfile.id
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectProfile(p) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                }
+                            ),
+                            border = if (isActive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = p.name,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isActive) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                        )
+                                        if (isActive && connected) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${p.host}:${p.port}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Row {
+                                    IconButton(onClick = { editingProfile = p }) {
+                                        Icon(Icons.Default.Edit, contentDescription = null)
+                                    }
+                                    if (profiles.size > 1) {
+                                        IconButton(onClick = { onDeleteProfile(p.id) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = null)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val mqttCard: @Composable () -> Unit = {
+        var mHost by remember(mqttConfig) { mutableStateOf(mqttConfig.host) }
+        var mPort by remember(mqttConfig) { mutableStateOf(mqttConfig.port) }
+        var mUser by remember(mqttConfig) { mutableStateOf(mqttConfig.user) }
+        var mPass by remember(mqttConfig) { mutableStateOf(mqttConfig.pass) }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    s.mqttBrokerTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = mHost,
+                        onValueChange = { mHost = it },
+                        label = { Text(s.mqttBrokerIp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f)
+                    )
+                    OutlinedTextField(
+                        value = mPort,
+                        onValueChange = { mPort = it },
+                        label = { Text(s.mqttPort) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = mUser,
+                        onValueChange = { mUser = it },
+                        label = { Text(s.mqttUser) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = mPass,
+                        onValueChange = { mPass = it },
+                        label = { Text(s.mqttPass) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Button(
+                    onClick = { onSaveMqttConfig(MqttConfig(mHost, mPort, mUser, mPass)) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(s.saveMqtt)
+                }
+            }
+        }
+    }
+
+    val printerSystemCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    s.printerSystem,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { moonraker.restartKlipper() }, modifier = Modifier.weight(1f)) {
+                        Text(s.restartKlipper)
+                    }
+                    OutlinedButton(onClick = { moonraker.firmwareRestart() }, modifier = Modifier.weight(1f)) {
+                        Text(s.fwRestart)
+                    }
+                }
+
+                Button(
+                    onClick = { moonraker.rebootHost() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(s.rebootPrinter)
+                }
+            }
+        }
+    }
+
+    val appAndLanguageCard: @Composable () -> Unit = {
+        val autoWatts = remember(activeProfile.id, energySettings) {
+            PrintEnergyTracker.calculateAutoAvgWatts(
+                activeProfile.id,
+                PrintEnergyTracker.loadRecords(context)
+            )
+        }
+        val shownWatts = autoWatts ?: energySettings.estimatedAvgWatts
+        val wattsSuffix = if (autoWatts != null) " W (Shelly / MQTT)" else " W"
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    s.appSectionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.bgServiceTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            s.bgServiceDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = runInBackground,
+                        onCheckedChange = onToggleBackground
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.autoSwitchLanCfTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            s.autoSwitchLanCfDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoSwitchLanCf,
+                        onCheckedChange = onToggleAutoSwitchLanCf
+                    )
+                }
+
+                HorizontalDivider()
+
+                var aaCoolwalkEnabled by remember(activeProfile.id, selectedLang) {
+                    mutableStateOf(cz.klipper.klippercontrol.auto.CarMediaBridge.isEnabled(context))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Android Auto: Coolwalk karta", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Zobrazí průběh tisku v mediálním okně vedle navigace (vyžaduje Neznámé zdroje v AA)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = aaCoolwalkEnabled,
+                        onCheckedChange = { enabled ->
+                            aaCoolwalkEnabled = enabled
+                            cz.klipper.klippercontrol.auto.CarMediaBridge.setEnabled(context, enabled)
+                        }
+                    )
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    s.snapshotIntervalLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    listOf(500L to "0.5 s", 1000L to "1 s", 2000L to "2 s", 5000L to "5 s").forEach { (ms, label) ->
+                        FilterChip(
+                            selected = snapshotIntervalMs == ms,
+                            onClick = { onSnapshotIntervalChange(ms) },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.energyPriceTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            String.format(
+                                Locale.US,
+                                "%.2f %s/kWh • %.0f%s",
+                                energySettings.pricePerKwh,
+                                energySettings.currency,
+                                shownWatts,
+                                wattsSuffix
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = { showEnergyDialog = true }) {
+                        Text(s.set)
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    s.languageLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+
+                AppLanguage.entries.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { lang ->
+                            FilterChip(
+                                selected = selectedLang == lang,
+                                onClick = { onLanguageChange(lang) },
+                                label = { Text(lang.label, maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    s.backupSectionTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { exportLauncher.launch("klipper_control_backup.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(s.exportJson)
+                    }
+                    Button(
+                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(s.importJson)
+                    }
+                }
+            }
+        }
+    }
+
+    if (isWide) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                printersCard()
+                mqttCard()
+            }
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                printerSystemCard()
+                appAndLanguageCard()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            printersCard()
+            mqttCard()
+            printerSystemCard()
+            appAndLanguageCard()
+        }
+    }
+
+    editingProfile?.let { prof ->
+        var editName by remember(prof.id) { mutableStateOf(prof.name) }
+        var editHost by remember(prof.id) { mutableStateOf(prof.host) }
+        var editPort by remember(prof.id) { mutableStateOf(prof.port) }
+        var editCam by remember(prof.id) { mutableStateOf(prof.fallbackCamUrl) }
+        var editMode by remember(prof.id) { mutableStateOf(prof.fallbackCamMode) }
+        var editPowerMode by remember(prof.id) { mutableStateOf(prof.powerMode) }
+        var editShelly by remember(prof.id) { mutableStateOf(prof.shellyHost) }
+        var editMqttPrefix by remember(prof.id) { mutableStateOf(prof.mqttPrefix) }
+        var editRemoteUrl by remember(prof.id) { mutableStateOf(prof.remoteUrl) }
+        var editUseRemote by remember(prof.id) { mutableStateOf(prof.useRemote) }
+        var editRemoteToken by remember(prof.id) { mutableStateOf(prof.remoteToken) }
+        var editShellyRemoteUrl by remember(prof.id) { mutableStateOf(prof.shellyRemoteUrl) }
+
+        AlertDialog(
+            onDismissRequest = { editingProfile = null },
+            title = { Text(prof.name.ifBlank { s.newPrinter }) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text(s.printerName) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editHost,
+                        onValueChange = { editHost = it },
+                        label = { Text(s.printerIp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPort,
+                        onValueChange = { editPort = it },
+                        label = { Text(s.moonrakerPort) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editRemoteUrl,
+                        onValueChange = { editRemoteUrl = it },
+                        label = { Text(s.remoteUrlHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editRemoteToken,
+                        onValueChange = { editRemoteToken = it },
+                        label = { Text(s.remoteTokenHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(s.useRemoteLabel, style = MaterialTheme.typography.labelLarge)
+                        Switch(
+                            checked = editUseRemote,
+                            enabled = editRemoteUrl.isNotBlank(),
+                            onCheckedChange = { editUseRemote = it }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = editCam,
+                        onValueChange = { editCam = it },
+                        label = { Text("${s.webrtcUrl} (${s.optionalSuffix})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editMode == WebRtcMode.CAMERA_STREAMER,
+                            onClick = { editMode = WebRtcMode.CAMERA_STREAMER },
+                            label = { Text("Crowsnest") }
+                        )
+                        FilterChip(
+                            selected = editMode == WebRtcMode.WHEP,
+                            onClick = { editMode = WebRtcMode.WHEP },
+                            label = { Text("WHEP / go2rtc") }
+                        )
+                    }
+
+                    HorizontalDivider()
+                    Text(s.powerSectionTitle, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = editPowerMode == PowerMode.NONE,
+                            onClick = { editPowerMode = PowerMode.NONE },
+                            label = { Text(s.powerNone) }
+                        )
+                        FilterChip(
+                            selected = editPowerMode == PowerMode.SHELLY_HTTP,
+                            onClick = { editPowerMode = PowerMode.SHELLY_HTTP },
+                            label = { Text(s.powerShelly) }
+                        )
+                        FilterChip(
+                            selected = editPowerMode == PowerMode.MQTT,
+                            onClick = { editPowerMode = PowerMode.MQTT },
+                            label = { Text(s.powerMqtt) }
+                        )
+                    }
+
+                    if (editPowerMode == PowerMode.SHELLY_HTTP) {
+                        OutlinedTextField(
+                            value = editShelly,
+                            onValueChange = { editShelly = it },
+                            label = { Text(s.shellyIpHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = editShellyRemoteUrl,
+                            onValueChange = { editShellyRemoteUrl = it },
+                            label = { Text(s.shellyRemoteUrlHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else if (editPowerMode == PowerMode.MQTT) {
+                        OutlinedTextField(
+                            value = editMqttPrefix,
+                            onValueChange = { editMqttPrefix = it },
+                            label = { Text(s.mqttPrefixHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSaveProfile(
+                        PrinterProfile(
+                            id = prof.id,
+                            name = editName.trim().ifBlank { editHost.trim().ifBlank { "Klipper" } },
+                            host = editHost.trim(),
+                            port = editPort.trim().ifBlank { "7125" },
+                            fallbackCamUrl = editCam.trim(),
+                            fallbackCamMode = editMode,
+                            powerMode = editPowerMode,
+                            shellyHost = editShelly.trim(),
+                            mqttPrefix = editMqttPrefix.trim(),
+                            remoteUrl = editRemoteUrl.trim(),
+                            useRemote = editUseRemote && editRemoteUrl.isNotBlank(),
+                            remoteToken = editRemoteToken.trim(),
+                            shellyRemoteUrl = editShellyRemoteUrl.trim()
+                        )
+                    )
+                    editingProfile = null
+                }) {
+                    Text(s.save)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingProfile = null }) {
+                    Text(s.cancel)
+                }
+            }
+        )
+    }
+    if (showEnergyDialog) {
+        val autoWatts = remember(activeProfile.id) {
+            PrintEnergyTracker.calculateAutoAvgWatts(
+                activeProfile.id,
+                PrintEnergyTracker.loadRecords(context)
+            )
+        }
+        var priceInput by remember { mutableStateOf(energySettings.pricePerKwh.toString()) }
+        var wattsInput by remember { mutableStateOf(energySettings.estimatedAvgWatts.toInt().toString()) }
+        var maxWattsInput by remember { mutableStateOf(energySettings.maxWattsAlert.toInt().toString()) }
+        var currencyInput by remember { mutableStateOf(energySettings.currency) }
+
+        AlertDialog(
+            onDismissRequest = { showEnergyDialog = false },
+            title = { Text(s.energyPriceTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = priceInput,
+                        onValueChange = { priceInput = it },
+                        label = { Text(s.pricePerKwhLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
+                    if (autoWatts != null) {
+                        Text(
+                            text = String.format(Locale.US, "${s.shellyMqttCalcLabel}: %.0f W", autoWatts),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = wattsInput,
+                            onValueChange = { wattsInput = it.filter { c -> c.isDigit() } },
+                            label = { Text(s.avgWattsEstimateLabel) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true
+                        )
+                    }
+                    OutlinedTextField(
+                        value = maxWattsInput,
+                        onValueChange = { maxWattsInput = it.filter { c -> c.isDigit() } },
+                        label = { Text(s.powerLimitWattsLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = currencyInput,
+                        onValueChange = { currencyInput = it },
+                        label = { Text(s.currencyLabel) },
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Kč", "€", "$", "zł", "£", "¥", "CHF").forEach { cur ->
+                            FilterChip(
+                                selected = currencyInput == cur,
+                                onClick = { currencyInput = cur },
+                                label = { Text(cur) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val newSettings = EnergySettings(
+                        pricePerKwh = priceInput.replace(",", ".").toDoubleOrNull() ?: 6.0,
+                        estimatedAvgWatts = wattsInput.toDoubleOrNull() ?: 150.0,
+                        currency = currencyInput.trim().ifBlank { "Kč" },
+                        maxWattsAlert = maxWattsInput.toDoubleOrNull() ?: 0.0
+                    )
+                    PrintEnergyTracker.saveSettings(context, newSettings)
+                    energySettings = newSettings
+                    showEnergyDialog = false
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnergyDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+fun SnapshotCameraView(
+    snapshotUrl: String,
+    remoteToken: String = "",
+    intervalMs: Long = 600L,
+    modifier: Modifier = Modifier,
+    onStatus: (String) -> Unit
+) {
+    val s = LocalStrings.current
+    var bitmap by remember(snapshotUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(snapshotUrl, remoteToken, intervalMs) {
+        val cleanToken = remoteToken.trim()
+        val client = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (cleanToken.isNotBlank()) {
+                    val value = if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
+                        cleanToken
+                    } else {
+                        "Bearer $cleanToken"
+                    }
+                    chain.proceed(req.newBuilder().header("Authorization", value).build())
+                } else {
+                    chain.proceed(req)
+                }
+            }
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        while (isActive) {
+            try {
+                val bmp = withContext(Dispatchers.IO) {
+                    val req = okhttp3.Request.Builder()
+                        .url("$snapshotUrl?t=${System.currentTimeMillis()}")
+                        .header("Cache-Control", "no-cache")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
+                        val bytes = resp.body?.bytes() ?: throw Exception(s.emptyResponse)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            ?: throw Exception(s.invalidJpeg)
+                    }
+                }
+                bitmap = bmp
+                onStatus(s.snapshotOk)
+            } catch (e: Exception) {
+                onStatus("${s.snapshotError}: ${e.message}")
+            }
+            kotlinx.coroutines.delay(intervalMs)
+        }
+    }
+
+    Box(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        val currentBmp = bitmap
+        if (currentBmp != null) {
+            androidx.compose.foundation.Image(
+                bitmap = currentBmp.asImageBitmap(),
+                contentDescription = "Kamera",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                s.snapshotLoading,
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+fun FullscreenSnapshotDialog(
+    snapshotUrl: String,
+    remoteToken: String,
+    intervalMs: Long,
+    onDismiss: () -> Unit
+) {
+    var statusText by remember { mutableStateOf("") }
+    val s = LocalStrings.current
+    val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        val activity = context as? Activity
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            activity?.requestedOrientation = originalOrientation
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+        SideEffect {
+            dialogWindowProvider?.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .systemBarsPadding()
+        ) {
+            SnapshotCameraView(
+                snapshotUrl = snapshotUrl,
+                remoteToken = remoteToken,
+                intervalMs = intervalMs,
+                modifier = Modifier.fillMaxSize(),
+                onStatus = { statusText = it }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusText,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = s.close,
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+enum class AndroidCamMode { WEBRTC, MJPEG, SNAPSHOT, REMOTE_SCREEN }
+
+private fun resolveAndroidExtendedFwUrl(profile: PrinterProfile, page: String): String {
+    return if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
+        val trimmed = profile.remoteUrl.trim().trimEnd('/')
+        val base = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        "$base/$page/"
+    } else {
+        val cleanHost = profile.host
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .trim()
+            .trimEnd('/')
+            .substringBefore(":")
+        if (cleanHost.isBlank()) "" else "http://$cleanHost/$page/"
+    }
+}
+
+private fun isLanOrProfileHost(host: String?, profileHost: String): Boolean {
+    val h = host?.lowercase()?.trim().orEmpty()
+    if (h.isBlank()) return true
+    val cleanProfileHost = profileHost
+        .removePrefix("http://")
+        .removePrefix("https://")
+        .trim()
+        .trimEnd('/')
+        .substringBefore(":")
+        .lowercase()
+    if (cleanProfileHost.isNotBlank() && h == cleanProfileHost) return true
+    return h == "localhost" ||
+        h == "127.0.0.1" ||
+        h.endsWith(".local") ||
+        h.startsWith("192.168.") ||
+        h.startsWith("10.") ||
+        Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(h)
+}
+
+private fun resolveAndroidRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProfile): String {
+    val rawUrl = cam?.streamUrl?.trim().orEmpty()
+    val lower = rawUrl.lowercase()
+    val isAlreadyWebPage = (rawUrl.startsWith("http", true) || rawUrl.startsWith("/")) &&
+        !lower.contains("webrtc") &&
+        !lower.contains("action=stream") &&
+        !lower.contains("action=snapshot") &&
+        (rawUrl.startsWith("/") || lower.contains("/screen") || lower.contains("/gui") || cam?.service?.contains("web", true) == true || cam?.service?.contains("iframe", true) == true)
+
+    if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
+        val trimmedRemote = profile.remoteUrl.trim().trimEnd('/')
+        val remoteBase = if (trimmedRemote.startsWith("http://", true) || trimmedRemote.startsWith("https://", true)) {
+            trimmedRemote
+        } else {
+            "https://$trimmedRemote"
+        }
+        if (rawUrl.startsWith("/")) return "$remoteBase$rawUrl"
+        if (isAlreadyWebPage) {
+            val uri = runCatching { URI(rawUrl) }.getOrNull()
+            if (uri != null && !isLanOrProfileHost(uri.host, profile.host)) {
+                return rawUrl
+            }
+            val path = uri?.rawPath?.takeIf { it.isNotBlank() } ?: "/screen/"
+            val query = uri?.rawQuery?.let { "?$it" }.orEmpty()
+            return "$remoteBase$path$query"
+        }
+        return resolveAndroidExtendedFwUrl(profile, "screen")
+    }
+
+    if (isAlreadyWebPage && rawUrl.startsWith("http", true)) return rawUrl
+    val fwScreenUrl = resolveAndroidExtendedFwUrl(profile, "screen")
+    if (fwScreenUrl.isNotBlank()) return fwScreenUrl
+    return rawUrl
+}
+
+private fun extractWebOrigin(url: String): String {
+    return runCatching {
+        val u = URI(url)
+        val scheme = u.scheme ?: return@runCatching ""
+        val host = u.host?.takeIf { it.isNotBlank() } ?: return@runCatching ""
+        val authority = u.rawAuthority?.takeIf { it.isNotBlank() } ?: host
+        "$scheme://$authority"
+    }.getOrDefault("")
+}
+
+private class WebViewHolder(
+    var view: WebView? = null,
+    var lastLoadedUrl: String = "",
+    var lastReloadTrigger: Int = 0
+)
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+@Composable
+fun RemoteScreenWebView(
+    url: String,
+    remoteToken: String = "",
+    reloadTrigger: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    val authHeader = remember(remoteToken) { formatWebAuthHeader(remoteToken) }
+    val targetOrigin = remember(url) { extractWebOrigin(url) }
+    val proxy = remember(targetOrigin, authHeader) {
+        if (targetOrigin.startsWith("http", true) && authHeader.isNotBlank()) {
+            runCatching { LocalWebAuthProxy(url, authHeader) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(proxy) {
+        onDispose {
+            proxy?.close()
+        }
+    }
+
+    val effectiveUrl = remember(url, proxy) {
+        proxy?.rewriteTargetUrl(url) ?: url
+    }
+
+    val holder = remember { WebViewHolder() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            holder.view?.stopLoading()
+            holder.view?.destroy()
+            holder.view = null
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setBackgroundColor(android.graphics.Color.BLACK)
+
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.useWideViewPort = false
+                settings.loadWithOverviewMode = false
+                settings.setSupportZoom(false)
+                settings.builtInZoomControls = false
+                settings.mediaPlaybackRequiresUserGesture = false
+
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            if (!v.hasFocus()) v.requestFocus()
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                    false
+                }
+
+                webChromeClient = WebChromeClient()
+                webViewClient = WebViewClient()
+                holder.lastLoadedUrl = effectiveUrl
+                holder.lastReloadTrigger = reloadTrigger
+                holder.view = this
+                if (effectiveUrl.isNotBlank()) loadUrl(effectiveUrl)
+            }
+        },
+        update = { webView ->
+            holder.view = webView
+            if (effectiveUrl.isNotBlank() && holder.lastLoadedUrl != effectiveUrl) {
+                holder.lastLoadedUrl = effectiveUrl
+                webView.loadUrl(effectiveUrl)
+            }
+            if (reloadTrigger != holder.lastReloadTrigger) {
+                holder.lastReloadTrigger = reloadTrigger
+                webView.reload()
+            }
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun FullscreenRemoteScreenDialog(
+    url: String,
+    title: String,
+    remoteToken: String = "",
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    var reloadTrigger by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(Unit) {
+        val activity = context as? Activity
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            activity?.requestedOrientation = originalOrientation
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+        SideEffect {
+            dialogWindowProvider?.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .systemBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF141414))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { reloadTrigger++ }) {
+                        Icon(Icons.Default.Refresh, contentDescription = s.refresh, tint = Color.White)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = s.close, tint = Color.White)
+                    }
+                }
+            }
+            RemoteScreenWebView(
+                url = url,
+                remoteToken = remoteToken,
+                reloadTrigger = reloadTrigger,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+        }
+    }
+}

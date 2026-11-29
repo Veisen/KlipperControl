@@ -1,0 +1,2552 @@
+(() => {
+  'use strict';
+
+  const MATERIAL_PRESETS = [
+    ['PLA', 210],
+    ['PETG', 240],
+    ['ABS', 255],
+    ['ASA', 255],
+    ['TPU', 220],
+    ['PC', 275],
+    ['PA-CF', 275]
+  ];
+
+  const FILAMENT_PALETTE = [
+    '#212121', '#F5F5F5', '#9E9E9E', '#E53935', '#FB8C00',
+    '#FDD835', '#43A047', '#1E88E5', '#8E24AA', '#6D4C41'
+  ];
+
+  function defaultTempForMaterial(mat) {
+    const m = String(mat || '').toUpperCase();
+    if (m.includes('PC') || m.includes('PA') || m.includes('NYLON')) return 275;
+    if (m.includes('ABS') || m.includes('ASA')) return 255;
+    if (m.includes('HIPS')) return 245;
+    if (m.includes('PETG') || m.includes('PP')) return 240;
+    if (m.includes('TPU') || m.includes('TPE')) return 220;
+    if (m.includes('PLA+')) return 215;
+    return 210;
+  }
+
+  function resolveHeadFilament(tool, idx) {
+    const slot = (appState.filaments || [])[idx] || {};
+    const mat = (tool && tool.filamentMaterial) || slot.material || 'PLA';
+    const colorCss = (tool && tool.filamentColorCss) || slot.colorCss || FILAMENT_PALETTE[idx % FILAMENT_PALETTE.length];
+    let temp = Number(slot.temp || 210);
+    if (tool && tool.filamentOfficial && tool.filamentTemp != null) {
+      temp = Number(tool.filamentTemp);
+    } else if (tool && tool.filamentMaterial) {
+      if (!slot.material || slot.material.toUpperCase() !== mat.toUpperCase()) {
+        temp = Number(tool.filamentTemp != null ? tool.filamentTemp : defaultTempForMaterial(mat));
+      } else if (!slot.temp && tool.filamentTemp != null) {
+        temp = Number(tool.filamentTemp);
+      }
+    }
+    return {
+      material: mat,
+      subType: (tool && tool.filamentSubType) || '',
+      vendor: (tool && tool.filamentVendor) || '',
+      colorCss,
+      temp,
+      loaded: tool ? tool.filamentLoaded : null,
+      official: !!(tool && tool.filamentOfficial),
+      editable: tool ? (tool.filamentEditable !== false) : true
+    };
+  }
+
+  function loadDownloadedSet() {
+    try {
+      const raw = localStorage.getItem('kc_downloaded_files');
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function saveDownloadedSet(set) {
+    try {
+      localStorage.setItem('kc_downloaded_files', JSON.stringify([...set]));
+    } catch {}
+  }
+
+  const appState = {
+    tab: 'printer',
+    config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, mqtt: {} },
+    activeProfile: null,
+    printer: { connected: false, toolheads: [{ index: 0, objectName: 'extruder', label: 'T0', temp: 0, target: 0 }], fans: [], lights: [], sensors: [], webcams: [], macros: [], consoleLog: [], tempHistory: [], excludeObjects: [], excludedObjectNames: [] },
+    power: { configured: false, online: false, isOn: false, powerW: 0, voltageV: 0, currentA: 0, totalKwh: 0 },
+    autoPowerOff: false,
+    filaments: [],
+    energySettings: { pricePerKwh: 6, estimatedAvgWatts: 150, currency: 'Kč', maxWattsAlert: 0 },
+    // Camera UI state
+    camIndex: null,
+    camMode: null, // 'WEBRTC' | 'MJPEG' | 'SNAPSHOT' | 'REMOTE_SCREEN'
+    camRunning: true,
+    camStatus: '',
+    // Files state
+    filesRoot: 'gcodes',
+    filesDir: '',
+    filesItems: [],
+    filesLoading: false,
+    filesError: '',
+    filesSearch: '',
+    filesSort: 'date', // 'date' | 'name_asc' | 'name_desc' | 'size_desc' | 'size_asc'
+    filesTypeFilter: 'ALL', // 'ALL' | 'GCODE' | 'CONFIG' | 'VIDEO' | 'LOG' | 'DOWNLOADED'
+    filesSelectionMode: false,
+    filesSelected: new Set(),
+    filesDownloaded: loadDownloadedSet(),
+    // Control state
+    jogStep: 10,
+    extrudeDist: 10,
+    // Console state
+    cmdHistory: [],
+    cmdHistoryIdx: -1,
+    // History state
+    historyData: null,
+    historyLoading: false,
+    // Extended FW tab state
+    fwPage: 'firmware-config',
+    // Settings profile draft
+    editingProfileId: null,
+    // Active WebRTC connection
+    rtcPc: null,
+    rtcSessionSeq: 0,
+    rtcReconnectTimer: null,
+    snapshotTimer: null,
+    activeCamKey: '',
+    camModalOpen: false,
+    draggingSflInput: false
+  };
+
+  function S() {
+    return window.resolveWebStrings(appState.config.language);
+  }
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatDuration(sec) {
+    const total = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function toast(title, message = '', level = 'info') {
+    const stack = document.getElementById('toastStack');
+    if (!stack) return;
+    const el = document.createElement('div');
+    el.className = `toast ${level}`;
+    el.innerHTML = `<strong>${esc(title)}</strong>${message ? `<div class="subtext" style="margin-top:3px">${esc(message)}</div>` : ''}`;
+    stack.appendChild(el);
+    setTimeout(() => el.remove(), 4500);
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+      ...opts
+    });
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  async function sendCmd(action, payload = {}) {
+    try {
+      await apiJson('/api/printer/command', {
+        method: 'POST',
+        body: JSON.stringify({ action, ...payload })
+      });
+    } catch (e) {
+      toast('Chyba příkazu', e.message, 'error');
+    }
+  }
+
+  function applyBootstrap(data) {
+    if (data.config) appState.config = data.config;
+    appState.activeProfile = data.activeProfile || null;
+    if (data.printer) appState.printer = data.printer;
+    if (data.power) appState.power = data.power;
+    if (typeof data.autoPowerOff === 'boolean') appState.autoPowerOff = data.autoPowerOff;
+    if (data.filaments) appState.filaments = data.filaments;
+    if (data.energySettings) appState.energySettings = data.energySettings;
+  }
+
+  // ---- Modals ----
+  function openModal(html, wide = false) {
+    const backdrop = document.getElementById('modalBackdrop');
+    const box = document.getElementById('modalBox');
+    box.className = wide ? 'modal-box modal-wide' : 'modal-box';
+    box.innerHTML = html;
+    backdrop.classList.remove('hidden');
+  }
+
+  function closeModal() {
+    const wasCamModal = appState.camModalOpen;
+    appState.camModalOpen = false;
+    document.getElementById('modalBackdrop').classList.add('hidden');
+    document.getElementById('modalBox').innerHTML = '';
+    if (wasCamModal) {
+      stopCameraMedia(true);
+      if (appState.tab === 'printer') renderPrinterTab(false);
+    }
+  }
+
+  document.getElementById('modalBackdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'modalBackdrop') closeModal();
+  });
+
+  // ---- Topbar & Navigation ----
+  function renderChrome() {
+    const s = S();
+    const p = appState.printer;
+    const prof = appState.activeProfile;
+
+    document.getElementById('connDot').className = `status-dot ${p.connected ? 'online' : 'offline'}`;
+    const pill = document.getElementById('connStatusPill');
+    pill.textContent = p.connected ? s.online : s.offline;
+    pill.className = `chip ${p.connected ? 'chip-success' : 'chip-danger'}`;
+
+    const sel = document.getElementById('profileSelect');
+    const profiles = appState.config.profiles || [];
+    if (profiles.length === 0) {
+      sel.innerHTML = `<option value="">${esc(s.noProfile)}</option>`;
+    } else {
+      sel.innerHTML = profiles.map(pr =>
+        `<option value="${esc(pr.id)}" ${pr.id === (prof?.id || appState.config.activeProfileId) ? 'selected' : ''}>${esc(pr.name)}</option>`
+      ).join('');
+    }
+
+    const modeBtn = document.getElementById('btnModeToggle');
+    if (prof && prof.remote_url) {
+      modeBtn.classList.remove('hidden');
+      modeBtn.textContent = prof.use_remote ? 'CF' : 'LAN';
+      modeBtn.className = `chip ${prof.use_remote ? 'active' : ''}`;
+    } else {
+      modeBtn.classList.add('hidden');
+    }
+
+    document.getElementById('btnFleet').textContent = `${s.fleet} (${profiles.length})`;
+
+    // Nav items
+    const items = [
+      { id: 'printer', label: s.tabPrinter, icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>' },
+      { id: 'files', label: s.tabFiles, icon: '<path d="M4 6h16M4 12h16M4 18h10"/>' },
+      { id: 'control', label: s.tabControl, icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m9.9 9.9l2.1 2.1m0-14.1l-2.1 2.1M7 17l-2.1 2.1"/>' },
+      { id: 'console', label: s.tabConsole, icon: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
+      { id: 'heads', label: s.tabHeads, icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>' },
+      ...(p.hasExtendedFw ? [{ id: 'fw', label: s.tabFw, icon: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>' }] : []),
+      { id: 'history', label: s.tabHistory, icon: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>' },
+      { id: 'settings', label: s.tabSettings, icon: '<path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>' }
+    ];
+
+    if (appState.tab === 'fw' && !p.hasExtendedFw) appState.tab = 'printer';
+
+    const navHtml = items.map(it => `
+      <button class="nav-item ${appState.tab === it.id ? 'active' : ''}" data-tab="${it.id}" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${it.icon}</svg>
+        <span>${esc(it.label)}</span>
+      </button>
+    `).join('');
+
+    document.getElementById('navRail').innerHTML = navHtml;
+    document.getElementById('bottomNav').innerHTML = navHtml;
+
+    document.querySelectorAll('[data-tab]').forEach(btn => {
+      btn.onclick = () => {
+        const nextTab = btn.dataset.tab;
+        if (nextTab !== appState.tab) {
+          stopCameraMedia();
+          appState.tab = nextTab;
+          renderChrome();
+          renderActiveTab();
+        }
+      };
+    });
+  }
+
+  // ---- Camera helpers ----
+  function getEffectiveCams() {
+    const cams = appState.printer.webcams || [];
+    if (cams.length > 0) return cams;
+    const prof = appState.activeProfile;
+    if (prof && prof.cam_url) {
+      return [{
+        name: 'Camera',
+        streamUrl: prof.cam_url,
+        service: prof.cam_mode === 'WHEP' ? 'webrtc-go2rtc' : 'webrtc-camerastreamer',
+        snapshotUrl: '',
+        isRemoteScreen: false,
+        isWebRtc: true,
+        webrtcMode: prof.cam_mode || 'CAMERA_STREAMER'
+      }];
+    }
+    return [];
+  }
+
+  function resolveCamSelection() {
+    const cams = getEffectiveCams();
+    if (cams.length === 0) return { cams, idx: 0, cam: null, mode: 'SNAPSHOT' };
+    let idx = appState.camIndex;
+    if (idx === null || idx < 0 || idx >= cams.length) {
+      const realIdx = cams.findIndex(c => !c.isRemoteScreen);
+      idx = realIdx >= 0 ? realIdx : 0;
+    }
+    const cam = cams[idx];
+    const prof = appState.activeProfile;
+    const defMode = cam.isRemoteScreen
+      ? 'REMOTE_SCREEN'
+      : (prof?.use_remote ? 'SNAPSHOT' : (cam.isWebRtc ? 'WEBRTC' : 'MJPEG'));
+    let mode = appState.camMode || defMode;
+    if (mode === 'WEBRTC' && !cam.isWebRtc) mode = 'MJPEG';
+    if (mode === 'REMOTE_SCREEN' && !cam.isRemoteScreen) mode = defMode;
+    return { cams, idx, cam, mode };
+  }
+
+  function stopCameraMedia(clearKey = true) {
+    appState.rtcSessionSeq += 1;
+    if (appState.snapshotTimer) {
+      clearInterval(appState.snapshotTimer);
+      appState.snapshotTimer = null;
+    }
+    if (appState.rtcReconnectTimer) {
+      clearTimeout(appState.rtcReconnectTimer);
+      appState.rtcReconnectTimer = null;
+    }
+    if (appState.rtcPc) {
+      const oldPc = appState.rtcPc;
+      appState.rtcPc = null;
+      try {
+        oldPc.ontrack = null;
+        oldPc.oniceconnectionstatechange = null;
+        oldPc.onconnectionstatechange = null;
+        oldPc.onicegatheringstatechange = null;
+        oldPc.close();
+      } catch {}
+    }
+    document.querySelectorAll('#camViewport video, #modalCamViewport video').forEach(v => {
+      try { v.srcObject = null; } catch {}
+    });
+    if (clearKey) {
+      appState.activeCamKey = '';
+    }
+  }
+
+  async function startWebRtcStream(videoEl, idx, mode, statusEl) {
+    stopCameraMedia(false);
+    const sessionId = ++appState.rtcSessionSeq;
+    const useRemote = !!appState.activeProfile?.use_remote;
+    const pc = new RTCPeerConnection({
+      iceServers: useRemote ? [{ urls: 'stun:stun.l.google.com:19302' }] : []
+    });
+    appState.rtcPc = pc;
+
+    const isStale = () => sessionId !== appState.rtcSessionSeq || appState.rtcPc !== pc || !videoEl.isConnected;
+    const setStatus = (msg) => {
+      if (isStale()) return;
+      appState.camStatus = msg;
+      if (statusEl && statusEl.isConnected) statusEl.textContent = msg;
+    };
+
+    let disconnectTimer = null;
+    const clearDisconnectTimer = () => {
+      if (disconnectTimer) {
+        clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+      }
+    };
+
+    const scheduleReconnect = (delayMs, msg) => {
+      if (isStale() || !appState.camRunning) return;
+      if (appState.rtcReconnectTimer) return;
+      setStatus(msg);
+      appState.rtcReconnectTimer = setTimeout(() => {
+        appState.rtcReconnectTimer = null;
+        if (isStale() || !appState.camRunning) return;
+        const container = videoEl.parentElement;
+        if (!container || !container.isConnected) return;
+        startWebRtcStream(videoEl, idx, mode, statusEl);
+      }, delayMs);
+    };
+
+    setStatus('WebRTC: připojuji...');
+
+    pc.ontrack = (ev) => {
+      if (isStale()) return;
+      clearDisconnectTimer();
+      const stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+      if (videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+      }
+      videoEl.play().catch(() => {});
+      setStatus('WebRTC OK');
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (isStale()) return;
+      const st = pc.iceConnectionState;
+      if (st === 'connected' || st === 'completed') {
+        clearDisconnectTimer();
+        if (appState.rtcReconnectTimer) {
+          clearTimeout(appState.rtcReconnectTimer);
+          appState.rtcReconnectTimer = null;
+        }
+        setStatus('WebRTC OK');
+      } else if (st === 'disconnected') {
+        setStatus('WebRTC: disconnected (čekám...)');
+        if (!disconnectTimer) {
+          disconnectTimer = setTimeout(() => {
+            disconnectTimer = null;
+            if (!isStale() && pc.iceConnectionState === 'disconnected') {
+              scheduleReconnect(500, 'WebRTC: odpojeno, obnovuji...');
+            }
+          }, 2500);
+        }
+      } else if (st === 'failed' || st === 'closed') {
+        clearDisconnectTimer();
+        scheduleReconnect(2500, `WebRTC: ${st} (obnovuji...)`);
+      } else {
+        setStatus(`WebRTC: ${st}`);
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (isStale()) return;
+      const st = pc.connectionState;
+      if (st === 'failed') {
+        clearDisconnectTimer();
+        scheduleReconnect(2500, 'WebRTC: spojení selhalo (obnovuji...)');
+      }
+    };
+
+    try {
+      if (mode === 'WHEP') {
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        const offer = await pc.createOffer();
+        if (isStale()) return;
+        await pc.setLocalDescription(offer);
+        await waitIceGathering(pc, useRemote ? 1500 : 500);
+        if (isStale()) return;
+        const res = await apiJson(`/api/cam/webrtc/whep?index=${idx}`, {
+          method: 'POST',
+          body: JSON.stringify({ sdp: pc.localDescription.sdp })
+        });
+        if (isStale()) return;
+        if (res.error || !res.sdp) {
+          throw new Error(res.error || 'Chybí WHEP SDP odpověď');
+        }
+        await pc.setRemoteDescription({ type: 'answer', sdp: res.sdp });
+      } else {
+        const offerJson = await apiJson(`/api/cam/webrtc/request?index=${idx}`, { method: 'POST', body: '{}' });
+        if (isStale()) return;
+        if (offerJson.error || !offerJson.sdp) {
+          throw new Error(offerJson.error || 'Server nevrátil SDP nabídku');
+        }
+        await pc.setRemoteDescription({ type: 'offer', sdp: offerJson.sdp });
+        if (isStale()) return;
+        const answer = await pc.createAnswer();
+        if (isStale()) return;
+        await pc.setLocalDescription(answer);
+        await waitIceGathering(pc, useRemote ? 1500 : 500);
+        if (isStale()) return;
+        const ansRes = await apiJson(`/api/cam/webrtc/answer?index=${idx}`, {
+          method: 'POST',
+          body: JSON.stringify({ id: offerJson.id, sdp: pc.localDescription.sdp })
+        });
+        if (isStale()) return;
+        if (ansRes && ansRes.error) {
+          throw new Error(ansRes.error);
+        }
+      }
+    } catch (e) {
+      if (isStale()) return;
+      clearDisconnectTimer();
+      const msg = e?.message || 'neznámá chyba';
+      const delay = /max clients|503/i.test(msg) ? 4500 : 2500;
+      scheduleReconnect(delay, `WebRTC chyba: ${msg}`);
+    }
+  }
+
+  function waitIceGathering(pc, timeoutMs) {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onState);
+        resolve();
+      };
+      const onState = () => {
+        if (pc.iceGatheringState === 'complete') finish();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', onState);
+    });
+  }
+
+  function mountCameraViewport(containerEl, statusEl) {
+    const { cam, idx, mode } = resolveCamSelection();
+    const profId = appState.activeProfile?.id || '';
+    const key = `${profId}|${idx}|${mode}|${appState.camRunning}|${appState.activeProfile?.use_remote}`;
+    if (appState.activeCamKey === key && containerEl.childElementCount > 0) return;
+
+    stopCameraMedia();
+    appState.activeCamKey = key;
+
+    if (!cam) {
+      containerEl.innerHTML = `<span class="subtext">${esc(S().offline)}</span>`;
+      if (statusEl) statusEl.textContent = S().offline;
+      return;
+    }
+    if (!appState.camRunning) {
+      containerEl.innerHTML = `<span class="subtext">${esc(S().cameraInactive)}</span>`;
+      if (statusEl) statusEl.textContent = S().cameraInactive;
+      return;
+    }
+
+    if (mode === 'REMOTE_SCREEN') {
+      const src = `/proxy/screen/${encodeURIComponent(profId)}/screen/`;
+      containerEl.innerHTML = `<iframe src="${src}" allowfullscreen></iframe>`;
+      if (statusEl) statusEl.textContent = S().remoteScreen;
+    } else if (mode === 'WEBRTC') {
+      containerEl.innerHTML = `<video autoplay muted playsinline></video>`;
+      const video = containerEl.querySelector('video');
+      startWebRtcStream(video, idx, cam.webrtcMode, statusEl);
+    } else if (mode === 'MJPEG') {
+      containerEl.innerHTML = `<img src="/api/cam/stream?index=${idx}&_t=${Date.now()}" alt="Camera" />`;
+      if (statusEl) statusEl.textContent = 'MJPEG';
+    } else {
+      containerEl.innerHTML = `<img alt="Snapshot" />`;
+      const img = containerEl.querySelector('img');
+      const loadSnap = () => {
+        const nextUrl = `/api/cam/snapshot?index=${idx}&_t=${Date.now()}`;
+        const tmp = new Image();
+        tmp.onload = () => {
+          img.src = nextUrl;
+          if (statusEl) statusEl.textContent = 'Snapshot OK';
+        };
+        tmp.onerror = () => {
+          if (statusEl) statusEl.textContent = 'Snapshot error';
+        };
+        tmp.src = nextUrl;
+      };
+      loadSnap();
+      const interval = Math.max(250, Number(appState.config.snapshotIntervalMs || 600));
+      appState.snapshotTimer = setInterval(loadSnap, interval);
+    }
+  }
+
+  // ---- Temperature SVG chart ----
+  function renderTempChartSvg() {
+    const history = appState.printer.tempHistory || [];
+    if (history.length < 2) {
+      return `<svg class="temp-chart" viewBox="0 0 400 130"><text x="200" y="68" text-anchor="middle" fill="#64748b" font-size="12">Čekám na historii teplot...</text></svg>`;
+    }
+    const w = 400, h = 130, pad = 10;
+    let maxT = 100;
+    history.forEach(pt => {
+      maxT = Math.max(maxT, pt.bed || 0, ...(pt.tools || []));
+    });
+    maxT = Math.ceil(maxT / 20) * 20;
+
+    const toPath = (values) => values.map((v, i) => {
+      const x = pad + (i / (history.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((v / maxT) * (h - pad * 2));
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+
+    const toolColors = ['#f87171', '#fb923c', '#facc15', '#c084fc'];
+    const toolPaths = (appState.printer.toolheads || []).map((t, idx) => {
+      const vals = history.map(s => (s.tools && s.tools[idx]) || 0);
+      return `<path d="${toPath(vals)}" fill="none" stroke="${toolColors[idx % toolColors.length]}" stroke-width="2"/>`;
+    }).join('');
+
+    const bedPath = `<path d="${toPath(history.map(s => s.bed || 0))}" fill="none" stroke="#60a5fa" stroke-width="2"/>`;
+
+    return `
+      <svg class="temp-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <line x1="0" y1="${h - pad}" x2="${w}" y2="${h - pad}" stroke="#1e293b" stroke-width="1"/>
+        <line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="#1e293b" stroke-dasharray="4 4" stroke-width="1"/>
+        <text x="6" y="14" fill="#64748b" font-size="10">${maxT}°C</text>
+        <text x="6" y="${h / 2 - 3}" fill="#64748b" font-size="10">${Math.round(maxT / 2)}°C</text>
+        ${bedPath}
+        ${toolPaths}
+      </svg>
+    `;
+  }
+
+  // ---- Tab 0: Printer ----
+  function printStateLabel(state) {
+    const s = S();
+    switch (state) {
+      case 'printing': return [s.printing, 'chip-success'];
+      case 'paused': return [s.paused, 'chip-warning'];
+      case 'complete': return [s.complete, 'chip-success'];
+      case 'error': return [s.error, 'chip-danger'];
+      case 'cancelled': return [s.cancelled, 'chip-muted'];
+      default: return [s.standby, ''];
+    }
+  }
+
+  function renderPrinterTab(fullRebuild = true) {
+    const main = document.getElementById('mainContent');
+    if (fullRebuild || !document.getElementById('printerTabRoot')) {
+      main.innerHTML = `
+        <div id="printerTabRoot" class="grid-2">
+          <div class="col-stack">
+            <div id="klipperBannerSlot"></div>
+            <div id="powerCardSlot"></div>
+            <div id="printCardSlot"></div>
+            <div id="tempsCardSlot"></div>
+            <div id="sensorsFansLightsSlot"></div>
+          </div>
+          <div class="col-stack">
+            <div id="cameraCardSlot"></div>
+            <div id="tuningCardSlot"></div>
+          </div>
+        </div>
+      `;
+      appState.activeCamKey = '';
+    }
+
+    const s = S();
+    const p = appState.printer;
+    const pwr = appState.power;
+
+    // 1. Klipper Error Banner
+    const kState = (p.klippyState || '').toLowerCase();
+    const bannerSlot = document.getElementById('klipperBannerSlot');
+    if (p.connected && kState && kState !== 'ready') {
+      bannerSlot.innerHTML = `
+        <div class="banner-error">
+          <div>
+            <strong>Klipper: ${esc(p.klippyState.toUpperCase())}</strong>
+            <div class="subtext" style="color:#fecaca">${esc((p.klippyMessage || '').split('\n')[0])}</div>
+          </div>
+          <button class="btn btn-sm btn-danger" id="btnBannerFwRestart">${esc(s.fwRestart)}</button>
+        </div>
+      `;
+      document.getElementById('btnBannerFwRestart').onclick = () => sendCmd('firmware_restart');
+    } else {
+      bannerSlot.innerHTML = '';
+    }
+
+    // 2. Power Card
+    const powerSlot = document.getElementById('powerCardSlot');
+    if (pwr.configured) {
+      powerSlot.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">${esc(s.powerTitle)}</h3>
+              <div class="subtext">${esc(pwr.statusText)} • ${pwr.powerW.toFixed(1)} W • ${pwr.voltageV.toFixed(0)} V • ${pwr.totalKwh.toFixed(3)} kWh</div>
+            </div>
+            <button class="btn btn-sm ${pwr.isOn ? 'btn-danger-soft' : 'btn-success'}" id="btnPlugToggle" ${pwr.online ? '' : 'disabled'}>
+              ${esc(pwr.isOn ? s.powerOff : s.powerOn)}
+            </button>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="chkAutoOff" ${appState.autoPowerOff ? 'checked' : ''}/>
+            <span>${esc(s.autoOff)}</span>
+          </label>
+        </div>
+      `;
+      document.getElementById('btnPlugToggle').onclick = async () => {
+        if (pwr.isOn && !confirm('Opravdu vypnout napájení tiskárny?')) return;
+        await apiJson('/api/power/toggle', { method: 'POST', body: JSON.stringify({ on: !pwr.isOn }) });
+      };
+      document.getElementById('chkAutoOff').onchange = async (e) => {
+        const res = await apiJson('/api/power/auto-off', { method: 'POST', body: JSON.stringify({ enabled: e.target.checked }) });
+        appState.autoPowerOff = !!res.autoPowerOff;
+      };
+    } else {
+      powerSlot.innerHTML = '';
+    }
+
+    // 3. Print Status Card
+    const [stLabel, stChip] = printStateLabel(p.printState);
+    const pct = Math.round((p.progress || 0) * 100);
+    let etaStr = '';
+    if ((p.printState === 'printing' || p.printState === 'paused') && p.progress > 0.02 && p.printDurationSec > 10) {
+      const rem = (p.printDurationSec * (1 - p.progress)) / p.progress;
+      etaStr = ` • ETA ${formatDuration(rem)}`;
+    }
+    const layerStr = p.totalLayers > 0 ? `Vrstva ${p.currentLayer}/${p.totalLayers}` : '';
+    const fileShort = (p.filename || '').split('/').pop() || '—';
+
+    const printSlot = document.getElementById('printCardSlot');
+    printSlot.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div style="min-width:0; flex:1">
+            <h3 class="card-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fileShort)}</h3>
+            <div class="subtext">${formatDuration(p.printDurationSec)}${etaStr}${layerStr ? ' • ' + esc(layerStr) : ''}</div>
+          </div>
+          <span class="chip ${stChip}">${esc(stLabel)}</span>
+        </div>
+        <div class="row-between" style="margin-bottom:6px">
+          <span class="subtext">${p.filamentUsedMm > 0 ? (p.filamentUsedMm / 1000).toFixed(2) + ' m filamentu' : ''}</span>
+          <strong>${pct}%</strong>
+        </div>
+        <div class="progress-track" style="margin-bottom:12px">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+        <div class="row">
+          ${p.printState === 'printing' ? `<button class="btn btn-warning btn-sm" id="btnPause">${esc(s.pause)}</button>` : ''}
+          ${p.printState === 'paused' ? `<button class="btn btn-success btn-sm" id="btnResume">${esc(s.resume)}</button>` : ''}
+          ${(p.printState === 'printing' || p.printState === 'paused') ? `<button class="btn btn-danger-soft btn-sm" id="btnCancel">${esc(s.cancel)}</button>` : ''}
+          ${(p.excludeObjects && p.excludeObjects.length > 0) ? `<button class="btn btn-tonal btn-sm" id="btnExclude">${esc(s.excludeObjects)} (${p.excludeObjects.length})</button>` : ''}
+        </div>
+      </div>
+    `;
+    document.getElementById('btnPause')?.addEventListener('click', () => sendCmd('pause'));
+    document.getElementById('btnResume')?.addEventListener('click', () => sendCmd('resume'));
+    document.getElementById('btnCancel')?.addEventListener('click', () => {
+      if (confirm('Opravdu zrušit tisk?')) sendCmd('cancel');
+    });
+    document.getElementById('btnExclude')?.addEventListener('click', openExcludeObjectsModal);
+
+    // 4. Temperatures & Chart
+    const tempsSlot = document.getElementById('tempsCardSlot');
+    tempsSlot.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">${esc(s.tempsTitle)}</h3>
+          <div class="row">
+            <button class="btn btn-sm" data-preset="pla">PLA</button>
+            <button class="btn btn-sm" data-preset="petg">PETG</button>
+            <button class="btn btn-sm" data-preset="abs">ABS</button>
+            <button class="btn btn-sm btn-tonal" id="btnCooldown">${esc(s.cooldown)}</button>
+          </div>
+        </div>
+        ${renderTempChartSvg()}
+        <div class="metric-grid" style="margin-top:10px">
+          ${(p.toolheads || []).map((t, idx) => {
+            const hf = resolveHeadFilament(t, t.index != null ? t.index : idx);
+            return `
+            <div class="metric-box" data-edit-temp="${esc(t.objectName)}" data-cur-target="${t.target}">
+              <div class="metric-label" style="display:flex;align-items:center;gap:6px">
+                <span style="width:9px;height:9px;border-radius:50%;background:${esc(hf.colorCss)};display:inline-block;flex-shrink:0;border:1px solid rgba(255,255,255,.25)"></span>
+                <span>${esc(t.label)} ${p.activeExtruder === t.objectName ? '★' : ''} ${esc(hf.material)}</span>
+              </div>
+              <div class="metric-value">${t.temp.toFixed(1)}°C</div>
+              <div class="metric-sub">Cíl: ${t.target.toFixed(0)}°C</div>
+            </div>
+          `;
+          }).join('')}
+          <div class="metric-box" data-edit-temp="heater_bed" data-cur-target="${p.bedTarget}">
+            <div class="metric-label">Bed</div>
+            <div class="metric-value">${p.bedTemp.toFixed(1)}°C</div>
+            <div class="metric-sub">Cíl: ${p.bedTarget.toFixed(0)}°C</div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById('btnCooldown').onclick = () => sendCmd('cooldown');
+    tempsSlot.querySelectorAll('[data-preset]').forEach(b => {
+      b.onclick = () => {
+        const activeObj = p.activeExtruder || 'extruder';
+        if (b.dataset.preset === 'pla') { sendCmd('tool_temp', { objectName: activeObj, temp: 210 }); sendCmd('bed_temp', { temp: 60 }); }
+        if (b.dataset.preset === 'petg') { sendCmd('tool_temp', { objectName: activeObj, temp: 240 }); sendCmd('bed_temp', { temp: 80 }); }
+        if (b.dataset.preset === 'abs') { sendCmd('tool_temp', { objectName: activeObj, temp: 260 }); sendCmd('bed_temp', { temp: 100 }); }
+      };
+    });
+    tempsSlot.querySelectorAll('[data-edit-temp]').forEach(box => {
+      box.onclick = () => {
+        const obj = box.dataset.editTemp;
+        const val = prompt(`Nastavit cílovou teplotu pro ${obj} (°C):`, String(Math.round(Number(box.dataset.curTarget || 0))));
+        if (val === null) return;
+        const num = parseInt(val, 10);
+        if (Number.isNaN(num)) return;
+        if (obj === 'heater_bed') sendCmd('bed_temp', { temp: num });
+        else sendCmd('tool_temp', { objectName: obj, temp: num });
+      };
+    });
+
+    // 5. Sensors / Fans / Lights
+    const sflSlot = document.getElementById('sensorsFansLightsSlot');
+    const hasExtras = (p.sensors?.length || 0) + (p.fans?.length || 0) + (p.lights?.length || 0) > 0;
+    if (hasExtras) {
+      if (!appState.draggingSflInput) {
+        sflSlot.innerHTML = `
+          ${(p.fans?.length) ? `
+            <div class="card" style="margin-bottom:14px">
+              <div class="card-header"><h3 class="card-title">${esc(s.fansTitle)}</h3></div>
+              <div class="col-stack">
+                ${p.fans.map(f => {
+                  const pctVal = Math.round((f.speed || 0) * 100);
+                  const rpmStr = (f.rpm != null && f.rpm > 0) ? ` <span class="subtext">(${Math.round(f.rpm)} RPM)</span>` : '';
+                  const autoBadge = f.controllable === false ? ' <span class="chip" style="padding:1px 6px;font-size:10px;margin-left:4px">AUTO</span>' : '';
+                  return `
+                    <div>
+                      <div class="row-between">
+                        <span class="subtext">${esc(f.label)}${autoBadge}</span>
+                        <span><strong>${pctVal}%</strong>${rpmStr}</span>
+                      </div>
+                      ${f.controllable !== false ? `
+                        <div class="slider-row">
+                          <input type="range" min="0" max="100" value="${pctVal}" data-fan="${esc(f.objectName)}"/>
+                        </div>
+                      ` : `
+                        <div class="progress-track" style="margin-top:6px">
+                          <div class="progress-fill" style="width:${pctVal}%"></div>
+                        </div>
+                      `}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+          ${(p.lights?.length) ? `
+            <div class="card" style="margin-bottom:14px">
+              <div class="card-header"><h3 class="card-title">${esc(s.lightsTitle)}</h3></div>
+              <div class="col-stack">
+                ${p.lights.map(l => `
+                  <div>
+                    <div class="row-between"><span class="subtext">${esc(l.label)}</span><strong>${Math.round(l.brightness * 100)}%</strong></div>
+                    <div class="slider-row">
+                      <input type="range" min="0" max="100" value="${Math.round(l.brightness * 100)}" data-light="${esc(l.objectName)}"/>
+                      <button class="btn btn-sm" data-light-toggle="${esc(l.objectName)}" data-cur="${l.brightness}">${l.brightness > 0.05 ? 'Off' : 'On'}</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+          ${(p.sensors?.length) ? `
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">${esc(s.sensorsTitle)}</h3></div>
+              <div class="metric-grid">
+                ${p.sensors.map(sn => `
+                  <div class="metric-box static">
+                    <div class="metric-label">${esc(sn.label)}</div>
+                    <div class="metric-value">${sn.temp.toFixed(1)}°C</div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        `;
+        sflSlot.querySelectorAll('input[type="range"]').forEach(inp => {
+          const endDrag = () => { appState.draggingSflInput = false; };
+          inp.onpointerdown = () => { appState.draggingSflInput = true; };
+          inp.ontouchstart = () => { appState.draggingSflInput = true; };
+          inp.onpointerup = endDrag;
+          inp.ontouchend = endDrag;
+          inp.onblur = endDrag;
+        });
+        sflSlot.querySelectorAll('[data-fan]').forEach(inp => {
+          inp.onchange = () => {
+            appState.draggingSflInput = false;
+            sendCmd('fan', { objectName: inp.dataset.fan, speed: Number(inp.value) / 100 });
+          };
+        });
+        sflSlot.querySelectorAll('[data-light]').forEach(inp => {
+          inp.onchange = () => {
+            appState.draggingSflInput = false;
+            sendCmd('light', { objectName: inp.dataset.light, brightness: Number(inp.value) / 100 });
+          };
+        });
+        sflSlot.querySelectorAll('[data-light-toggle]').forEach(btn => {
+          btn.onclick = () => sendCmd('light', { objectName: btn.dataset.lightToggle, brightness: Number(btn.dataset.cur) > 0.05 ? 0 : 1 });
+        });
+      }
+    } else {
+      sflSlot.innerHTML = '';
+    }
+
+    // 6. Camera Card (keep viewport intact unless controls/cam changed)
+    const camSlot = document.getElementById('cameraCardSlot');
+    const { cams, idx, cam, mode } = resolveCamSelection();
+    const camControlsKey = `${cams.map(c => c.name).join(',')}|${idx}|${mode}|${appState.camRunning}`;
+    if (camSlot.dataset.controlsKey !== camControlsKey) {
+      camSlot.dataset.controlsKey = camControlsKey;
+      const modes = cam?.isRemoteScreen
+        ? ['REMOTE_SCREEN']
+        : [...(cam?.isWebRtc ? ['WEBRTC'] : []), 'MJPEG', 'SNAPSHOT'];
+      camSlot.innerHTML = `
+        <div class="card">
+          <div class="cam-viewport" id="camViewport"></div>
+          <div class="row-between" style="margin-top:10px">
+            <div>
+              <div style="font-weight:700;font-size:14px">${esc(cam ? cam.name : s.cameraTitle)}</div>
+              <div class="subtext" id="camStatusLine">${esc(appState.camStatus || '')}</div>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btnCamToggle">${appState.camRunning ? 'Pause' : 'Play'}</button>
+              <button class="btn btn-sm" id="btnCamFullscreen">Fullscreen</button>
+            </div>
+          </div>
+          ${(cams.length > 1 || modes.length > 1) ? `
+            <div class="row" style="margin-top:8px">
+              ${cams.length > 1 ? cams.map((c, i) => `
+                <button class="chip ${i === idx ? 'active' : ''}" data-cam-idx="${i}">${esc(c.name)}</button>
+              `).join('') : ''}
+              ${modes.length > 1 ? modes.map(m => `
+                <button class="chip ${m === mode ? 'active' : ''}" data-cam-mode="${m}">${m}</button>
+              `).join('') : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+      document.getElementById('btnCamToggle').onclick = () => {
+        appState.camRunning = !appState.camRunning;
+        renderPrinterTab(false);
+      };
+      document.getElementById('btnCamFullscreen').onclick = openCameraFullscreenModal;
+      camSlot.querySelectorAll('[data-cam-idx]').forEach(b => {
+        b.onclick = () => { appState.camIndex = Number(b.dataset.camIdx); appState.camMode = null; renderPrinterTab(false); };
+      });
+      camSlot.querySelectorAll('[data-cam-mode]').forEach(b => {
+        b.onclick = () => { appState.camMode = b.dataset.camMode; renderPrinterTab(false); };
+      });
+    }
+    const vp = document.getElementById('camViewport');
+    const stLine = document.getElementById('camStatusLine');
+    if (vp && !appState.camModalOpen) mountCameraViewport(vp, stLine);
+
+    // 7. Live Tuning Card
+    const tuningSlot = document.getElementById('tuningCardSlot');
+    const activeEl = document.activeElement;
+    const editingTuning = activeEl && tuningSlot.contains(activeEl) && (activeEl.tagName === 'INPUT');
+    if (!editingTuning) {
+      tuningSlot.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">${esc(s.tuningTitle)}</h3>
+            <span class="subtext">Z-Offset: ${p.zOffset.toFixed(3)} mm</span>
+          </div>
+          <div class="col-stack">
+            <div>
+              <div class="subtext" style="margin-bottom:6px">Z-Offset (Baby stepping)</div>
+              <div class="row">
+                <button class="btn btn-sm" data-z="-0.05">-0.05</button>
+                <button class="btn btn-sm" data-z="-0.01">-0.01</button>
+                <button class="btn btn-sm" data-z="0.01">+0.01</button>
+                <button class="btn btn-sm" data-z="0.05">+0.05</button>
+              </div>
+            </div>
+            <div>
+              <div class="row-between"><span class="subtext">Rychlost (Speed)</span><strong>${p.speedFactor}%</strong></div>
+              <div class="slider-row">
+                <input type="range" min="10" max="300" value="${p.speedFactor}" id="rngSpeed"/>
+              </div>
+            </div>
+            <div>
+              <div class="row-between"><span class="subtext">Průtok (Flow)</span><strong>${p.extrudeFactor}%</strong></div>
+              <div class="slider-row">
+                <input type="range" min="50" max="200" value="${p.extrudeFactor}" id="rngFlow"/>
+              </div>
+            </div>
+            <div class="metric-grid">
+              <div class="metric-box" id="btnEditLimits">
+                <div class="metric-label">Max Vel / Accel</div>
+                <div class="metric-value">${p.maxVelocity.toFixed(0)} / ${p.maxAccel.toFixed(0)}</div>
+                <div class="metric-sub">SCV: ${p.squareCornerVelocity.toFixed(1)} • Live: ${p.liveVelocity.toFixed(0)} mm/s</div>
+              </div>
+              <div class="metric-box" id="btnEditPA">
+                <div class="metric-label">Pressure Advance</div>
+                <div class="metric-value">${p.pressureAdvance.toFixed(4)}</div>
+                <div class="metric-sub">Smooth: ${p.smoothTime.toFixed(3)} s</div>
+              </div>
+            </div>
+            ${p.hasFirmwareRetraction ? `
+              <div class="metric-box" id="btnEditRetract">
+                <div class="metric-label">Firmware Retraction</div>
+                <div class="metric-value">${p.retractLength.toFixed(2)} mm @ ${p.retractSpeed.toFixed(0)} mm/s</div>
+                <div class="metric-sub">Unretract +${p.unretractExtraLength.toFixed(2)} mm @ ${p.unretractSpeed.toFixed(0)}</div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+      tuningSlot.querySelectorAll('[data-z]').forEach(b => {
+        b.onclick = () => sendCmd('z_offset', { delta: Number(b.dataset.z) });
+      });
+      document.getElementById('rngSpeed').onchange = (e) => sendCmd('speed_factor', { percent: Number(e.target.value) });
+      document.getElementById('rngFlow').onchange = (e) => sendCmd('extrude_factor', { percent: Number(e.target.value) });
+      document.getElementById('btnEditLimits').onclick = () => openVelocityLimitsModal();
+      document.getElementById('btnEditPA').onclick = () => openPressureAdvanceModal();
+      document.getElementById('btnEditRetract')?.addEventListener('click', openRetractionModal);
+    }
+  }
+
+  function openVelocityLimitsModal() {
+    const p = appState.printer;
+    openModal(`
+      <div class="card-header"><h3 class="card-title">Velocity Limits</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+      <div class="col-stack">
+        <div class="field"><label>Max Velocity (mm/s)</label><input id="mVel" class="input" type="number" value="${p.maxVelocity}"/></div>
+        <div class="field"><label>Max Accel (mm/s²)</label><input id="mAcc" class="input" type="number" value="${p.maxAccel}"/></div>
+        <div class="field"><label>Square Corner Velocity (mm/s)</label><input id="mScv" class="input" type="number" step="0.5" value="${p.squareCornerVelocity}"/></div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn btn-primary" id="mSave">${esc(S().save)}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mSave').onclick = () => {
+      sendCmd('velocity_limit', {
+        velocity: Number(document.getElementById('mVel').value),
+        accel: Number(document.getElementById('mAcc').value),
+        scv: Number(document.getElementById('mScv').value)
+      });
+      closeModal();
+    };
+  }
+
+  function openPressureAdvanceModal() {
+    const p = appState.printer;
+    openModal(`
+      <div class="card-header"><h3 class="card-title">Pressure Advance</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+      <div class="col-stack">
+        <div class="field"><label>Advance</label><input id="mPa" class="input" type="number" step="0.002" value="${p.pressureAdvance}"/></div>
+        <div class="field"><label>Smooth Time (s)</label><input id="mSt" class="input" type="number" step="0.005" value="${p.smoothTime}"/></div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn btn-primary" id="mSave">${esc(S().save)}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mSave').onclick = () => {
+      sendCmd('pressure_advance', {
+        advance: Number(document.getElementById('mPa').value),
+        smoothTime: Number(document.getElementById('mSt').value),
+        extruder: p.activeExtruder
+      });
+      closeModal();
+    };
+  }
+
+  function openRetractionModal() {
+    const p = appState.printer;
+    openModal(`
+      <div class="card-header"><h3 class="card-title">Firmware Retraction</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+      <div class="col-stack">
+        <div class="field"><label>Retract Length (mm)</label><input id="mRl" class="input" type="number" step="0.1" value="${p.retractLength}"/></div>
+        <div class="field"><label>Retract Speed (mm/s)</label><input id="mRs" class="input" type="number" value="${p.retractSpeed}"/></div>
+        <div class="field"><label>Unretract Extra (mm)</label><input id="mUe" class="input" type="number" step="0.05" value="${p.unretractExtraLength}"/></div>
+        <div class="field"><label>Unretract Speed (mm/s)</label><input id="mUs" class="input" type="number" value="${p.unretractSpeed}"/></div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn btn-primary" id="mSave">${esc(S().save)}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mSave').onclick = () => {
+      sendCmd('retraction', {
+        retractLength: Number(document.getElementById('mRl').value),
+        retractSpeed: Number(document.getElementById('mRs').value),
+        unretractExtra: Number(document.getElementById('mUe').value),
+        unretractSpeed: Number(document.getElementById('mUs').value)
+      });
+      closeModal();
+    };
+  }
+
+  function openExcludeObjectsModal() {
+    const p = appState.printer;
+    const minX = p.bedMinX || 0, minY = p.bedMinY || 0;
+    const w = Math.max(50, (p.bedMaxX || 270) - minX);
+    const h = Math.max(50, (p.bedMaxY || 270) - minY);
+    const excluded = new Set(p.excludedObjectNames || []);
+
+    const shapes = (p.excludeObjects || []).map(obj => {
+      const isEx = excluded.has(obj.name);
+      const isCur = p.currentObject === obj.name;
+      const fill = isEx ? 'rgba(248,113,113,0.35)' : (isCur ? 'rgba(52,211,153,0.45)' : 'rgba(96,165,250,0.35)');
+      const stroke = isEx ? '#f87171' : (isCur ? '#34d399' : '#60a5fa');
+      if (obj.polygon && obj.polygon.length >= 3) {
+        const pts = obj.polygon.map(([x, y]) => `${x - minX},${h - (y - minY)}`).join(' ');
+        return `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="2" data-ex-name="${esc(obj.name)}" style="cursor:pointer"/>`;
+      }
+      if (obj.centerX != null && obj.centerY != null) {
+        return `<circle cx="${obj.centerX - minX}" cy="${h - (obj.centerY - minY)}" r="8" fill="${fill}" stroke="${stroke}" stroke-width="2" data-ex-name="${esc(obj.name)}" style="cursor:pointer"/>`;
+      }
+      return '';
+    }).join('');
+
+    openModal(`
+      <div class="card-header"><h3 class="card-title">${esc(S().excludeObjects)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+      <div class="grid-2">
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%;aspect-ratio:1;background:#0a0f18;border:1px solid var(--border);border-radius:10px">
+          ${shapes}
+        </svg>
+        <div class="col-stack">
+          ${(p.excludeObjects || []).map(o => {
+            const isEx = excluded.has(o.name);
+            return `
+              <div class="row-between card" style="padding:8px 10px">
+                <span style="font-size:13px">${esc(o.name)} ${p.currentObject === o.name ? '★' : ''}</span>
+                ${isEx ? '<span class="chip chip-danger">Vyřazeno</span>' : `<button class="btn btn-sm btn-danger-soft" data-ex-btn="${esc(o.name)}">Vyřadit</button>`}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `, true);
+    document.getElementById('mClose').onclick = closeModal;
+    document.querySelectorAll('[data-ex-btn],[data-ex-name]').forEach(el => {
+      el.onclick = () => {
+        const name = el.dataset.exBtn || el.dataset.exName;
+        if (name && !excluded.has(name) && confirm(`Vyřadit objekt "${name}" z aktuálního tisku?`)) {
+          sendCmd('exclude_object', { name });
+          closeModal();
+        }
+      };
+    });
+  }
+
+  function openCameraFullscreenModal() {
+    appState.camModalOpen = true;
+    stopCameraMedia(true);
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(S().cameraTitle)}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="cam-viewport" id="modalCamViewport" style="max-height:76vh"></div>
+    `, true);
+    document.getElementById('mClose').onclick = () => closeModal();
+    const vp = document.getElementById('modalCamViewport');
+    mountCameraViewport(vp, null);
+  }
+
+  // ---- Tab 1: Files ----
+  async function loadFiles() {
+    appState.filesLoading = true;
+    appState.filesError = '';
+    renderFilesTab();
+    try {
+      const res = await apiJson(`/api/files?root=${encodeURIComponent(appState.filesRoot)}`);
+      appState.filesItems = res.items || [];
+    } catch (e) {
+      appState.filesError = e.message;
+    } finally {
+      appState.filesLoading = false;
+      if (appState.tab === 'files') renderFilesTab();
+    }
+  }
+
+  function markFileDownloaded(root, path) {
+    appState.filesDownloaded.add(`${root}:${path}`);
+    saveDownloadedSet(appState.filesDownloaded);
+  }
+
+  function isFileDownloaded(root, path) {
+    return appState.filesDownloaded.has(`${root}:${path}`);
+  }
+
+  function renderFilesTab(preserveSearchFocus = false) {
+    const s = S();
+    const main = document.getElementById('mainContent');
+    const dir = appState.filesDir;
+    const prefix = dir ? dir + '/' : '';
+    const search = appState.filesSearch.trim().toLowerCase();
+    const typeFilter = appState.filesTypeFilter || 'ALL';
+
+    const prevSearchEl = document.getElementById('inpFileSearch');
+    const caretPos = preserveSearchFocus && prevSearchEl ? prevSearchEl.selectionStart : null;
+
+    const folders = new Set();
+    const files = [];
+    for (const item of appState.filesItems) {
+      const ext = (item.path.split('.').pop() || '').toLowerCase();
+      if (search || typeFilter !== 'ALL') {
+        const matchesSearch = !search || item.path.toLowerCase().includes(search);
+        let matchesType = true;
+        if (typeFilter === 'GCODE') matchesType = ['gcode', 'gco', 'g', 'bgcode'].includes(ext);
+        else if (typeFilter === 'CONFIG') matchesType = ['cfg', 'conf', 'json', 'yaml', 'yml', 'ini', 'txt'].includes(ext);
+        else if (typeFilter === 'VIDEO') matchesType = ['mp4', 'webm', 'mkv', 'avi'].includes(ext);
+        else if (typeFilter === 'LOG') matchesType = ext === 'log' || /\.log\./i.test(item.path);
+        else if (typeFilter === 'DOWNLOADED') matchesType = isFileDownloaded(appState.filesRoot, item.path);
+        if (matchesSearch && matchesType) files.push(item);
+        continue;
+      }
+      if (!item.path.startsWith(prefix)) continue;
+      const rest = item.path.slice(prefix.length);
+      if (rest.includes('/')) {
+        folders.add(rest.split('/')[0]);
+      } else if (rest) {
+        files.push(item);
+      }
+    }
+
+    files.sort((a, b) => {
+      const nameA = a.path.split('/').pop().toLowerCase();
+      const nameB = b.path.split('/').pop().toLowerCase();
+      switch (appState.filesSort) {
+        case 'name_asc': return nameA.localeCompare(nameB);
+        case 'name_desc': return nameB.localeCompare(nameA);
+        case 'size_desc': return b.size - a.size;
+        case 'size_asc': return a.size - b.size;
+        default: return b.modified - a.modified;
+      }
+    });
+
+    const itemByPathLower = new Map(appState.filesItems.map(it => [it.path.toLowerCase(), it.path]));
+    const roots = [
+      ['gcodes', 'G-code'],
+      ['config', 'Config'],
+      ['timelapse', 'Timelapse'],
+      ['logs', 'Logs']
+    ];
+    const typeFilters = [
+      ['ALL', s.filterAll || 'Vše'],
+      ['GCODE', 'G-code'],
+      ['CONFIG', 'Config'],
+      ['VIDEO', s.filterVideo || 'Video'],
+      ['LOG', s.filterLogs || 'Logy'],
+      ['DOWNLOADED', s.downloaded || 'Staženo']
+    ];
+    const totalVisibleCount = folders.size + files.length;
+
+    main.innerHTML = `
+      <div class="col-stack">
+        <div class="card col-stack">
+          <div class="row-between">
+            <div class="row">
+              ${roots.map(([r, lbl]) => `
+                <button class="chip ${appState.filesRoot === r ? 'active' : ''}" data-root="${r}">${esc(lbl)}</button>
+              `).join('')}
+              <button class="btn btn-sm" id="btnFilesRefresh">${esc(s.refresh)}</button>
+            </div>
+            <div class="row">
+              <select class="select input-inline" id="selFileSort">
+                <option value="date" ${appState.filesSort === 'date' ? 'selected' : ''}>${esc(s.sortNewest || 'Nejnovější')}</option>
+                <option value="name_asc" ${appState.filesSort === 'name_asc' ? 'selected' : ''}>${esc(s.sortNameAsc || 'Název A–Z')}</option>
+                <option value="name_desc" ${appState.filesSort === 'name_desc' ? 'selected' : ''}>${esc(s.sortNameDesc || 'Název Z–A')}</option>
+                <option value="size_desc" ${appState.filesSort === 'size_desc' ? 'selected' : ''}>${esc(s.sortSizeDesc || 'Velikost ↓')}</option>
+                <option value="size_asc" ${appState.filesSort === 'size_asc' ? 'selected' : ''}>${esc(s.sortSizeAsc || 'Velikost ↑')}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row">
+            ${(appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') ? `
+              <label class="btn btn-sm btn-primary" style="cursor:pointer">
+                ${esc(appState.filesRoot === 'gcodes' ? (s.uploadGcode || 'Nahrát G-code') : (s.uploadConfig || 'Nahrát Config'))}
+                <input type="file" id="inpFileUpload" class="hidden"/>
+              </label>
+            ` : ''}
+            ${appState.filesRoot === 'gcodes' ? `
+              <label class="btn btn-sm btn-tonal" style="cursor:pointer">
+                ${esc(s.uploadAndPrint || 'Nahrát a tisknout')}
+                <input type="file" id="inpFileUploadPrint" class="hidden"/>
+              </label>
+            ` : ''}
+            <button class="chip ${appState.filesSelectionMode ? 'active' : ''}" id="btnToggleSelMode">
+              ${esc(s.select || 'Vybrat')}${appState.filesSelectionMode ? ` (${appState.filesSelected.size})` : ''}
+            </button>
+          </div>
+
+          <div class="dropzone" id="fileDropzone">
+            <span>Přetáhněte soubor sem pro nahrání${appState.filesRoot === 'gcodes' ? ' (s možností rovnou spustit tisk)' : ''}</span>
+          </div>
+
+          <div class="row">
+            ${typeFilters.map(([tf, lbl]) => `
+              <button class="chip ${typeFilter === tf ? 'active' : ''}" data-type-filter="${tf}">${esc(lbl)}</button>
+            `).join('')}
+          </div>
+
+          <div class="row">
+            <input class="input" id="inpFileSearch" placeholder="Hledat soubor (${totalVisibleCount})..." value="${esc(appState.filesSearch)}"/>
+          </div>
+
+          ${appState.filesSelectionMode && appState.filesSelected.size > 0 ? `
+            <div class="row" style="padding:8px 10px;background:var(--primary-bg);border:1px solid rgba(96,165,250,0.35);border-radius:10px">
+              <button class="btn btn-sm" id="btnToggleSelectAll">
+                ${appState.filesSelected.size === files.length && files.length > 0 ? esc(s.deselectAll || 'Zrušit vše') : esc(s.selectAll || 'Vybrat vše')}
+              </button>
+              <button class="btn btn-sm btn-tonal" id="btnDownloadSelected">${esc(s.download)} (${appState.filesSelected.size})</button>
+              <button class="btn btn-sm" id="btnMoveSelected">${esc(s.move)} (${appState.filesSelected.size})</button>
+              <button class="btn btn-sm btn-danger-soft" id="btnDelSelected">${esc(s.delete)} (${appState.filesSelected.size})</button>
+            </div>
+          ` : ''}
+
+          ${(dir && !search && typeFilter === 'ALL') ? `
+            <div class="row">
+              <button class="btn btn-sm" id="btnDirUp">⬆ /${esc(dir)}</button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${appState.filesError ? `<div class="banner-error">${esc(appState.filesError)}</div>` : ''}
+        ${appState.filesLoading ? `<div class="card subtext">Načítám soubory...</div>` : ''}
+
+        <div class="file-list">
+          ${[...folders].sort().map(f => `
+            <div class="file-row" data-open-dir="${esc(prefix + f)}" style="cursor:pointer">
+              <div class="file-thumb">📁</div>
+              <div class="file-meta"><div class="file-name">${esc(f)}</div></div>
+              <span class="subtext">▶</span>
+            </div>
+          `).join('')}
+
+          ${files.map(f => {
+            const name = f.path.split('/').pop();
+            const isGcode = /\.(gcode|gco|g|bgcode)$/i.test(name);
+            const isVideo = /\.(mp4|webm|mkv|avi)$/i.test(name);
+            const isImage = /\.(jpg|jpeg|png|webp)$/i.test(name);
+            const isTextEditable = appState.filesRoot === 'config' || appState.filesRoot === 'logs' ||
+              (appState.filesRoot === 'gcodes' && f.size <= 512 * 1024);
+            const checked = appState.filesSelected.has(f.path);
+            const downloaded = isFileDownloaded(appState.filesRoot, f.path);
+
+            let thumbHtml = `<div class="file-thumb">${isVideo ? '🎬' : '📄'}</div>`;
+            if (isImage) {
+              const imgUrl = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(f.path)}&inline=1`;
+              thumbHtml = `<img class="file-thumb" src="${imgUrl}" data-view-image="${esc(f.path)}" style="cursor:pointer" alt=""/>`;
+            } else if (isVideo) {
+              const base = f.path.replace(/\.[^.]+$/, '').toLowerCase();
+              const thumbRel = itemByPathLower.get(`${base}.jpg`) || itemByPathLower.get(`${base}.jpeg`) || itemByPathLower.get(`${base}.png`);
+              if (thumbRel) {
+                const vThumbUrl = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(thumbRel)}&inline=1`;
+                thumbHtml = `<img class="file-thumb" src="${vThumbUrl}" data-play-video="${esc(f.path)}" style="cursor:pointer" alt=""/>`;
+              }
+            } else if (appState.filesRoot === 'gcodes' && isGcode) {
+              thumbHtml = `<img class="file-thumb" src="/api/files/thumbnail?path=${encodeURIComponent(f.path)}" onerror="this.outerHTML='<div class=file-thumb>G</div>'" alt=""/>`;
+            }
+
+            return `
+              <div class="file-row ${appState.filesSelectionMode && checked ? 'selected-row' : ''}" ${appState.filesSelectionMode ? `data-toggle-row="${esc(f.path)}" style="cursor:pointer"` : ''}>
+                ${appState.filesSelectionMode ? `<input type="checkbox" data-sel-path="${esc(f.path)}" ${checked ? 'checked' : ''}/>` : ''}
+                ${thumbHtml}
+                <div class="file-meta">
+                  <div class="file-name">${esc((search || typeFilter !== 'ALL') ? f.path : name)}</div>
+                  <div class="subtext">
+                    ${formatBytes(f.size)} • ${f.modified ? new Date(f.modified * 1000).toLocaleString() : ''}
+                    ${downloaded ? ` <span style="color:var(--primary);font-weight:700">• ${esc(s.downloaded || 'Staženo')}</span>` : ''}
+                  </div>
+                </div>
+                ${!appState.filesSelectionMode ? `
+                  <div class="row">
+                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button>` : ''}
+                    ${isVideo ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">Přehrát</button>` : ''}
+                    ${isImage ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">Zobrazit</button>` : ''}
+                    ${isTextEditable ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
+                    <a class="btn btn-sm" data-dl-path="${esc(f.path)}" href="/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(f.path)}">${esc(s.download)}</a>
+                    <button class="btn btn-sm" data-move-path="${esc(f.path)}">${esc(s.move)}</button>
+                    <button class="btn btn-sm btn-danger-soft" data-del-path="${esc(f.path)}">✕</button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    if (preserveSearchFocus && caretPos !== null) {
+      const inp = document.getElementById('inpFileSearch');
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(caretPos, caretPos); } catch {}
+      }
+    }
+
+    main.querySelectorAll('[data-root]').forEach(b => {
+      b.onclick = () => {
+        appState.filesRoot = b.dataset.root;
+        appState.filesDir = '';
+        appState.filesTypeFilter = 'ALL';
+        appState.filesSelectionMode = false;
+        appState.filesSelected.clear();
+        loadFiles();
+      };
+    });
+    main.querySelectorAll('[data-type-filter]').forEach(b => {
+      b.onclick = () => {
+        appState.filesTypeFilter = b.dataset.typeFilter;
+        renderFilesTab();
+      };
+    });
+    document.getElementById('inpFileSearch').oninput = (e) => {
+      appState.filesSearch = e.target.value;
+      renderFilesTab(true);
+    };
+    document.getElementById('selFileSort').onchange = (e) => {
+      appState.filesSort = e.target.value;
+      renderFilesTab();
+    };
+    document.getElementById('btnFilesRefresh').onclick = loadFiles;
+    document.getElementById('btnDirUp')?.addEventListener('click', () => {
+      const parts = appState.filesDir.split('/');
+      parts.pop();
+      appState.filesDir = parts.join('/');
+      renderFilesTab();
+    });
+    document.getElementById('btnToggleSelMode').onclick = () => {
+      appState.filesSelectionMode = !appState.filesSelectionMode;
+      if (!appState.filesSelectionMode) appState.filesSelected.clear();
+      renderFilesTab();
+    };
+
+    const uploadFile = async (file, forcePrint = null) => {
+      let startPrint = false;
+      if (forcePrint !== null) {
+        startPrint = forcePrint && appState.filesRoot === 'gcodes';
+      } else if (appState.filesRoot === 'gcodes') {
+        startPrint = confirm(`Nahrát "${file.name}" a rovnou spustit tisk?\n(OK = Nahrát a tisknout, Zrušit = Jen nahrát)`);
+      }
+      const fd = new FormData();
+      fd.append('root', appState.filesRoot);
+      if (appState.filesDir) fd.append('path', appState.filesDir);
+      fd.append('print', startPrint ? 'true' : 'false');
+      fd.append('file', file);
+      try {
+        await apiJson('/api/files/upload', { method: 'POST', body: fd });
+        toast('Nahráno', file.name, 'success');
+        if (startPrint) {
+          appState.tab = 'printer';
+          renderChrome();
+          renderActiveTab();
+        } else {
+          loadFiles();
+        }
+      } catch (e) {
+        toast('Chyba nahrávání', e.message, 'error');
+      }
+    };
+
+    document.getElementById('inpFileUpload')?.addEventListener('change', (e) => {
+      if (e.target.files?.[0]) uploadFile(e.target.files[0], false);
+    });
+    document.getElementById('inpFileUploadPrint')?.addEventListener('change', (e) => {
+      if (e.target.files?.[0]) uploadFile(e.target.files[0], true);
+    });
+    const dz = document.getElementById('fileDropzone');
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+    dz.ondragleave = () => dz.classList.remove('dragover');
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files?.[0]) uploadFile(e.dataTransfer.files[0], null);
+    };
+
+    main.querySelectorAll('[data-open-dir]').forEach(el => {
+      el.onclick = () => { appState.filesDir = el.dataset.openDir; renderFilesTab(); };
+    });
+    main.querySelectorAll('[data-toggle-row]').forEach(row => {
+      row.onclick = (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        const p = row.dataset.toggleRow;
+        if (appState.filesSelected.has(p)) appState.filesSelected.delete(p);
+        else appState.filesSelected.add(p);
+        renderFilesTab();
+      };
+    });
+    main.querySelectorAll('[data-sel-path]').forEach(chk => {
+      chk.onchange = () => {
+        if (chk.checked) appState.filesSelected.add(chk.dataset.selPath);
+        else appState.filesSelected.delete(chk.dataset.selPath);
+        renderFilesTab();
+      };
+    });
+    document.getElementById('btnToggleSelectAll')?.addEventListener('click', () => {
+      if (appState.filesSelected.size === files.length && files.length > 0) {
+        appState.filesSelected.clear();
+      } else {
+        files.forEach(f => appState.filesSelected.add(f.path));
+      }
+      renderFilesTab();
+    });
+    document.getElementById('btnDownloadSelected')?.addEventListener('click', () => {
+      const paths = [...appState.filesSelected];
+      paths.forEach((p, i) => {
+        setTimeout(() => {
+          const a = document.createElement('a');
+          a.href = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(p)}`;
+          a.download = p.split('/').pop();
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          markFileDownloaded(appState.filesRoot, p);
+        }, i * 220);
+      });
+      toast('Stahování', `${paths.length} souborů`, 'info');
+      setTimeout(() => {
+        appState.filesSelectionMode = false;
+        appState.filesSelected.clear();
+        if (appState.tab === 'files') renderFilesTab();
+      }, paths.length * 220 + 250);
+    });
+    document.getElementById('btnMoveSelected')?.addEventListener('click', () => {
+      openMoveFilesModal([...appState.filesSelected]);
+    });
+    document.getElementById('btnDelSelected')?.addEventListener('click', async () => {
+      const count = appState.filesSelected.size;
+      if (!confirm(`Smazat ${count} vybraných souborů?`)) return;
+      for (const path of appState.filesSelected) {
+        await apiJson('/api/files/delete', { method: 'POST', body: JSON.stringify({ root: appState.filesRoot, path }) });
+      }
+      appState.filesSelected.clear();
+      appState.filesSelectionMode = false;
+      loadFiles();
+    });
+
+    main.querySelectorAll('[data-dl-path]').forEach(a => {
+      a.onclick = () => {
+        markFileDownloaded(appState.filesRoot, a.dataset.dlPath);
+        setTimeout(() => { if (appState.tab === 'files') renderFilesTab(); }, 300);
+      };
+    });
+    main.querySelectorAll('[data-print-path]').forEach(b => {
+      b.onclick = () => openPrintConfirmModal(b.dataset.printPath);
+    });
+    main.querySelectorAll('[data-del-path]').forEach(b => {
+      b.onclick = async () => {
+        if (!confirm(`Smazat "${b.dataset.delPath}"?`)) return;
+        await apiJson('/api/files/delete', { method: 'POST', body: JSON.stringify({ root: appState.filesRoot, path: b.dataset.delPath }) });
+        loadFiles();
+      };
+    });
+    main.querySelectorAll('[data-move-path]').forEach(b => {
+      b.onclick = () => openMoveFilesModal([b.dataset.movePath]);
+    });
+    main.querySelectorAll('[data-play-video]').forEach(b => {
+      b.onclick = () => {
+        const path = b.dataset.playVideo;
+        const url = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(path)}&inline=1`;
+        openModal(`
+          <div class="card-header"><h3 class="card-title">${esc(path)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+          <video controls autoplay style="width:100%;max-height:72vh;border-radius:10px" src="${url}"></video>
+        `, true);
+        document.getElementById('mClose').onclick = closeModal;
+      };
+    });
+    main.querySelectorAll('[data-view-image]').forEach(b => {
+      b.onclick = () => {
+        const path = b.dataset.viewImage;
+        const url = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(path)}&inline=1`;
+        openModal(`
+          <div class="card-header"><h3 class="card-title">${esc(path)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+          <div style="text-align:center;background:#000;border-radius:10px;padding:8px">
+            <img src="${url}" style="max-width:100%;max-height:74vh;object-fit:contain" alt="${esc(path)}"/>
+          </div>
+        `, true);
+        document.getElementById('mClose').onclick = closeModal;
+      };
+    });
+    main.querySelectorAll('[data-edit-text]').forEach(b => {
+      b.onclick = () => openTextEditorModal(b.dataset.editText);
+    });
+  }
+
+  function openMoveFilesModal(paths) {
+    if (!paths || paths.length === 0) return;
+    const isSingle = paths.length === 1;
+    const initial = isSingle ? paths[0] : appState.filesDir;
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${isSingle ? 'Přesunout / přejmenovat' : `Přesunout soubory (${paths.length})`}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="col-stack">
+        <div class="field">
+          <label>${isSingle ? 'Nová cesta / název' : 'Cílová složka'}</label>
+          <input id="mMoveDest" class="input" value="${esc(initial)}"/>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" id="mCancel">${esc(S().cancel || 'Zrušit')}</button>
+          <button class="btn btn-primary" id="mSave">${esc(S().save)}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mCancel').onclick = closeModal;
+    document.getElementById('mSave').onclick = async () => {
+      const destClean = document.getElementById('mMoveDest').value.trim().replace(/^\/+|\/+$/g, '');
+      try {
+        let moved = 0;
+        for (const p of paths) {
+          const srcFull = `${appState.filesRoot}/${p}`;
+          const dstRel = isSingle ? destClean : (destClean ? `${destClean}/${p.split('/').pop()}` : p.split('/').pop());
+          if (!dstRel || dstRel === p) continue;
+          await apiJson('/api/files/move', {
+            method: 'POST',
+            body: JSON.stringify({ source: srcFull, dest: `${appState.filesRoot}/${dstRel}` })
+          });
+          moved++;
+        }
+        closeModal();
+        appState.filesSelected.clear();
+        appState.filesSelectionMode = false;
+        if (moved > 0) toast('Přesunuto', `${moved}/${paths.length}`, 'success');
+        loadFiles();
+      } catch (e) {
+        toast('Chyba přesunu', e.message, 'error');
+      }
+    };
+  }
+
+  async function openPrintConfirmModal(path) {
+    const s = S();
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(s.startPrint)}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="col-stack">
+        <div class="row" style="align-items:flex-start;gap:14px">
+          <img src="/api/files/thumbnail?path=${encodeURIComponent(path)}" onerror="this.style.display='none'" style="width:110px;height:110px;border-radius:10px;object-fit:cover;background:#0a0e16;border:1px solid var(--border)" alt=""/>
+          <div class="col-stack" style="flex:1;min-width:0">
+            <strong style="word-break:break-word">${esc(path)}</strong>
+            <div id="mPrintMeta" class="subtext">Načítám metadata...</div>
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" id="mCancel">${esc(s.cancel || 'Zrušit')}</button>
+          <button class="btn btn-primary" id="mConfirmPrint">${esc(s.startPrint)}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mCancel').onclick = closeModal;
+    document.getElementById('mConfirmPrint').onclick = async () => {
+      try {
+        await apiJson('/api/files/start', { method: 'POST', body: JSON.stringify({ path }) });
+        closeModal();
+        appState.tab = 'printer';
+        renderChrome();
+        renderActiveTab();
+      } catch (e) {
+        toast('Chyba spuštění tisku', e.message, 'error');
+      }
+    };
+    try {
+      const meta = await apiJson(`/api/files/metadata?path=${encodeURIComponent(path)}`);
+      const el = document.getElementById('mPrintMeta');
+      if (el) {
+        const parts = [];
+        if (meta.estimated_time) parts.push(`Odhadovaný čas: ${formatDuration(meta.estimated_time)}`);
+        if (meta.filament_total) parts.push(`Filament: ${(meta.filament_total / 1000).toFixed(2)} m`);
+        if (meta.filament_weight_total) parts.push(`${Number(meta.filament_weight_total).toFixed(1)} g`);
+        if (meta.layer_count) parts.push(`Vrstvy: ${meta.layer_count}`);
+        if (meta.object_height) parts.push(`Výška: ${Number(meta.object_height).toFixed(1)} mm`);
+        if (meta.slicer) parts.push(`Slicer: ${meta.slicer}`);
+        el.innerHTML = parts.length ? parts.map(p => `<div>${esc(p)}</div>`).join('') : 'Metadata nejsou k dispozici';
+      }
+    } catch {}
+  }
+
+  async function openTextEditorModal(path) {
+    const s = S();
+    const isConfig = appState.filesRoot === 'config';
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(path)}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="col-stack">
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="mSaveTxt" disabled>${esc(s.save)}</button>
+          ${isConfig ? `<button class="btn btn-tonal btn-sm" id="mSaveRestartTxt" disabled>${esc(s.saveAndRestart || 'Uložit a restartovat FW')}</button>` : ''}
+        </div>
+        <textarea id="mTxtArea" class="textarea console-log" style="height:64vh;width:100%" placeholder="Načítám..."></textarea>
+      </div>
+    `, true);
+    document.getElementById('mClose').onclick = closeModal;
+
+    try {
+      const res = await fetch(`/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(path)}&inline=1`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const txt = await res.text();
+      const ta = document.getElementById('mTxtArea');
+      if (!ta) return;
+      ta.value = txt;
+      const btnSave = document.getElementById('mSaveTxt');
+      const btnSaveRst = document.getElementById('mSaveRestartTxt');
+      if (btnSave) btnSave.disabled = false;
+      if (btnSaveRst) btnSaveRst.disabled = false;
+
+      const saveFn = async (restart) => {
+        if (btnSave) btnSave.disabled = true;
+        if (btnSaveRst) btnSaveRst.disabled = true;
+        try {
+          await apiJson('/api/files/save-text', {
+            method: 'POST',
+            body: JSON.stringify({ root: appState.filesRoot, path, content: ta.value, restart })
+          });
+          closeModal();
+          toast(restart ? 'Uloženo + FW Restart' : 'Uloženo', path, 'success');
+          loadFiles();
+        } catch (e) {
+          toast('Chyba uložení', e.message, 'error');
+          if (btnSave) btnSave.disabled = false;
+          if (btnSaveRst) btnSaveRst.disabled = false;
+        }
+      };
+      if (btnSave) btnSave.onclick = () => saveFn(false);
+      if (btnSaveRst) btnSaveRst.onclick = () => saveFn(true);
+    } catch (e) {
+      toast('Chyba načtení souboru', e.message, 'error');
+    }
+  }
+
+  // ---- Tab 2: Control ----
+  function renderControlTab() {
+    const s = S();
+    const p = appState.printer;
+    const step = appState.jogStep;
+    const ext = appState.extrudeDist;
+
+    document.getElementById('mainContent').innerHTML = `
+      <div class="grid-2">
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Homing & Pohyb</h3>
+              <span class="subtext">Homed: ${esc(p.homedAxes ? p.homedAxes.toUpperCase() : '—')} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}</span>
+            </div>
+            <div class="row" style="margin-bottom:12px">
+              <button class="btn btn-primary btn-sm" data-home="">${esc(s.homeAll)}</button>
+              <button class="btn btn-sm" data-home="X">Home X</button>
+              <button class="btn btn-sm" data-home="Y">Home Y</button>
+              <button class="btn btn-sm" data-home="Z">Home Z</button>
+            </div>
+            <div class="row" style="margin-bottom:12px">
+              <span class="subtext">Krok (mm):</span>
+              ${[0.1, 1, 10, 50].map(v => `<button class="chip ${step === v ? 'active' : ''}" data-step="${v}">${v}</button>`).join('')}
+            </div>
+            <div class="row" style="justify-content:space-around;gap:20px">
+              <div class="jog-grid">
+                <div></div><button class="btn" data-jog="Y" data-d="${step}">Y+</button><div></div>
+                <button class="btn" data-jog="X" data-d="${-step}">X-</button>
+                <button class="btn btn-tonal" data-home="X Y">XY</button>
+                <button class="btn" data-jog="X" data-d="${step}">X+</button>
+                <div></div><button class="btn" data-jog="Y" data-d="${-step}">Y-</button><div></div>
+              </div>
+              <div class="col-stack">
+                <button class="btn" data-jog="Z" data-d="${step}">Z+</button>
+                <button class="btn btn-tonal" data-home="Z">Z0</button>
+                <button class="btn" data-jog="Z" data-d="${-step}">Z-</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">Extruder & Hlavy</h3></div>
+            <div class="row" style="margin-bottom:10px">
+              ${(p.toolheads || []).map((t, idx) => {
+                const hf = resolveHeadFilament(t, t.index != null ? t.index : idx);
+                return `<button class="chip ${p.activeExtruder === t.objectName ? 'active' : ''}" data-sel-tool="${t.index}" style="display:inline-flex;align-items:center;gap:6px"><span style="width:9px;height:9px;border-radius:50%;background:${esc(hf.colorCss)};display:inline-block;border:1px solid rgba(255,255,255,.25)"></span>${esc(t.label)} • ${esc(hf.material)}</button>`;
+              }).join('')}
+              ${(p.toolheads?.length || 0) > 1 ? `<button class="btn btn-sm" id="btnDetachTool">Detach</button>` : ''}
+            </div>
+            <div class="row" style="margin-bottom:10px">
+              <span class="subtext">Délka (mm):</span>
+              ${[5, 10, 25, 50].map(v => `<button class="chip ${ext === v ? 'active' : ''}" data-ext-dist="${v}">${v}</button>`).join('')}
+            </div>
+            <div class="row">
+              <button class="btn btn-tonal" id="btnExtrude">Extrude +${ext} mm</button>
+              <button class="btn" id="btnRetract">Retract -${ext} mm</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">Kalibrace & Systém</h3></div>
+            <div class="row" style="margin-bottom:12px">
+              <button class="btn" id="btnMotorsOff">${esc(s.motorsOff)}</button>
+              <button class="btn btn-tonal" id="btnBedMesh">${esc(s.bedMesh)}</button>
+              <button class="btn btn-primary" id="btnSaveConfig">${esc(s.saveConfig)}</button>
+            </div>
+            <div class="row" style="margin-bottom:12px">
+              <select class="select input-inline" id="selPidHeater">
+                ${(p.toolheads || []).map(t => `<option value="${esc(t.objectName)}">${esc(t.label)}</option>`).join('')}
+                <option value="heater_bed">Bed</option>
+              </select>
+              <input class="input input-inline" id="inpPidTemp" type="number" value="210" style="width:90px"/>
+              <button class="btn btn-tonal" id="btnPidRun">${esc(s.pidTune)}</button>
+            </div>
+            <div class="row">
+              <button class="btn btn-warning btn-sm" id="btnRestartKlipper">${esc(s.restartKlipper)}</button>
+              <button class="btn btn-warning btn-sm" id="btnFwRestart">${esc(s.fwRestart)}</button>
+              <button class="btn btn-danger-soft btn-sm" id="btnRebootHost">${esc(s.rebootHost)}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const main = document.getElementById('mainContent');
+    main.querySelectorAll('[data-home]').forEach(b => b.onclick = () => sendCmd('home', { axes: b.dataset.home }));
+    main.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { appState.jogStep = Number(b.dataset.step); renderControlTab(); });
+    main.querySelectorAll('[data-jog]').forEach(b => b.onclick = () => sendCmd('jog', { axis: b.dataset.jog, dist: Number(b.dataset.d), feedrate: b.dataset.jog === 'Z' ? 900 : 6000 }));
+    main.querySelectorAll('[data-sel-tool]').forEach(b => b.onclick = () => sendCmd('select_tool', { index: Number(b.dataset.selTool) }));
+    document.getElementById('btnDetachTool')?.addEventListener('click', () => sendCmd('detach_tool'));
+    main.querySelectorAll('[data-ext-dist]').forEach(b => b.onclick = () => { appState.extrudeDist = Number(b.dataset.extDist); renderControlTab(); });
+    document.getElementById('btnExtrude').onclick = () => sendCmd('extrude', { dist: appState.extrudeDist });
+    document.getElementById('btnRetract').onclick = () => sendCmd('extrude', { dist: -appState.extrudeDist });
+    document.getElementById('btnMotorsOff').onclick = () => sendCmd('motors_off');
+    document.getElementById('btnBedMesh').onclick = () => sendCmd('bed_mesh');
+    document.getElementById('btnSaveConfig').onclick = () => { if (confirm('Spustit SAVE_CONFIG? Klipper se restartuje.')) sendCmd('save_config'); };
+    document.getElementById('btnPidRun').onclick = () => {
+      const h = document.getElementById('selPidHeater').value;
+      const t = parseInt(document.getElementById('inpPidTemp').value, 10) || 200;
+      sendCmd('pid_calibrate', { heater: h, target: t });
+    };
+    document.getElementById('btnRestartKlipper').onclick = () => sendCmd('restart_klipper');
+    document.getElementById('btnFwRestart').onclick = () => sendCmd('firmware_restart');
+    document.getElementById('btnRebootHost').onclick = () => { if (confirm('Restartovat celý host (Raspberry Pi / tiskárnu)?')) sendCmd('reboot_host'); };
+  }
+
+  // ---- Tab 3: Console & Macros ----
+  function renderConsoleTab(fullRebuild = true) {
+    const s = S();
+    const main = document.getElementById('mainContent');
+    if (fullRebuild || !document.getElementById('consoleRoot')) {
+      main.innerHTML = `
+        <div id="consoleRoot" class="grid-2">
+          <div class="card col-stack">
+            <div class="card-header">
+              <h3 class="card-title">${esc(s.tabConsole)}</h3>
+              <button class="btn btn-sm" id="btnClearConsole">${esc(s.clear)}</button>
+            </div>
+            <div id="consoleLogBox" class="console-log"></div>
+            <div class="row">
+              <input id="inpGcode" class="input" style="flex:1" placeholder="${esc(s.consolePlaceholder)}"/>
+              <button class="btn btn-primary" id="btnSendGcode">Odeslat</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">${esc(s.macrosTitle)}</h3></div>
+            <div id="macroListBox" class="row"></div>
+          </div>
+        </div>
+      `;
+      const inp = document.getElementById('inpGcode');
+      const submit = () => {
+        const cmd = inp.value.trim();
+        if (!cmd) return;
+        appState.cmdHistory.unshift(cmd);
+        appState.cmdHistory = appState.cmdHistory.slice(0, 40);
+        appState.cmdHistoryIdx = -1;
+        inp.value = '';
+        sendCmd('gcode', { script: cmd });
+      };
+      document.getElementById('btnSendGcode').onclick = submit;
+      inp.onkeydown = (e) => {
+        if (e.key === 'Enter') submit();
+        else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (appState.cmdHistoryIdx + 1 < appState.cmdHistory.length) {
+            appState.cmdHistoryIdx++;
+            inp.value = appState.cmdHistory[appState.cmdHistoryIdx];
+          }
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (appState.cmdHistoryIdx > 0) {
+            appState.cmdHistoryIdx--;
+            inp.value = appState.cmdHistory[appState.cmdHistoryIdx];
+          } else {
+            appState.cmdHistoryIdx = -1;
+            inp.value = '';
+          }
+        }
+      };
+      document.getElementById('btnClearConsole').onclick = () => sendCmd('clear_console');
+    }
+
+    const logBox = document.getElementById('consoleLogBox');
+    if (logBox) {
+      const atBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
+      logBox.innerHTML = (appState.printer.consoleLog || []).map(entry => {
+        const cls = entry.isCommand ? 'console-line-cmd' : (entry.text.startsWith('!!') ? 'console-line-err' : 'console-line-ok');
+        return `<div class="${cls}">${esc(entry.text)}</div>`;
+      }).join('');
+      if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    const macroBox = document.getElementById('macroListBox');
+    if (macroBox) {
+      const macros = appState.printer.macros || [];
+      macroBox.innerHTML = macros.length === 0
+        ? `<span class="subtext">—</span>`
+        : macros.map(m => `<button class="btn btn-sm" data-macro="${esc(m)}">${esc(m)}</button>`).join('');
+      macroBox.querySelectorAll('[data-macro]').forEach(b => {
+        b.onclick = () => sendCmd('gcode', { script: b.dataset.macro });
+      });
+    }
+  }
+
+  // ---- Tab 4: Heads & Filaments ----
+  function renderHeadsTab() {
+    const s = S();
+    const p = appState.printer;
+    const toolheads = (p.toolheads && p.toolheads.length > 0)
+      ? p.toolheads
+      : [{ index: 0, objectName: 'extruder', label: 'T0', temp: 0, target: 0 }];
+
+    document.getElementById('mainContent').innerHTML = `
+      <div class="col-stack">
+        <div class="card">
+          <div class="row-between">
+            <h3 class="card-title">${esc(s.headsAndFilaments || 'Hlavy a filamenty')}</h3>
+            ${(p.aceUnits?.length) ? `
+              <div class="row">${p.aceUnits.map(u => `<span class="chip active">${esc(u)}</span>`).join('')}</div>
+            ` : ''}
+          </div>
+        </div>
+        <div class="filament-grid">
+          ${toolheads.map((tool, idx) => {
+            const slotIdx = tool.index != null ? tool.index : idx;
+            const slot = resolveHeadFilament(tool, slotIdx);
+            const isActive = p.activeExtruder === tool.objectName;
+            const extraBadges = [slot.subType, slot.official ? 'RFID' : ''].filter(Boolean).join(' • ');
+            const titleText = `${tool.label}${isActive ? ' ★' : ''} • ${slot.material}${extraBadges ? ` (${extraBadges})` : ''}`;
+            return `
+              <div class="card col-stack head-card ${isActive ? 'active-head' : ''}" data-slot-card="${slotIdx}">
+                <div class="row-between">
+                  <div class="row" data-edit-head="${slotIdx}" style="cursor:pointer;flex:1;min-width:0">
+                    <span class="head-color-dot" style="background:${esc(slot.colorCss)}"></span>
+                    <div style="min-width:0">
+                      <div style="font-weight:700;font-size:15px">${esc(titleText)}</div>
+                      <div class="subtext">${esc(tool.objectName)} • ${(tool.temp || 0).toFixed(1)}°C / ${(tool.target || 0).toFixed(0)}°C (preset ${slot.temp}°C)</div>
+                    </div>
+                  </div>
+                  <button class="btn btn-sm" data-edit-head="${slotIdx}" title="${esc(s.edit || 'Upravit')}">✎</button>
+                </div>
+                <div class="row">
+                  ${toolheads.length > 1 ? (isActive
+                    ? `<button class="btn btn-tonal btn-sm" style="flex:1" id="btnDetachHead">${esc(s.detachHead || 'Odložit hlavu')}</button>`
+                    : `<button class="btn btn-sm" style="flex:1" data-select-t="${tool.index}">${esc(s.takeHead || 'Vzít')} ${esc(tool.label)}</button>`) : ''}
+                  <button class="btn btn-primary btn-sm" style="flex:1" data-slot-load="${tool.index}" data-slot-idx="${slotIdx}">${esc(s.loadFilament)}</button>
+                  <button class="btn btn-sm" style="flex:1" data-slot-unload="${tool.index}" data-slot-idx="${slotIdx}">${esc(s.unloadFilament)}</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    const main = document.getElementById('mainContent');
+    document.getElementById('btnDetachHead')?.addEventListener('click', () => sendCmd('detach_tool'));
+    main.querySelectorAll('[data-select-t]').forEach(b => {
+      b.onclick = () => sendCmd('select_tool', { index: Number(b.dataset.selectT) });
+    });
+    main.querySelectorAll('[data-edit-head]').forEach(el => {
+      el.onclick = () => openEditFilamentModal(Number(el.dataset.editHead));
+    });
+    main.querySelectorAll('[data-slot-load]').forEach(b => {
+      b.onclick = () => {
+        const slotIdx = Number(b.dataset.slotIdx);
+        const tool = (appState.printer.toolheads || []).find(t => t.index === slotIdx) || appState.printer.toolheads?.[slotIdx];
+        const slot = resolveHeadFilament(tool, slotIdx);
+        sendCmd('load_filament', { index: Number(b.dataset.slotLoad), temp: slot.temp });
+      };
+    });
+    main.querySelectorAll('[data-slot-unload]').forEach(b => {
+      b.onclick = () => {
+        const slotIdx = Number(b.dataset.slotIdx);
+        const tool = (appState.printer.toolheads || []).find(t => t.index === slotIdx) || appState.printer.toolheads?.[slotIdx];
+        const slot = resolveHeadFilament(tool, slotIdx);
+        sendCmd('unload_filament', { index: Number(b.dataset.slotUnload), temp: slot.temp });
+      };
+    });
+  }
+
+  function openEditFilamentModal(idx) {
+    const s = S();
+    const tool = (appState.printer.toolheads || []).find(t => t.index === idx) || appState.printer.toolheads?.[idx];
+    const cur = resolveHeadFilament(tool, idx);
+    const canEditPrinter = cur.editable !== false;
+    let selectedMat = cur.material || 'PLA';
+    let selectedColor = cur.colorCss || FILAMENT_PALETTE[idx % FILAMENT_PALETTE.length];
+    let selectedTemp = Number(cur.temp || 210);
+
+    const paletteList = FILAMENT_PALETTE.some(h => h.toUpperCase() === selectedColor.toUpperCase())
+      ? FILAMENT_PALETTE
+      : [selectedColor, ...FILAMENT_PALETTE];
+    const matPresetsList = MATERIAL_PRESETS.some(([m]) => m.toUpperCase() === selectedMat.toUpperCase())
+      ? MATERIAL_PRESETS
+      : [...MATERIAL_PRESETS, [selectedMat, selectedTemp]];
+
+    const isLightHex = (hex) => {
+      const clean = String(hex || '').replace('#', '');
+      if (clean.length < 6) return false;
+      const r = parseInt(clean.slice(0, 2), 16) || 0;
+      const g = parseInt(clean.slice(2, 4), 16) || 0;
+      const b = parseInt(clean.slice(4, 6), 16) || 0;
+      return (r * 299 + g * 587 + b * 114) / 1000 > 160;
+    };
+
+    const renderModalBody = () => {
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">T${idx} – ${esc(s.material || 'Materiál')}${cur.official ? ' (RFID)' : ''}</h3>
+          <button class="btn btn-sm" id="mClose">✕</button>
+        </div>
+        <div class="col-stack">
+          <div>
+            <div class="subtext" style="margin-bottom:6px">${esc(s.material || 'Materiál')}</div>
+            <div class="row">
+              ${matPresetsList.map(([mat, presetTemp]) => `
+                <button type="button" class="chip ${selectedMat.toUpperCase() === mat.toUpperCase() ? 'active' : ''}" data-m-mat="${esc(mat)}" data-m-ptemp="${presetTemp}" ${canEditPrinter ? '' : 'disabled'}>${esc(mat)}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="subtext" style="margin-bottom:6px">${esc(s.color || 'Barva')}</div>
+            <div class="row">
+              ${paletteList.map(hex => {
+                const isSel = selectedColor.toUpperCase() === hex.toUpperCase();
+                return `<button type="button" class="swatch ${isSel ? 'selected' : ''}" style="background:${esc(hex)};color:${isLightHex(hex) ? '#111' : '#fff'}" data-m-col="${esc(hex)}" ${canEditPrinter ? '' : 'disabled'}>${isSel ? '✓' : ''}</button>`;
+              }).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="row-between" style="margin-bottom:4px">
+              <span class="subtext">${esc(s.loadTempLabel || 'Teplota zavedení')}</span>
+              <strong id="mTempLbl">${selectedTemp} °C</strong>
+            </div>
+            <div class="slider-row">
+              <input type="range" min="180" max="300" value="${selectedTemp}" id="mTempRange"/>
+            </div>
+          </div>
+          <div class="row" style="justify-content:flex-end">
+            <button class="btn" id="mCancel">${esc(s.cancel || 'Zrušit')}</button>
+            <button class="btn btn-primary" id="mSave">${esc(s.save)}</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('mClose').onclick = closeModal;
+      document.getElementById('mCancel').onclick = closeModal;
+      if (canEditPrinter) {
+        document.querySelectorAll('[data-m-mat]').forEach(b => {
+          b.onclick = () => {
+            selectedMat = b.dataset.mMat;
+            selectedTemp = Number(b.dataset.mPtemp);
+            renderModalBody();
+          };
+        });
+        document.querySelectorAll('[data-m-col]').forEach(b => {
+          b.onclick = () => {
+            selectedColor = b.dataset.mCol;
+            renderModalBody();
+          };
+        });
+      }
+      document.getElementById('mTempRange').oninput = (e) => {
+        selectedTemp = Number(e.target.value);
+        document.getElementById('mTempLbl').textContent = `${selectedTemp} °C`;
+      };
+      document.getElementById('mSave').onclick = async () => {
+        try {
+          const res = await apiJson('/api/filaments', {
+            method: 'POST',
+            body: JSON.stringify({ index: idx, material: selectedMat, colorCss: selectedColor, temp: selectedTemp })
+          });
+          appState.filaments = res.filaments;
+          closeModal();
+          renderHeadsTab();
+        } catch (e) {
+          toast('Chyba uložení', e.message, 'error');
+        }
+      };
+    };
+
+    renderModalBody();
+  }
+
+  // ---- Tab 5: History & Energy ----
+  async function loadHistory() {
+    appState.historyLoading = true;
+    renderHistoryTab();
+    try {
+      appState.historyData = await apiJson('/api/history?limit=100');
+    } catch (e) {
+      toast('Historie', e.message, 'error');
+    } finally {
+      appState.historyLoading = false;
+      if (appState.tab === 'history') renderHistoryTab();
+    }
+  }
+
+  function renderHistoryTab() {
+    const s = S();
+    const d = appState.historyData;
+    const main = document.getElementById('mainContent');
+
+    if (appState.historyLoading && !d) {
+      main.innerHTML = `<div class="card subtext">Načítám historii tisků...</div>`;
+      return;
+    }
+
+    const jobs = d?.jobs || [];
+    const totals = d?.totals;
+    const cfg = d?.energySettings || appState.energySettings;
+    const cur = cfg.currency || 'Kč';
+
+    main.innerHTML = `
+      <div class="col-stack">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">${esc(s.tabHistory)}</h3>
+            <button class="btn btn-sm" id="btnHistRefresh">${esc(s.refresh)}</button>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box static">
+              <div class="metric-label">${esc(s.thisMonth)}</div>
+              <div class="metric-value">${(d?.monthKwh || 0).toFixed(2)} kWh</div>
+              <div class="metric-sub">${(d?.monthCost || 0).toFixed(2)} ${esc(cur)}</div>
+            </div>
+            <div class="metric-box static">
+              <div class="metric-label">${esc(s.avgWatts)}</div>
+              <div class="metric-value">${d?.autoAvgWatts ? d.autoAvgWatts.toFixed(0) : cfg.estimatedAvgWatts.toFixed(0)} W</div>
+              <div class="metric-sub">${d?.autoAvgWatts ? esc(s.measured) : esc(s.estimated)}</div>
+            </div>
+            ${totals ? `
+              <div class="metric-box static">
+                <div class="metric-label">Celkem tisků</div>
+                <div class="metric-value">${totals.totalJobs}</div>
+                <div class="metric-sub">${formatDuration(totals.totalPrintTimeSec)}</div>
+              </div>
+              <div class="metric-box static">
+                <div class="metric-label">Celkem filamentu</div>
+                <div class="metric-value">${(totals.totalFilamentMm / 1000).toFixed(1)} m</div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="file-list">
+          ${jobs.map(j => {
+            const cls = j.status === 'completed' ? 'chip-success' : (j.status === 'error' ? 'chip-danger' : 'chip-muted');
+            return `
+              <div class="file-row">
+                <div class="file-meta">
+                  <div class="file-name">${esc(j.filename)}</div>
+                  <div class="subtext">
+                    ${j.startTimeSec ? new Date(j.startTimeSec * 1000).toLocaleString() : ''} •
+                    ${formatDuration(j.printDurationSec)} •
+                    ${(j.filamentUsedMm / 1000).toFixed(2)} m •
+                    ${j.kwh.toFixed(3)} kWh (${j.cost.toFixed(2)} ${esc(cur)}, ${j.isMeasured ? esc(s.measured) : esc(s.estimated)})
+                  </div>
+                </div>
+                <span class="chip ${cls}">${esc(j.status)}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+    document.getElementById('btnHistRefresh').onclick = loadHistory;
+  }
+
+  // ---- Tab 6: Extended FW / Remote Screen ----
+  function renderFwTab() {
+    const s = S();
+    const profId = appState.activeProfile?.id || '';
+    const page = appState.fwPage || 'firmware-config';
+    const src = page === 'screen'
+      ? `/proxy/screen/${encodeURIComponent(profId)}/screen/`
+      : `/proxy/fw/${encodeURIComponent(profId)}/firmware-config/`;
+
+    document.getElementById('mainContent').innerHTML = `
+      <div class="col-stack">
+        <div class="row-between">
+          <div class="row">
+            <button class="chip ${page === 'firmware-config' ? 'active' : ''}" data-fw-page="firmware-config">${esc(s.fwSettings)}</button>
+            <button class="chip ${page === 'screen' ? 'active' : ''}" data-fw-page="screen">${esc(s.remoteScreen)}</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" id="btnFwReload">${esc(s.refresh)}</button>
+            <a class="btn btn-sm btn-tonal" href="${src}" target="_blank" rel="noopener">Nová karta ↗</a>
+          </div>
+        </div>
+        <iframe id="fwIframe" class="iframe-shell" src="${src}"></iframe>
+      </div>
+    `;
+    document.querySelectorAll('[data-fw-page]').forEach(b => {
+      b.onclick = () => { appState.fwPage = b.dataset.fwPage; renderFwTab(); };
+    });
+    document.getElementById('btnFwReload').onclick = () => {
+      const f = document.getElementById('fwIframe');
+      if (f) f.src = f.src;
+    };
+  }
+
+  // ---- Tab 7: Settings ----
+  function renderSettingsTab() {
+    const s = S();
+    const cfg = appState.config;
+    const profiles = cfg.profiles || [];
+    const editId = appState.editingProfileId;
+    const editing = profiles.find(p => p.id === editId) || null;
+    const eCfg = appState.energySettings || {};
+
+    document.getElementById('mainContent').innerHTML = `
+      <div class="grid-2">
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Profily tiskáren</h3>
+              <button class="btn btn-sm btn-primary" id="btnNewProfile">${esc(s.addProfile)}</button>
+            </div>
+            <div class="col-stack" style="margin-bottom:14px">
+              ${profiles.map(p => `
+                <div class="file-row">
+                  <div class="file-meta">
+                    <div class="file-name">${esc(p.name)} ${p.id === cfg.activeProfileId ? '<span class="chip active">Aktivní</span>' : ''}</div>
+                    <div class="subtext">${esc(p.host)}:${esc(p.port)} ${p.remote_url ? '• CF: ' + esc(p.remote_url) : ''}</div>
+                  </div>
+                  <button class="btn btn-sm" data-edit-prof="${esc(p.id)}">Upravit</button>
+                  <button class="btn btn-sm btn-danger-soft" data-del-prof="${esc(p.id)}">✕</button>
+                </div>
+              `).join('')}
+            </div>
+
+            <form id="frmProfile" class="col-stack">
+              <h4 style="margin:4px 0">${editing ? 'Upravit profil: ' + esc(editing.name) : esc(s.addProfile)}</h4>
+              <input type="hidden" id="pfId" value="${esc(editing?.id || '')}"/>
+              <div class="row">
+                <div class="field"><label>Název</label><input class="input" id="pfName" value="${esc(editing?.name || '')}" placeholder="Snapmaker U1" required/></div>
+                <div class="field"><label>LAN IP / Host</label><input class="input" id="pfHost" value="${esc(editing?.host || '')}" placeholder="192.168.1.50"/></div>
+                <div class="field" style="max-width:100px"><label>Port</label><input class="input" id="pfPort" value="${esc(editing?.port || '7125')}"/></div>
+              </div>
+              <div class="row">
+                <div class="field"><label>Cloudflare / Remote URL</label><input class="input" id="pfRemoteUrl" value="${esc(editing?.remote_url || '')}" placeholder="https://printer.domena.cz"/></div>
+                <div class="field"><label>Bearer / CF Token</label><input class="input" id="pfToken" type="password" value="${esc(editing?.remote_token || '')}"/></div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="pfUseRemote" ${editing?.use_remote ? 'checked' : ''}/>
+                <span>Použít Remote / Cloudflare</span>
+              </label>
+              <div class="row">
+                <div class="field"><label>Fallback Kamera URL</label><input class="input" id="pfCamUrl" value="${esc(editing?.cam_url || '')}"/></div>
+                <div class="field" style="max-width:190px"><label>WebRTC režim</label>
+                  <select class="select" id="pfCamMode">
+                    <option value="CAMERA_STREAMER" ${editing?.cam_mode !== 'WHEP' ? 'selected' : ''}>CAMERA_STREAMER</option>
+                    <option value="WHEP" ${editing?.cam_mode === 'WHEP' ? 'selected' : ''}>WHEP (go2rtc)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="row">
+                <div class="field" style="max-width:180px"><label>Chytrá zásuvka</label>
+                  <select class="select" id="pfPowerMode">
+                    <option value="NONE" ${editing?.power_mode === 'NONE' || !editing ? 'selected' : ''}>Žádná</option>
+                    <option value="SHELLY_HTTP" ${editing?.power_mode === 'SHELLY_HTTP' ? 'selected' : ''}>Shelly HTTP</option>
+                    <option value="MQTT" ${editing?.power_mode === 'MQTT' ? 'selected' : ''}>MQTT (Tasmota)</option>
+                  </select>
+                </div>
+                <div class="field"><label>Shelly LAN IP</label><input class="input" id="pfShellyHost" value="${esc(editing?.shelly_host || '')}"/></div>
+                <div class="field"><label>Shelly Remote URL</label><input class="input" id="pfShellyRemote" value="${esc(editing?.shelly_remote_url || '')}"/></div>
+                <div class="field"><label>MQTT Topic Prefix</label><input class="input" id="pfMqttPrefix" value="${esc(editing?.mqtt_prefix || '')}"/></div>
+              </div>
+              <div class="row" style="justify-content:flex-end">
+                <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="col-stack">
+          <form id="frmGlobalSettings" class="card col-stack">
+            <h3 class="card-title">Globální nastavení & Energie</h3>
+            <div class="row">
+              <div class="field"><label>Jazyk</label>
+                <select class="select" id="stLang">
+                  ${[['auto', 'Auto'], ['cs', 'Čeština'], ['en', 'English'], ['de', 'Deutsch'], ['pl', 'Polski'], ['es', 'Español'], ['fr', 'Français'], ['zh', '中文']].map(([c, l]) =>
+                    `<option value="${c}" ${cfg.language === c ? 'selected' : ''}>${l}</option>`
+                  ).join('')}
+                </select>
+              </div>
+              <div class="field"><label>Snapshot interval (ms)</label><input class="input" type="number" id="stSnapMs" min="250" max="10000" value="${cfg.snapshotIntervalMs || 600}"/></div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="stAutoLanCf" ${cfg.autoSwitchLanCf ? 'checked' : ''}/>
+              <span>Automatické přepínání LAN / Cloudflare</span>
+            </label>
+            <div class="row">
+              <div class="field"><label>MQTT Broker Host</label><input class="input" id="stMqttHost" value="${esc(cfg.mqtt?.host || '')}"/></div>
+              <div class="field" style="max-width:100px"><label>Port</label><input class="input" id="stMqttPort" value="${esc(cfg.mqtt?.port || '1883')}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>MQTT Uživatel</label><input class="input" id="stMqttUser" value="${esc(cfg.mqtt?.user || '')}"/></div>
+              <div class="field"><label>MQTT Heslo</label><input class="input" type="password" id="stMqttPass" value="${esc(cfg.mqtt?.pass || '')}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Cena kWh</label><input class="input" type="number" step="0.01" id="stPrice" value="${eCfg.pricePerKwh ?? 6}"/></div>
+              <div class="field"><label>Měna</label><input class="input" id="stCurrency" value="${esc(eCfg.currency || 'Kč')}"/></div>
+              <div class="field"><label>Odhad příkonu (W)</label><input class="input" type="number" id="stEstWatts" value="${eCfg.estimatedAvgWatts ?? 150}"/></div>
+              <div class="field"><label>Limit příkonu (W, 0=vyp.)</label><input class="input" type="number" id="stMaxWatts" value="${eCfg.maxWattsAlert ?? 0}"/></div>
+            </div>
+            <div class="row" style="justify-content:flex-end">
+              <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
+            </div>
+          </form>
+
+          <div class="card col-stack">
+            <h3 class="card-title">Záloha nastavení (kompatibilní s Android / Desktop)</h3>
+            <div class="row">
+              <a class="btn btn-tonal" href="/api/backup/export">${esc(s.exportBackup)}</a>
+              <label class="btn" style="cursor:pointer">
+                ${esc(s.importBackup)}
+                <input type="file" id="inpImportBackup" accept=".json,application/json" class="hidden"/>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btnNewProfile').onclick = () => {
+      appState.editingProfileId = null;
+      renderSettingsTab();
+    };
+    document.querySelectorAll('[data-edit-prof]').forEach(b => {
+      b.onclick = () => { appState.editingProfileId = b.dataset.editProf; renderSettingsTab(); };
+    });
+    document.querySelectorAll('[data-del-prof]').forEach(b => {
+      b.onclick = async () => {
+        if (!confirm('Smazat tento profil?')) return;
+        const res = await apiJson(`/api/profiles/${encodeURIComponent(b.dataset.delProf)}`, { method: 'DELETE' });
+        applyBootstrap(res);
+        appState.editingProfileId = null;
+        renderChrome();
+        renderSettingsTab();
+      };
+    });
+
+    document.getElementById('frmProfile').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = {
+        id: document.getElementById('pfId').value,
+        name: document.getElementById('pfName').value,
+        host: document.getElementById('pfHost').value,
+        port: document.getElementById('pfPort').value,
+        remote_url: document.getElementById('pfRemoteUrl').value,
+        remote_token: document.getElementById('pfToken').value,
+        use_remote: document.getElementById('pfUseRemote').checked,
+        cam_url: document.getElementById('pfCamUrl').value,
+        cam_mode: document.getElementById('pfCamMode').value,
+        power_mode: document.getElementById('pfPowerMode').value,
+        shelly_host: document.getElementById('pfShellyHost').value,
+        shelly_remote_url: document.getElementById('pfShellyRemote').value,
+        mqtt_prefix: document.getElementById('pfMqttPrefix').value
+      };
+      const res = await apiJson('/api/profiles/save', { method: 'POST', body: JSON.stringify(body) });
+      applyBootstrap(res);
+      appState.editingProfileId = res.activeProfile?.id || null;
+      toast('Profil uložen', body.name, 'success');
+      renderChrome();
+      renderSettingsTab();
+    };
+
+    document.getElementById('frmGlobalSettings').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = {
+        language: document.getElementById('stLang').value,
+        snapshotIntervalMs: Number(document.getElementById('stSnapMs').value),
+        autoSwitchLanCf: document.getElementById('stAutoLanCf').checked,
+        mqtt: {
+          host: document.getElementById('stMqttHost').value,
+          port: document.getElementById('stMqttPort').value,
+          user: document.getElementById('stMqttUser').value,
+          pass: document.getElementById('stMqttPass').value
+        },
+        energySettings: {
+          pricePerKwh: Number(document.getElementById('stPrice').value),
+          currency: document.getElementById('stCurrency').value,
+          estimatedAvgWatts: Number(document.getElementById('stEstWatts').value),
+          maxWattsAlert: Number(document.getElementById('stMaxWatts').value)
+        }
+      };
+      const res = await apiJson('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+      applyBootstrap(res);
+      toast('Nastavení uloženo', '', 'success');
+      renderChrome();
+      renderSettingsTab();
+    };
+
+    document.getElementById('inpImportBackup').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const res = await apiJson('/api/backup/import', { method: 'POST', body: text });
+        applyBootstrap(res);
+        toast('Záloha obnovena', `${appState.config.profiles.length} profilů`, 'success');
+        renderChrome();
+        renderSettingsTab();
+      } catch (err) {
+        toast('Chyba importu', err.message, 'error');
+      }
+    };
+  }
+
+  // ---- Fleet Modal ----
+  async function openFleetModal() {
+    openModal(`
+      <div class="card-header"><h3 class="card-title">${esc(S().fleet)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+      <div id="fleetList" class="col-stack"><span class="subtext">Načítám tiskárny...</span></div>
+    `, true);
+    document.getElementById('mClose').onclick = closeModal;
+    try {
+      const res = await apiJson('/api/fleet');
+      const items = res.items || [];
+      document.getElementById('fleetList').innerHTML = items.map(it => {
+        const p = it.profile;
+        const pct = Math.round((it.progress || 0) * 100);
+        return `
+          <div class="card row-between" style="cursor:pointer" data-fleet-pick="${esc(p.id)}">
+            <div>
+              <div class="row">
+                <span class="status-dot ${it.online ? 'online' : 'offline'}"></span>
+                <strong>${esc(p.name)}</strong>
+                ${p.id === appState.activeProfile?.id ? '<span class="chip active">Aktivní</span>' : ''}
+              </div>
+              <div class="subtext" style="margin-top:4px">
+                ${it.online ? `${esc(it.printState)} • ${esc((it.filename || '—').split('/').pop())} (${pct}%)` : 'Offline'}
+              </div>
+            </div>
+            <div style="text-align:right">
+              <div><strong>${(it.extruderTemp || 0).toFixed(0)}°</strong> / ${(it.extruderTarget || 0).toFixed(0)}°</div>
+              <div class="subtext">Bed: ${(it.bedTemp || 0).toFixed(0)}° / ${(it.bedTarget || 0).toFixed(0)}°</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      document.querySelectorAll('[data-fleet-pick]').forEach(el => {
+        el.onclick = async () => {
+          const data = await apiJson('/api/profiles/select', { method: 'POST', body: JSON.stringify({ id: el.dataset.fleetPick }) });
+          applyBootstrap(data);
+          closeModal();
+          renderChrome();
+          renderActiveTab(true);
+        };
+      });
+    } catch (e) {
+      document.getElementById('fleetList').innerHTML = `<div class="banner-error">${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderActiveTab(fullRebuild = true) {
+    switch (appState.tab) {
+      case 'printer': renderPrinterTab(fullRebuild); break;
+      case 'files': loadFiles(); break;
+      case 'control': renderControlTab(); break;
+      case 'console': renderConsoleTab(fullRebuild); break;
+      case 'heads': renderHeadsTab(); break;
+      case 'history': loadHistory(); break;
+      case 'fw': renderFwTab(); break;
+      case 'settings': renderSettingsTab(); break;
+    }
+  }
+
+  // ---- Topbar events ----
+  document.getElementById('profileSelect').onchange = async (e) => {
+    const id = e.target.value;
+    if (!id) return;
+    const data = await apiJson('/api/profiles/select', { method: 'POST', body: JSON.stringify({ id }) });
+    applyBootstrap(data);
+    appState.camIndex = null;
+    appState.camMode = null;
+    renderChrome();
+    renderActiveTab(true);
+  };
+
+  document.getElementById('btnModeToggle').onclick = async () => {
+    const data = await apiJson('/api/profiles/toggle-remote', { method: 'POST', body: '{}' });
+    applyBootstrap(data);
+    appState.camMode = null;
+    renderChrome();
+    renderActiveTab(false);
+  };
+
+  document.getElementById('btnFleet').onclick = openFleetModal;
+  document.getElementById('btnEstop').onclick = () => {
+    if (confirm('OKAMŽITĚ ZASTAVIT TISKÁRNU (EMERGENCY STOP)?')) {
+      sendCmd('estop');
+    }
+  };
+
+  // ---- WebSocket Live Sync ----
+  function connectWs() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'notification') {
+          toast(msg.title, msg.message, msg.level || 'info');
+          return;
+        }
+        if (msg.type === 'state') {
+          const prevFw = appState.printer.hasExtendedFw;
+          const prevProfId = appState.activeProfile?.id;
+          appState.printer = msg.printer;
+          appState.power = msg.power;
+          appState.autoPowerOff = !!msg.autoPowerOff;
+          if (appState.activeProfile && msg.activeProfileId === appState.activeProfile.id) {
+            appState.activeProfile.use_remote = !!msg.useRemote;
+          }
+          renderChrome();
+          if (appState.tab === 'printer') renderPrinterTab(false);
+          else if (appState.tab === 'console') renderConsoleTab(false);
+          else if (appState.tab === 'heads') renderHeadsTab();
+          else if (appState.tab === 'control' && !document.activeElement?.matches('input,select')) {
+            // Keep control coordinates fresh without breaking edits
+            const coordLine = document.querySelector('#mainContent .subtext');
+            if (coordLine && msg.printer) {
+              const p = msg.printer;
+              coordLine.textContent = `Homed: ${p.homedAxes ? p.homedAxes.toUpperCase() : '—'} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}`;
+            }
+          }
+          if (prevFw !== appState.printer.hasExtendedFw || prevProfId !== msg.activeProfileId) {
+            renderChrome();
+          }
+        }
+      } catch {}
+    };
+    ws.onclose = () => setTimeout(connectWs, 2000);
+  }
+
+  window.addEventListener('beforeunload', () => stopCameraMedia(true));
+
+  // ---- Boot ----
+  (async function init() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    try {
+      const boot = await apiJson('/api/bootstrap');
+      applyBootstrap(boot);
+      if (!appState.config.profiles || appState.config.profiles.length === 0) {
+        appState.tab = 'settings';
+      }
+    } catch (e) {
+      toast('Chyba připojení', e.message, 'error');
+    }
+    renderChrome();
+    renderActiveTab(true);
+    connectWs();
+  })();
+})();

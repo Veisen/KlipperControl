@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KlipperControl</string>
+    <string name="widget_label">Klipper Tisk</string>
+    <string name="widget_description">Stav tisku, teploty a průběh tiskárny Klipper</string>
+    <string name="tile_label">Klipper Tisk</string>
+    <string name="tile_description">Živý stav tisku, ETA, teploty a rychlá pauza</string>
+</resources>

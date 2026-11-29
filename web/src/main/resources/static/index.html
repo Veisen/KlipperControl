@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <title>KlipperControl Web</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <img src="/icon.svg" alt="" class="brand-icon" />
+        <div class="printer-switcher">
+          <span id="connDot" class="status-dot offline"></span>
+          <select id="profileSelect" class="select-pill" aria-label="Printer"></select>
+        </div>
+        <button id="btnModeToggle" class="chip hidden" type="button" title="LAN / Cloudflare"></button>
+        <span id="connStatusPill" class="chip chip-muted">Offline</span>
+      </div>
+      <div class="topbar-right">
+        <button id="btnFleet" class="btn btn-tonal" type="button"></button>
+        <button id="btnEstop" class="btn btn-danger" type="button">E-STOP</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <nav id="navRail" class="nav-rail" aria-label="Navigation"></nav>
+      <main id="mainContent" class="main-content"></main>
+    </div>
+
+    <nav id="bottomNav" class="bottom-nav" aria-label="Mobile Navigation"></nav>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div id="modalBox" class="modal-box"></div>
+  </div>
+
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

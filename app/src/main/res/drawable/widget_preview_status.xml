@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="90dp"
+    android:viewportWidth="320"
+    android:viewportHeight="148">
+    <!-- Karta -->
+    <path
+        android:fillColor="#111621"
+        android:strokeWidth="1.5"
+        android:strokeColor="#334155"
+        android:pathData="M20,2 L300,2 A18,18 0,0 1,318 20 L318,128 A18,18 0,0 1,300 146 L20,146 A18,18 0,0 1,2 128 L2,20 A18,18 0,0 1,20 2 Z" />
+    <!-- Horní lišta: Název + ONLINE pill + refresh -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M16,18h120v12h-120z" />
+    <path
+        android:fillColor="#064E3B"
+        android:pathData="M226,16h54a8,8 0,0 1,8 8v0a8,8 0,0 1,-8 8h-54a8,8 0,0 1,-8 -8v0a8,8 0,0 1,8 -8z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M236,21h34v6h-34z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M300,24m-7,0a7,7 0,1 0,14 0a7,7 0,1 0,-14 0" />
+    <!-- Stav + procenta -->
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M16,44h96v10h-96z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M266,42h38v13h-38z" />
+    <!-- Progress bar (68 %) -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M16,66h288a4,4 0,0 1,4 4v2a4,4 0,0 1,-4 4h-288a4,4 0,0 1,-4 -4v-2a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M16,66h196a4,4 0,0 1,4 4v2a4,4 0,0 1,-4 4h-196a4,4 0,0 1,-4 -4v-2a4,4 0,0 1,4 -4z" />
+    <!-- Název souboru -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M16,88h154v8h-154z" />
+    <!-- Teploty -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M16,106h130v8h-130z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M16,124h112v8h-112z" />
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M262,124h42v7h-42z" />
+</vector>

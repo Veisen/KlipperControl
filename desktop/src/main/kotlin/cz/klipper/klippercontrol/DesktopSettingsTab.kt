@@ -1,0 +1,443 @@
+package cz.klipper.klippercontrol
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
+import java.util.Locale
+
+@Composable
+fun DesktopSettingsTab(
+    config: DesktopConfig,
+    activeProfile: PrinterProfile?,
+    moonraker: MoonrakerClient,
+    connected: Boolean,
+    statusText: String,
+    onUpdateConfig: (DesktopConfig) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalStrings.current
+    var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
+    var energySettings by remember(config.language) { mutableStateOf(DesktopEnergyTracker.loadSettings(config.language)) }
+    var showEnergyDialog by remember { mutableStateOf(false) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+
+    val printersCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.connectionSettings, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    FilledTonalButton(onClick = {
+                        editingProfile = PrinterProfile(
+                            id = "p_${System.currentTimeMillis()}",
+                            name = "",
+                            host = "192.168.1.",
+                            port = "7125"
+                        )
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(s.addPrinter)
+                    }
+                }
+
+                Text("${s.status}: $statusText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    config.profiles.forEach { p ->
+                        val isActive = p.id == activeProfile?.id
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onUpdateConfig(config.copy(activeProfileId = p.id))
+                            },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isActive)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                else
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            ),
+                            border = if (isActive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = p.name,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isActive) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                        )
+                                        if (isActive && connected) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Text(p.effectiveEndpoint().ifBlank { "${p.host}:${p.port}" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Row {
+                                    IconButton(onClick = { editingProfile = p }) {
+                                        Icon(Icons.Default.Edit, contentDescription = null)
+                                    }
+                                    if (config.profiles.size > 1) {
+                                        IconButton(onClick = {
+                                            val newProfiles = config.profiles.filterNot { it.id == p.id }
+                                            val newActive = if (p.id == config.activeProfileId) newProfiles.first().id else config.activeProfileId
+                                            onUpdateConfig(config.copy(profiles = newProfiles, activeProfileId = newActive))
+                                        }) {
+                                            Icon(Icons.Default.Delete, contentDescription = null)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val mqttCard: @Composable () -> Unit = {
+        var mHost by remember(config.mqttConfig) { mutableStateOf(config.mqttConfig.host) }
+        var mPort by remember(config.mqttConfig) { mutableStateOf(config.mqttConfig.port) }
+        var mUser by remember(config.mqttConfig) { mutableStateOf(config.mqttConfig.user) }
+        var mPass by remember(config.mqttConfig) { mutableStateOf(config.mqttConfig.pass) }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(s.mqttBrokerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(value = mHost, onValueChange = { mHost = it }, label = { Text(s.mqttBrokerIp) }, singleLine = true, modifier = Modifier.weight(2f))
+                    OutlinedTextField(value = mPort, onValueChange = { mPort = it }, label = { Text(s.mqttPort) }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(value = mUser, onValueChange = { mUser = it }, label = { Text(s.mqttUser) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = mPass, onValueChange = { mPass = it }, label = { Text(s.mqttPass) }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Button(
+                    onClick = { onUpdateConfig(config.copy(mqttConfig = MqttConfig(mHost, mPort, mUser, mPass))) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(s.saveMqtt) }
+            }
+        }
+    }
+
+    val printerSystemCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(s.printerSystem, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { moonraker.restartKlipper() }, modifier = Modifier.weight(1f)) { Text(s.restartKlipper) }
+                    OutlinedButton(onClick = { moonraker.firmwareRestart() }, modifier = Modifier.weight(1f)) { Text(s.fwRestart) }
+                }
+                Button(
+                    onClick = { moonraker.rebootHost() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(s.rebootPrinter) }
+            }
+        }
+    }
+
+    val appCard: @Composable () -> Unit = {
+        val autoWatts = remember(activeProfile?.id, energySettings) {
+            DesktopEnergyTracker.calculateAutoAvgWatts(activeProfile?.id.orEmpty())
+        }
+        val shownWatts = autoWatts ?: energySettings.estimatedAvgWatts
+        val wattsSuffix = if (autoWatts != null) " W (Shelly / MQTT)" else " W"
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(s.appSectionTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+                // Automatické přepínání LAN / Cloudflare
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.autoSwitchLanCfTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            s.autoSwitchLanCfDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = config.autoSwitchLanCf,
+                        onCheckedChange = { enabled ->
+                            onUpdateConfig(config.copy(autoSwitchLanCf = enabled))
+                        }
+                    )
+                }
+
+                HorizontalDivider()
+
+                // Interval obnovy snapshotu
+                Text(s.snapshotIntervalLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(500L to "0.5 s", 1000L to "1 s", 2000L to "2 s", 5000L to "5 s").forEach { (ms, label) ->
+                        FilterChip(
+                            selected = config.snapshotIntervalMs == ms,
+                            onClick = { onUpdateConfig(config.copy(snapshotIntervalMs = ms)) },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Energie
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.energyPriceTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            String.format(Locale.US, "%.2f %s/kWh • %.0f%s", energySettings.pricePerKwh, energySettings.currency, shownWatts, wattsSuffix),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = { showEnergyDialog = true }) { Text(s.set) }
+                }
+
+                HorizontalDivider()
+
+                // Jazyk
+                Text(s.languageLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                AppLanguage.entries.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { lang ->
+                            FilterChip(
+                                selected = config.language == lang,
+                                onClick = { onUpdateConfig(config.copy(language = lang)) },
+                                label = { Text(lang.label, maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Záloha
+                Text(s.backupSectionTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, "Exportovat zálohu JSON", FileDialog.SAVE)
+                            fd.file = "klipper_control_backup.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                try {
+                                    val json = DesktopConfigStore.toJson(config)
+                                    File(fd.directory, fd.file).writeText(json)
+                                    statusBanner = s.backupExportSuccess
+                                } catch (e: Exception) {
+                                    statusBanner = "${s.errorPrefix}: ${e.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.exportJson) }
+
+                    Button(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, "Importovat zálohu JSON", FileDialog.LOAD)
+                            fd.file = "*.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                val text = File(fd.directory, fd.file).readText()
+                                DesktopConfigStore.importBackupJson(text)
+                                    .onSuccess { imported ->
+                                        onUpdateConfig(imported)
+                                        energySettings = DesktopEnergyTracker.loadSettings(imported.language)
+                                        statusBanner = "${s.backupImportSuccess} (${imported.profiles.size})"
+                                    }
+                                    .onFailure { err ->
+                                        statusBanner = "${s.errorPrefix}: ${err.message}"
+                                    }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.importJson) }
+                }
+
+                statusBanner?.let { msg ->
+                    Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier.fillMaxSize().padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            printersCard()
+            mqttCard()
+        }
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            printerSystemCard()
+            appCard()
+        }
+    }
+
+    // Dialog pro úpravu profilu
+    editingProfile?.let { prof ->
+        var editName by remember(prof.id) { mutableStateOf(prof.name) }
+        var editHost by remember(prof.id) { mutableStateOf(prof.host) }
+        var editPort by remember(prof.id) { mutableStateOf(prof.port) }
+        var editCam by remember(prof.id) { mutableStateOf(prof.fallbackCamUrl) }
+        var editMode by remember(prof.id) { mutableStateOf(prof.fallbackCamMode) }
+        var editPowerMode by remember(prof.id) { mutableStateOf(prof.powerMode) }
+        var editShelly by remember(prof.id) { mutableStateOf(prof.shellyHost) }
+        var editMqttPrefix by remember(prof.id) { mutableStateOf(prof.mqttPrefix) }
+        var editRemoteUrl by remember(prof.id) { mutableStateOf(prof.remoteUrl) }
+        var editUseRemote by remember(prof.id) { mutableStateOf(prof.useRemote) }
+        var editRemoteToken by remember(prof.id) { mutableStateOf(prof.remoteToken) }
+        var editShellyRemoteUrl by remember(prof.id) { mutableStateOf(prof.shellyRemoteUrl) }
+
+        AlertDialog(
+            onDismissRequest = { editingProfile = null },
+            title = { Text(prof.name.ifBlank { s.newPrinter }) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text(s.printerName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editHost, onValueChange = { editHost = it }, label = { Text(s.printerIp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editPort, onValueChange = { editPort = it }, label = { Text(s.moonrakerPort) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editRemoteUrl, onValueChange = { editRemoteUrl = it }, label = { Text(s.remoteUrlHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editRemoteToken, onValueChange = { editRemoteToken = it }, label = { Text(s.remoteTokenHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.useRemoteLabel, style = MaterialTheme.typography.labelLarge)
+                        Switch(checked = editUseRemote, enabled = editRemoteUrl.isNotBlank(), onCheckedChange = { editUseRemote = it })
+                    }
+                    OutlinedTextField(value = editCam, onValueChange = { editCam = it }, label = { Text("${s.webrtcUrl} (${s.optionalSuffix})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = editMode == WebRtcMode.CAMERA_STREAMER, onClick = { editMode = WebRtcMode.CAMERA_STREAMER }, label = { Text("Crowsnest") })
+                        FilterChip(selected = editMode == WebRtcMode.WHEP, onClick = { editMode = WebRtcMode.WHEP }, label = { Text("WHEP / go2rtc") })
+                    }
+                    HorizontalDivider()
+                    Text(s.powerSectionTitle, style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = editPowerMode == PowerMode.NONE, onClick = { editPowerMode = PowerMode.NONE }, label = { Text(s.powerNone) })
+                        FilterChip(selected = editPowerMode == PowerMode.SHELLY_HTTP, onClick = { editPowerMode = PowerMode.SHELLY_HTTP }, label = { Text(s.powerShelly) })
+                        FilterChip(selected = editPowerMode == PowerMode.MQTT, onClick = { editPowerMode = PowerMode.MQTT }, label = { Text(s.powerMqtt) })
+                    }
+                    if (editPowerMode == PowerMode.SHELLY_HTTP) {
+                        OutlinedTextField(value = editShelly, onValueChange = { editShelly = it }, label = { Text(s.shellyIpHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = editShellyRemoteUrl, onValueChange = { editShellyRemoteUrl = it }, label = { Text(s.shellyRemoteUrlHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    } else if (editPowerMode == PowerMode.MQTT) {
+                        OutlinedTextField(value = editMqttPrefix, onValueChange = { editMqttPrefix = it }, label = { Text(s.mqttPrefixHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val updated = PrinterProfile(
+                        id = prof.id,
+                        name = editName.trim().ifBlank { editHost.trim().ifBlank { "Klipper" } },
+                        host = editHost.trim(),
+                        port = editPort.trim().ifBlank { "7125" },
+                        fallbackCamUrl = editCam.trim(),
+                        fallbackCamMode = editMode,
+                        powerMode = editPowerMode,
+                        shellyHost = editShelly.trim(),
+                        mqttPrefix = editMqttPrefix.trim(),
+                        remoteUrl = editRemoteUrl.trim(),
+                        useRemote = editUseRemote && editRemoteUrl.isNotBlank(),
+                        remoteToken = editRemoteToken.trim(),
+                        shellyRemoteUrl = editShellyRemoteUrl.trim()
+                    )
+                    val exists = config.profiles.any { it.id == updated.id }
+                    val newProfiles = if (exists) config.profiles.map { if (it.id == updated.id) updated else it } else config.profiles + updated
+                    onUpdateConfig(config.copy(profiles = newProfiles, activeProfileId = updated.id))
+                    editingProfile = null
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingProfile = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    // Energy dialog
+    if (showEnergyDialog) {
+        val autoWatts = remember(activeProfile?.id) {
+            DesktopEnergyTracker.calculateAutoAvgWatts(activeProfile?.id.orEmpty())
+        }
+        var priceInput by remember { mutableStateOf(energySettings.pricePerKwh.toString()) }
+        var wattsInput by remember { mutableStateOf(energySettings.estimatedAvgWatts.toInt().toString()) }
+        var maxWattsInput by remember { mutableStateOf(energySettings.maxWattsAlert.toInt().toString()) }
+        var currencyInput by remember { mutableStateOf(energySettings.currency) }
+
+        AlertDialog(
+            onDismissRequest = { showEnergyDialog = false },
+            title = { Text(s.energyPriceTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = priceInput, onValueChange = { priceInput = it }, label = { Text(s.pricePerKwhLabel) }, singleLine = true)
+                    if (autoWatts != null) {
+                        Text(
+                            text = String.format(Locale.US, "${s.shellyMqttCalcLabel}: %.0f W", autoWatts),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        OutlinedTextField(value = wattsInput, onValueChange = { wattsInput = it.filter { c -> c.isDigit() } }, label = { Text(s.avgWattsEstimateLabel) }, singleLine = true)
+                    }
+                    OutlinedTextField(value = maxWattsInput, onValueChange = { maxWattsInput = it.filter { c -> c.isDigit() } }, label = { Text(s.powerLimitWattsLabel) }, singleLine = true)
+                    OutlinedTextField(value = currencyInput, onValueChange = { currencyInput = it }, label = { Text(s.currencyLabel) }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Kč", "€", "$", "zł", "£", "¥", "CHF").forEach { cur ->
+                            FilterChip(selected = currencyInput == cur, onClick = { currencyInput = cur }, label = { Text(cur) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val newSettings = EnergySettings(
+                        pricePerKwh = priceInput.replace(",", ".").toDoubleOrNull() ?: 6.0,
+                        estimatedAvgWatts = wattsInput.toDoubleOrNull() ?: 150.0,
+                        currency = currencyInput.trim().ifBlank { "Kč" },
+                        maxWattsAlert = maxWattsInput.toDoubleOrNull() ?: 0.0
+                    )
+                    DesktopEnergyTracker.saveSettings(newSettings)
+                    energySettings = newSettings
+                    showEnergyDialog = false
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnergyDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+}

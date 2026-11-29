@@ -1,0 +1,320 @@
+package cz.klipper.klippercontrol
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+enum class WebRtcMode { CAMERA_STREAMER, WHEP }
+
+data class PrinterProfile(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: String = "7125",
+    val remoteUrl: String = "",
+    val useRemote: Boolean = false,
+    val remoteToken: String = "",
+    val fallbackCamUrl: String = "",
+    val fallbackCamMode: WebRtcMode = WebRtcMode.CAMERA_STREAMER,
+    val powerMode: PowerMode = PowerMode.NONE,
+    val shellyHost: String = "",
+    val shellyRemoteUrl: String = "",
+    val mqttPrefix: String = ""
+) {
+    fun effectiveEndpoint(): String {
+        if (useRemote && remoteUrl.isNotBlank()) {
+            val trimmed = remoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+        if (cleanHost.isBlank()) return ""
+        if (cleanHost.contains(":")) return "http://$cleanHost"
+        val cleanPort = port.trim().ifBlank { "7125" }
+        return "http://$cleanHost:$cleanPort"
+    }
+
+    fun effectiveShellyUrl(): String {
+        if (useRemote && shellyRemoteUrl.isNotBlank()) {
+            val trimmed = shellyRemoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val clean = shellyHost.trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "http://$clean"
+        }
+    }
+}
+
+data class DesktopConfig(
+    val profiles: List<PrinterProfile> = emptyList(),
+    val activeProfileId: String = "",
+    val mqttConfig: MqttConfig = MqttConfig(),
+    val language: AppLanguage = AppLanguage.AUTO,
+    val snapshotIntervalMs: Long = 600L,
+    val autoSwitchLanCf: Boolean = true
+)
+
+object DesktopDataPaths {
+    fun dataDir(): File {
+        val os = System.getProperty("os.name").lowercase()
+        val baseDir = when {
+            os.contains("win") -> File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "KlipperControl")
+            os.contains("mac") -> File(System.getProperty("user.home"), "Library/Application Support/KlipperControl")
+            else -> File(System.getProperty("user.home"), ".config/KlipperControl")
+        }
+        if (!baseDir.exists()) baseDir.mkdirs()
+        return baseDir
+    }
+}
+
+object DesktopFilamentStore {
+    private fun filamentFile() = File(DesktopDataPaths.dataDir(), "filament_slots.json")
+
+    private val _slots = MutableStateFlow(loadFromDisk())
+    val slots: StateFlow<List<FilamentSlotInfo>> = _slots.asStateFlow()
+
+    private fun defaultSlots(): List<FilamentSlotInfo> = List(4) { i ->
+        FilamentSlotInfo(colorHex = FilamentPalette[i % FilamentPalette.size])
+    }
+
+    private fun loadFromDisk(): List<FilamentSlotInfo> {
+        val f = filamentFile()
+        if (!f.exists()) return defaultSlots()
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            List(4) { i ->
+                val o = arr.optJSONObject(i)
+                if (o == null) {
+                    FilamentSlotInfo(colorHex = FilamentPalette[i % FilamentPalette.size])
+                } else {
+                    FilamentSlotInfo(
+                        material = o.optString("material", "PLA"),
+                        colorHex = o.optLong("colorHex", o.optLong("color_hex", FilamentPalette[i % FilamentPalette.size])),
+                        temp = o.optInt("temp", 210)
+                    )
+                }
+            }
+        }.getOrDefault(defaultSlots())
+    }
+
+    fun updateSlot(index: Int, info: FilamentSlotInfo) {
+        val updated = _slots.value.toMutableList()
+        while (updated.size <= index) {
+            updated.add(FilamentSlotInfo(colorHex = FilamentPalette[updated.size % FilamentPalette.size]))
+        }
+        updated[index] = info
+        replaceAll(updated)
+    }
+
+    fun replaceAll(newSlots: List<FilamentSlotInfo>) {
+        if (newSlots.isEmpty()) return
+        val normalized = List(4) { i ->
+            newSlots.getOrElse(i) { FilamentSlotInfo(colorHex = FilamentPalette[i % FilamentPalette.size]) }
+        }
+        _slots.value = normalized
+        val arr = JSONArray()
+        normalized.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("material", s.material)
+                put("colorHex", s.colorHex)
+                put("temp", s.temp)
+            })
+        }
+        filamentFile().writeText(arr.toString(2))
+    }
+}
+
+object DesktopConfigStore {
+    private fun configFile() = File(DesktopDataPaths.dataDir(), "config.json")
+
+    fun load(): DesktopConfig {
+        val f = configFile()
+        if (!f.exists()) return DesktopConfig()
+        return parseJson(f.readText(), applyExternalStores = false).getOrDefault(DesktopConfig())
+    }
+
+    fun save(cfg: DesktopConfig) {
+        configFile().writeText(toJson(cfg))
+    }
+
+    fun toJson(cfg: DesktopConfig): String {
+        val arr = JSONArray()
+        cfg.profiles.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("host", p.host)
+                put("port", p.port)
+                put("remote_url", p.remoteUrl)
+                put("use_remote", p.useRemote)
+                put("remote_token", p.remoteToken)
+                put("cam_url", p.fallbackCamUrl)
+                put("cam_mode", p.fallbackCamMode.name)
+                put("power_mode", p.powerMode.name)
+                put("shelly_host", p.shellyHost)
+                put("shelly_remote_url", p.shellyRemoteUrl)
+                put("mqtt_prefix", p.mqttPrefix)
+            })
+        }
+        val filamentsArr = JSONArray()
+        DesktopFilamentStore.slots.value.forEachIndexed { i, slot ->
+            filamentsArr.put(JSONObject().apply {
+                put("index", i)
+                put("material", slot.material)
+                put("color_hex", slot.colorHex)
+                put("temp", slot.temp)
+            })
+        }
+        val energySettings = DesktopEnergyTracker.loadSettings(cfg.language)
+        val energyRecordsArr = JSONArray()
+        DesktopEnergyTracker.loadRecords().forEach { r ->
+            energyRecordsArr.put(JSONObject().apply {
+                put("profileId", r.profileId)
+                put("filename", r.filename)
+                put("endTimeSec", r.endTimeSec)
+                put("kwh", r.kwh)
+                put("durationSec", r.durationSec)
+            })
+        }
+        val root = JSONObject().apply {
+            put("version", 3)
+            put("active_profile_id", cfg.activeProfileId)
+            put("profiles", arr)
+            put("mqtt", JSONObject().apply {
+                put("host", cfg.mqttConfig.host)
+                put("port", cfg.mqttConfig.port)
+                put("user", cfg.mqttConfig.user)
+                put("pass", cfg.mqttConfig.pass)
+            })
+            put("lang", cfg.language.code)
+            put("snapshot_interval_ms", cfg.snapshotIntervalMs)
+            put("auto_switch_lan_cf", cfg.autoSwitchLanCf)
+            put("filaments", filamentsArr)
+            put("energy_settings", JSONObject().apply {
+                put("price_per_kwh", energySettings.pricePerKwh)
+                put("estimated_avg_watts", energySettings.estimatedAvgWatts)
+                put("currency", energySettings.currency)
+                put("max_watts_alert", energySettings.maxWattsAlert)
+            })
+            put("energy_records", energyRecordsArr)
+        }
+        return root.toString(2)
+    }
+
+    fun importBackupJson(jsonText: String): Result<DesktopConfig> =
+        parseJson(jsonText, applyExternalStores = true)
+
+    fun parseJson(jsonText: String, applyExternalStores: Boolean = false): Result<DesktopConfig> = runCatching {
+        val root = JSONObject(jsonText)
+        val arr = root.optJSONArray("profiles") ?: error("Chybí pole 'profiles'")
+        val profiles = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    PrinterProfile(
+                        id = o.optString("id", "p_$i"),
+                        name = o.optString("name", "Klipper"),
+                        host = o.optString("host", ""),
+                        port = o.optString("port", "7125").ifBlank { "7125" },
+                        remoteUrl = o.optString("remote_url", ""),
+                        useRemote = o.optBoolean("use_remote", false),
+                        remoteToken = o.optString("remote_token", ""),
+                        fallbackCamUrl = o.optString("cam_url", ""),
+                        fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
+                        powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
+                        shellyHost = o.optString("shelly_host", ""),
+                        shellyRemoteUrl = o.optString("shelly_remote_url", ""),
+                        mqttPrefix = o.optString("mqtt_prefix", "")
+                    )
+                )
+            }
+        }
+        val savedActive = root.optString("active_profile_id", "")
+        val activeId = profiles.firstOrNull { it.id == savedActive }?.id ?: profiles.firstOrNull()?.id.orEmpty()
+        val m = root.optJSONObject("mqtt")
+        val mqtt = MqttConfig(
+            host = m?.optString("host", "") ?: "",
+            port = m?.optString("port", "1883")?.ifBlank { "1883" } ?: "1883",
+            user = m?.optString("user", "") ?: "",
+            pass = m?.optString("pass", "") ?: ""
+        )
+        val lang = AppLanguage.entries.firstOrNull { it.code == root.optString("lang", "auto") } ?: AppLanguage.AUTO
+        val snapMs = root.optLong("snapshot_interval_ms", 600L).coerceIn(250L, 10000L)
+        val autoLanCf = if (root.has("auto_switch_lan_cf")) root.optBoolean("auto_switch_lan_cf", true) else true
+
+        if (applyExternalStores) {
+            root.optJSONArray("filaments")?.let { fArr ->
+                if (fArr.length() > 0) {
+                    val importedSlots = MutableList(4) { i ->
+                        FilamentSlotInfo(colorHex = FilamentPalette[i % FilamentPalette.size])
+                    }
+                    for (i in 0 until fArr.length()) {
+                        val f = fArr.optJSONObject(i) ?: continue
+                        val idx = f.optInt("index", i).coerceIn(0, 3)
+                        importedSlots[idx] = FilamentSlotInfo(
+                            material = f.optString("material", "PLA"),
+                            colorHex = f.optLong("color_hex", f.optLong("colorHex", FilamentPalette[idx % FilamentPalette.size])),
+                            temp = f.optInt("temp", 210)
+                        )
+                    }
+                    DesktopFilamentStore.replaceAll(importedSlots)
+                }
+            }
+
+            root.optJSONObject("energy_settings")?.let { eObj ->
+                DesktopEnergyTracker.saveSettings(
+                    EnergySettings(
+                        pricePerKwh = eObj.optDouble("price_per_kwh", 6.0).coerceAtLeast(0.0),
+                        estimatedAvgWatts = eObj.optDouble("estimated_avg_watts", 150.0).coerceAtLeast(1.0),
+                        currency = eObj.optString("currency", "Kč").ifBlank { "Kč" },
+                        maxWattsAlert = eObj.optDouble("max_watts_alert", 0.0).coerceAtLeast(0.0)
+                    )
+                )
+            }
+
+            if (root.has("energy_records")) {
+                val rArr = root.optJSONArray("energy_records")
+                val records = buildList {
+                    if (rArr != null) {
+                        for (i in 0 until rArr.length()) {
+                            val r = rArr.optJSONObject(i) ?: continue
+                            add(
+                                MeasuredPrintEnergy(
+                                    profileId = r.optString("profileId", ""),
+                                    filename = r.optString("filename", ""),
+                                    endTimeSec = r.optLong("endTimeSec", 0L),
+                                    kwh = r.optDouble("kwh", 0.0),
+                                    durationSec = r.optLong("durationSec", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+                DesktopEnergyTracker.replaceRecords(records)
+            }
+        }
+
+        DesktopConfig(
+            profiles = profiles,
+            activeProfileId = activeId,
+            mqttConfig = mqtt,
+            language = lang,
+            snapshotIntervalMs = snapMs,
+            autoSwitchLanCf = autoLanCf
+        )
+    }
+}

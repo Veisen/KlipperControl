@@ -1,0 +1,13 @@
+.git
+.gradle
+.idea
+**/build
+app
+desktop
+wear
+gradle
+*.apk
+*.aab
+*.hprof
+local.properties
+web/data

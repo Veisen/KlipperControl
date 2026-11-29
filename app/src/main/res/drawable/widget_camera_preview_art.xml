@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="108dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Pozadí komory tiskárny -->
+    <path
+        android:fillColor="#0B1120"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Zadní stěna + osvětlení -->
+    <path
+        android:fillColor="#111A2E"
+        android:pathData="M24,18h272v116h-272z" />
+    <path
+        android:fillColor="#1E3A8A"
+        android:fillAlpha="0.35"
+        android:pathData="M48,18h224v10h-224z" />
+    <!-- Podložka (PEI sheet) v perspektivě -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M34,132 L286,132 L308,162 L12,162 Z" />
+    <path
+        android:strokeWidth="1.5"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.45"
+        android:pathData="M34,132 L286,132 L308,162 L12,162 Z" />
+    <!-- Mřížka podložky -->
+    <path
+        android:strokeWidth="0.8"
+        android:strokeColor="#334155"
+        android:pathData="M80,132 L70,162 M130,132 L126,162 M190,132 L194,162 M240,132 L250,162 M24,146 L296,146" />
+    <!-- Tištěný model (stylizovaná lodička/kostka) -->
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M118,140 L188,140 L202,124 L112,124 Z" />
+    <path
+        android:fillColor="#60A5FA"
+        android:pathData="M136,124 L174,124 L174,104 L136,104 Z" />
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M158,104 L168,104 L168,94 L158,94 Z" />
+    <!-- Tisková hlava / Gantry -->
+    <path
+        android:fillColor="#334155"
+        android:pathData="M24,52h272v8h-272z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M142,42h36v34h-36z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M156,76h8l-4,12z" />
+    <!-- LIVE REC indikátor vpravo nahoře -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M266,30 m-4,0 a4,4 0,1 0,8 0 a4,4 0,1 0,-8 0" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M276,27h16v6h-16z" />
+</vector>

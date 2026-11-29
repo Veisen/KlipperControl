@@ -1,0 +1,11 @@
+# Add project specific R8 rules here.
+# AGP will combine all keep rule files in src/main/keepRules to pass to R8
+
+# Eclipse Paho MQTTv3 uses Class.forName for JSR47Logger, ResourceBundle for NLS,
+# and ServiceLoader for NetworkModuleFactory implementations.
+-keep class org.eclipse.paho.client.mqttv3.logging.JSR47Logger { *; }
+-keep class org.eclipse.paho.client.mqttv3.internal.nls.** { *; }
+-keep class * implements org.eclipse.paho.client.mqttv3.spi.NetworkModuleFactory {
+    <init>();
+}
+-keepnames class org.eclipse.paho.client.mqttv3.internal.ClientComms
