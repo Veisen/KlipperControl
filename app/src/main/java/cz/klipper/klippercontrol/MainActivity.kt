@@ -2149,6 +2149,9 @@ fun SettingsTab(
                 var aaCoolwalkEnabled by remember(activeProfile.id, selectedLang) {
                     mutableStateOf(cz.klipper.klippercontrol.auto.CarMediaBridge.isEnabled(context))
                 }
+                var aaCoolwalkCamEnabled by remember(activeProfile.id, selectedLang) {
+                    mutableStateOf(cz.klipper.klippercontrol.auto.CarMediaBridge.isCameraSnapshotEnabled(context))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2169,6 +2172,30 @@ fun SettingsTab(
                             cz.klipper.klippercontrol.auto.CarMediaBridge.setEnabled(context, enabled)
                         }
                     )
+                }
+
+                if (aaCoolwalkEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Coolwalk: Snapshot z kamery", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Obnovuje JPEG snímek kamery každých 5 s místo kruhového ukazatele %",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = aaCoolwalkCamEnabled,
+                            onCheckedChange = { enabled ->
+                                aaCoolwalkCamEnabled = enabled
+                                cz.klipper.klippercontrol.auto.CarMediaBridge.setCameraSnapshotEnabled(context, enabled)
+                            }
+                        )
+                    }
                 }
 
                 HorizontalDivider()

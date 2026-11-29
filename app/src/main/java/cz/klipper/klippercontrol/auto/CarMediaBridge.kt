@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -19,15 +20,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 object CarMediaBridge {
     const val PREF_KEY = "aa_coolwalk_media_widget"
+    const val PREF_CAM_SNAPSHOT = "aa_coolwalk_cam_snapshot"
+    private const val CUSTOM_ACTION_REFRESH_CAM = "cz.klipper.klippercontrol.aa.REFRESH_CAM"
+    private const val SNAPSHOT_REFRESH_INTERVAL_MS = 5000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSessionCompat? = null
     private var collectJob: Job? = null
+    private var snapshotLoopJob: Job? = null
     private var lastUpdateMs: Long = 0L
     private var lastPrintState: String = ""
     private var lastPct: Int = -1
@@ -35,9 +42,19 @@ object CarMediaBridge {
     private var cachedArtKey: String = ""
     private var cachedArtBitmap: Bitmap? = null
 
+    @Volatile
+    private var latestCamBitmap: Bitmap? = null
+    @Volatile
+    private var latestCamProfileId: String = ""
+
     fun isEnabled(context: Context): Boolean {
         return context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
             .getBoolean(PREF_KEY, false)
+    }
+
+    fun isCameraSnapshotEnabled(context: Context): Boolean {
+        return context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getBoolean(PREF_CAM_SNAPSHOT, true)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
@@ -50,6 +67,25 @@ object CarMediaBridge {
             ensureSession(appCtx)
         } else {
             releaseSession()
+        }
+    }
+
+    fun setCameraSnapshotEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
+            putBoolean(PREF_CAM_SNAPSHOT, enabled)
+        }
+        if (!enabled) {
+            latestCamBitmap = null
+            cachedArtKey = ""
+        }
+        if (isEnabled(appCtx)) {
+            ensureSession(appCtx)
+            if (enabled) {
+                triggerImmediateSnapshot(appCtx)
+            } else {
+                updateSession(appCtx, force = true)
+            }
         }
     }
 
@@ -87,6 +123,7 @@ object CarMediaBridge {
         val appCtx = context.applicationContext
         mediaSession?.let { existing ->
             startObserving(appCtx)
+            startSnapshotLoop(appCtx)
             return existing
         }
 
@@ -111,13 +148,23 @@ object CarMediaBridge {
 
                 override fun onSkipToNext() {
                     CarPrinterHelper.cycleNextProfile(appCtx)
+                    latestCamBitmap = null
+                    triggerImmediateSnapshot(appCtx)
                     updateSession(appCtx, force = true)
                 }
 
-                override fun onPlayFromMediaId(mediaId: String?, extras: android.os.Bundle?) {
+                override fun onCustomAction(action: String?, extras: Bundle?) {
+                    if (action == CUSTOM_ACTION_REFRESH_CAM) {
+                        triggerImmediateSnapshot(appCtx)
+                    }
+                }
+
+                override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     val id = mediaId?.removePrefix("profile_").orEmpty()
                     if (id.isNotBlank()) {
                         CarPrinterHelper.switchProfile(appCtx, id)
+                        latestCamBitmap = null
+                        triggerImmediateSnapshot(appCtx)
                         updateSession(appCtx, force = true)
                     }
                 }
@@ -126,6 +173,7 @@ object CarMediaBridge {
         }
         mediaSession = session
         startObserving(appCtx)
+        startSnapshotLoop(appCtx)
         updateSession(appCtx, force = true)
         return session
     }
@@ -141,10 +189,58 @@ object CarMediaBridge {
         }
     }
 
+    private fun startSnapshotLoop(context: Context) {
+        if (snapshotLoopJob?.isActive == true) return
+        snapshotLoopJob = scope.launch {
+            while (isActive) {
+                if (isEnabled(context) && isCameraSnapshotEnabled(context)) {
+                    val st = PrinterSession.moonraker.state.value
+                    if (st.connected) {
+                        val profileId = PrinterSession.currentProfileId
+                        val res = CarSnapshotHelper.fetchSnapshot(
+                            context = context,
+                            camIndex = 0,
+                            maxWidth = 480,
+                            maxHeight = 480
+                        )
+                        if (res.bitmap != null) {
+                            latestCamBitmap = res.bitmap
+                            latestCamProfileId = profileId
+                            cachedArtKey = ""
+                            updateSession(context, force = true)
+                        }
+                    }
+                }
+                delay(SNAPSHOT_REFRESH_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun triggerImmediateSnapshot(context: Context) {
+        if (!isEnabled(context) || !isCameraSnapshotEnabled(context)) return
+        scope.launch {
+            val profileId = PrinterSession.currentProfileId
+            val res = CarSnapshotHelper.fetchSnapshot(
+                context = context,
+                camIndex = 0,
+                maxWidth = 480,
+                maxHeight = 480
+            )
+            if (res.bitmap != null) {
+                latestCamBitmap = res.bitmap
+                latestCamProfileId = profileId
+                cachedArtKey = ""
+                updateSession(context, force = true)
+            }
+        }
+    }
+
     @Synchronized
     fun releaseSession() {
         collectJob?.cancel()
         collectJob = null
+        snapshotLoopJob?.cancel()
+        snapshotLoopJob = null
         mediaSession?.let {
             it.isActive = false
             it.release()
@@ -152,6 +248,7 @@ object CarMediaBridge {
         mediaSession = null
         cachedArtKey = ""
         cachedArtBitmap = null
+        latestCamBitmap = null
     }
 
     fun updateSession(context: Context, force: Boolean = false) {
@@ -213,13 +310,23 @@ object CarMediaBridge {
         val durationMs = 100_000L
         val posMs = (pct * 1000L).coerceIn(0L, durationMs)
 
-        val artKey = "$profileName|$pct|${st.printState}|${activeTool?.temp?.toInt() ?: 0}|${st.bedTemp.toInt()}"
-        val art = if (artKey == cachedArtKey && cachedArtBitmap != null) {
-            cachedArtBitmap!!
+        val camBmp = if (isCameraSnapshotEnabled(context) && latestCamProfileId == profileId) {
+            latestCamBitmap
         } else {
-            renderStatusArtwork(profileName, pct, st).also {
-                cachedArtKey = artKey
-                cachedArtBitmap = it
+            null
+        }
+
+        val art = if (camBmp != null && st.connected) {
+            CarSnapshotHelper.renderCoolwalkSnapshotArtwork(camBmp, pct, st)
+        } else {
+            val artKey = "$profileName|$pct|${st.printState}|${activeTool?.temp?.toInt() ?: 0}|${st.bedTemp.toInt()}"
+            if (artKey == cachedArtKey && cachedArtBitmap != null) {
+                cachedArtBitmap!!
+            } else {
+                renderStatusArtwork(profileName, pct, st).also {
+                    cachedArtKey = artKey
+                    cachedArtBitmap = it
+                }
             }
         }
 
@@ -246,12 +353,21 @@ object CarMediaBridge {
             PlaybackStateCompat.ACTION_PLAY_PAUSE or
             PlaybackStateCompat.ACTION_SKIP_TO_NEXT
 
-        session.setPlaybackState(
-            PlaybackStateCompat.Builder()
-                .setActions(actions)
-                .setState(pbState, posMs, 0f)
-                .build()
-        )
+        val pbBuilder = PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .setState(pbState, posMs, 0f)
+
+        if (isCameraSnapshotEnabled(context)) {
+            pbBuilder.addCustomAction(
+                PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_ACTION_REFRESH_CAM,
+                    "Obnovit snímek",
+                    android.R.drawable.ic_popup_sync
+                ).build()
+            )
+        }
+
+        session.setPlaybackState(pbBuilder.build())
     }
 
     private fun renderStatusArtwork(profileName: String, pct: Int, st: PrinterState): Bitmap {

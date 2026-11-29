@@ -76,20 +76,33 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
         val st = PrinterSession.moonraker.state.value
         val power = PrinterSession.powerController.state.value
         val autoOff = PrinterSession.autoPowerOff.value
-        val profileName = PrinterSession.currentProfileName.ifBlank { "Klipper" }
+        val profile = CarPrinterHelper.activeProfile(carContext)
+        val profileName = profile.name.ifBlank { "Klipper" }
+        val modeTag = if (profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
         val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
         val fileShort = st.filename.substringAfterLast("/").ifBlank { "—" }
 
         val paneBuilder = Pane.Builder()
 
+        // Klipper error řádek pokud není ready
+        val kState = st.klippyState.lowercase()
+        if (st.connected && kState.isNotBlank() && kState != "ready") {
+            paneBuilder.addRow(
+                Row.Builder()
+                    .setTitle("Klipper: ${st.klippyState.uppercase()}")
+                    .addText(st.klippyMessage.lineSequence().firstOrNull().orEmpty().ifBlank { "Otevři Menu → Konzole pro restart" })
+                    .build()
+            )
+        }
+
         // Řádek 1: Stav & Průběh & Soubor
         val statusTitle = when {
-            !st.connected -> "Odpojeno"
+            !st.connected -> "Odpojeno ($modeTag)"
             st.printState == "printing" -> "Tisk: $pct % • $fileShort"
             st.printState == "paused" -> "Pozastaveno: $pct % • $fileShort"
             st.printState == "complete" -> "Dokončeno ($pct %) • $fileShort"
             st.printState == "error" -> "Chyba tisku • $fileShort"
-            else -> CarPrinterHelper.localizedStateLabel(st)
+            else -> "${CarPrinterHelper.localizedStateLabel(st)} ($modeTag)"
         }
         val remSec = CarPrinterHelper.computeRemainingSeconds(st)
         val statusLine2 = when {
@@ -117,22 +130,24 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
                 .build()
         )
 
-        // Řádek 3: Rychlost, Průtok, Z & Napájení
-        val tuningLine = buildString {
-            append("Rychlost ${st.speedFactor}% • Průtok ${st.extrudeFactor}%")
-            append(String.format(Locale.US, " • Z %+.2f mm", st.zOffset))
-            if (power.configured && power.online) {
-                val watts = String.format(Locale.US, "%.0f W", power.powerW)
-                append(" • Zásuvka ${if (power.isOn) "ON" else "OFF"} ($watts)")
+        // Řádek 3: Rychlost, Průtok, Z & Napájení (pokud není chybový řádek, aby max 4 řádky)
+        if (!(st.connected && kState.isNotBlank() && kState != "ready")) {
+            val tuningLine = buildString {
+                append("Rychlost ${st.speedFactor}% • Průtok ${st.extrudeFactor}%")
+                append(String.format(Locale.US, " • Z %+.2f mm", st.zOffset))
+                if (power.configured && power.online) {
+                    val watts = String.format(Locale.US, "%.0f W", power.powerW)
+                    append(" • Zásuvka ${if (power.isOn) "ON" else "OFF"} ($watts)")
+                }
+                if (autoOff) append(" • Auto-OFF")
             }
-            if (autoOff) append(" • Auto-OFF")
+            paneBuilder.addRow(
+                Row.Builder()
+                    .setTitle("Ladění & Energie")
+                    .addText(tuningLine)
+                    .build()
+            )
         }
-        paneBuilder.addRow(
-            Row.Builder()
-                .setTitle("Ladění & Energie")
-                .addText(tuningLine)
-                .build()
-        )
 
         // Kontextové primární tlačítko (max 2 tlačítka v Pane)
         val primaryAction = when {
@@ -186,17 +201,17 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
-                    .setTitle("Tiskárny")
+                    .setTitle("Kamera")
                     .setOnClickListener {
-                        screenManager.push(CarPrinterListScreen(carContext))
+                        screenManager.push(CarCameraScreen(carContext))
                     }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setTitle("Makra")
+                    .setTitle("Menu")
                     .setOnClickListener {
-                        screenManager.push(CarMacrosScreen(carContext))
+                        screenManager.push(CarHubScreen(carContext))
                     }
                     .build()
             )

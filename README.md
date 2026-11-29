@@ -67,16 +67,22 @@ Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů v�
 
 ## Android Auto
 
-Android aplikace (`:app`) obsahuje vestavěnou podporu **Android Auto** ve dvou režimech (funguje jak po LAN, tak po cestě přes **Cloudflare Tunnel**):
+Android aplikace (`:app`) obsahuje plnohodnotnou podporu **Android Auto** ve dvou režimech (funguje jak po LAN, tak na cestách přes **Cloudflare Tunnel**):
 
 1. **Plná Android Auto aplikace (kategorie IoT — `KlipperCarAppService`)**
-   - **Přehled (`CarDashboardScreen`):** název souboru, procenta tisku, odhad zbývajícího času, aktuální vrstva, teploty trysek i podložky, rychlost/průtok/Z-offset, stav chytré zásuvky a kontextové tlačítko (*Pozastavit* / *Pokračovat* / *Domů G28* / *Znovu připojit*).
-   - **Ovládání (`CarControlsScreen`):** pozastavení/obnovení/zrušení tisku (s potvrzovací obrazovkou), přepínání světel tiskárny, ovládání chytré zásuvky a *Auto-OFF*, `G28` Home, vypnutí všech ohřevů a nouzové zastavení `M112` (s potvrzením).
-   - **Makra (`CarMacrosScreen`):** rychlé spuštění Klipper maker přímo z displeje vozidla.
-   - **Výběr tiskárny (`CarPrinterListScreen`):** přepínání profilů tiskáren včetně indikace `LAN` / `Cloudflare`.
+   - **Přehled (`CarDashboardScreen`):** název souboru, procenta tisku, odhad zbývajícího času, aktuální vrstva, teploty trysek i podložky, rychlost/průtok/Z-offset, stav chytré zásuvky, banner chyb Klipperu a přímé tlačítko **Kamera** + **Menu**.
+   - **Kamera (`CarCameraScreen`):** živý JPEG snapshot z kamery tiskárny (LAN i Cloudflare) s automatickým obnovením každých 5 s, ručním tlačítkem **Obnovit** i přepínáním více kamer.
+   - **Hlavy & Filamenty (`CarHeadsScreen`, `CarHeadDetailScreen`):** přehled všech hlav `T0–T3`, materiály, barvy, RFID, předehřev, volba hlavy, zavedení/vysunutí filamentu a nastavení materiálu.
+   - **Ovládání, Teploty, Ventilátory & Světla (`CarControlsScreen`, `CarTempsScreen`, `CarFansLightsScreen`):** pozastavení/obnovení/zrušení tisku, předvolby teplot trysky i podložky, ovládání světel, chytré zásuvky + *Auto-OFF*, všechny ventilátory (`RPM` / `AUTO`), `Cooldown` a `M112` s potvrzením.
+   - **Live Tuning & Exclude Object (`CarTuningScreen`, `CarExcludeObjectScreen`):** úprava `Z-offset` (`±0.01 / ±0.05 mm`), rychlosti (`50–150 %`), průtoku (`95–105 %`) a vynechání nepovedeného objektu za běhu tisku.
+   - **Soubory (G-code) (`CarFilesScreen`):** procházení G-code souborů včetně miniatur modelů a spuštění tisku s potvrzovacím dialogem.
+   - **Pohyb os, Makra, Konzole & Systém (`CarMotionScreen`, `CarMacrosScreen`, `CarConsoleScreen`):** `G28` Home, bezpečné krokování X/Y/Z, motory OFF, `Bed Mesh`, `Save Config`, stránkovaná Klipper makra, výpis konzole a restarty (`Firmware / Klipper / Host`).
+   - **Flotila, LAN ↔ CF & Historie (`CarFleetScreen`, `CarPrinterListScreen`, `CarHistoryScreen`):** živý přehled všech tiskáren, přepínání profilů i režimu `LAN ↔ Cloudflare`, historie tisků a měsíční spotřeba energie (`kWh` / cena).
 
 2. **Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)**
-   - Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku s procenty, teplotami a ovládáním (*Pause/Resume* a přepnutí tiskárny tlačítkem *Další*).
+   - Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku:
+     - **Snapshot z kamery (každých 5 s):** jako obal karty zobrazuje aktuální JPEG snapshot s odznakem `%` a teplot (nebo kruhový ukazatel `%`, pokud je snapshot vypnutý).
+     - **Ovládání na kartě:** tlačítko *Obnovit snímek*, *Pause / Resume* a přepnutí tiskárny tlačítkem *Další*.
 
 > **Instalace mimo Google Play (APK z GitHubu / vlastního buildu):**
 > Pokud aplikaci instalujete ručně z `.apk`, otevřete v mobilu **Nastavení → Android Auto**, klepněte 10× na **Verzi** pro zapnutí vývojářského režimu a v menu (⋮ → *Nastavení pro vývojáře*) zaškrtněte **Neznámé zdroje**.
