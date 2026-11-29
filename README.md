@@ -14,11 +14,12 @@ Součástí repozitáře jsou **4 nativní/webové moduly** sdílející stejnou
 
 1. [Ukázky rozhraní](#ukázky-rozhraní)
 2. [Hlavní funkce](#hlavní-funkce)
-3. [Architektura projektu](#architektura-projektu)
-4. [Cloudflare Tunnel (CF) – vzdálený přístup](#cloudflare-tunnel-cf--vzdálený-přístup)
-5. [Nasazení Web UI v Dockeru a TrueNAS SCALE](#nasazení-web-ui-v-dockeru-a-truenas-scale)
-6. [Kompilace ze zdrojových kódů](#kompilace-ze-zdrojových-kódů)
-7. [Automatické buildy přes GitHub Actions](#automatické-buildy-přes-github-actions)
+3. [Android Auto](#android-auto)
+4. [Architektura projektu](#architektura-projektu)
+5. [Cloudflare Tunnel (CF) – vzdálený přístup](#cloudflare-tunnel-cf--vzdálený-přístup)
+6. [Nasazení Web UI v Dockeru a TrueNAS SCALE](#nasazení-web-ui-v-dockeru-a-truenas-scale)
+7. [Kompilace ze zdrojových kódů](#kompilace-ze-zdrojových-kódů)
+8. [Automatické buildy přes GitHub Actions](#automatické-buildy-přes-github-actions)
 
 ---
 
@@ -58,8 +59,27 @@ Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů v�
 - **Auto přepínání LAN ↔ Cloudflare** — automatická detekce dostupnosti domácí LAN (každých 15 s); doma jede napřímo s WebRTC, mimo domov se přepne na HTTPS Cloudflare URL a snapshoty.
 - **G-code soubory & náhledy** — procházení `gcodes`, `config`, `timelapse` a `logs`, miniatury modelů, vyhledávání, řazení, hromadné akce a nahrávání s okamžitým spuštěním tisku.
 - **Konzole & Makra** — interaktivní G-code terminál s historií příkazů a rychlými tlačítky maker.
-- **Android Auto & Widgety** — ovládání základních funkcí v autě a přehledové widgety na domovské obrazovce Androidu i Wear OS hodinkách.
+- **Android Auto (IoT + Coolwalk widget)** — plnohodnotné zobrazení průběhu tisku, teplot, ovládání světel, zásuvky, maker a nouzového zastavení na displeji auta + volitelný Coolwalk media widget.
+- **Wear OS & Widgety** — samostatná aplikace pro hodinky, dlaždice (Tile), Glance widget i widgety na plochu Androidu.
 - **8 jazyků & Záloha nastavení** — `Auto`, `Čeština`, `English`, `Deutsch`, `Polski`, `Español`, `Français`, `中文`; export a import celé konfigurace do JSON.
+
+---
+
+## Android Auto
+
+Android aplikace (`:app`) obsahuje vestavěnou podporu **Android Auto** ve dvou režimech (funguje jak po LAN, tak po cestě přes **Cloudflare Tunnel**):
+
+1. **Plná Android Auto aplikace (kategorie IoT — `KlipperCarAppService`)**
+   - **Přehled (`CarDashboardScreen`):** název souboru, procenta tisku, odhad zbývajícího času, aktuální vrstva, teploty trysek i podložky, rychlost/průtok/Z-offset, stav chytré zásuvky a kontextové tlačítko (*Pozastavit* / *Pokračovat* / *Domů G28* / *Znovu připojit*).
+   - **Ovládání (`CarControlsScreen`):** pozastavení/obnovení/zrušení tisku (s potvrzovací obrazovkou), přepínání světel tiskárny, ovládání chytré zásuvky a *Auto-OFF*, `G28` Home, vypnutí všech ohřevů a nouzové zastavení `M112` (s potvrzením).
+   - **Makra (`CarMacrosScreen`):** rychlé spuštění Klipper maker přímo z displeje vozidla.
+   - **Výběr tiskárny (`CarPrinterListScreen`):** přepínání profilů tiskáren včetně indikace `LAN` / `Cloudflare`.
+
+2. **Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)**
+   - Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku s procenty, teplotami a ovládáním (*Pause/Resume* a přepnutí tiskárny tlačítkem *Další*).
+
+> **Instalace mimo Google Play (APK z GitHubu / vlastního buildu):**
+> Pokud aplikaci instalujete ručně z `.apk`, otevřete v mobilu **Nastavení → Android Auto**, klepněte 10× na **Verzi** pro zapnutí vývojářského režimu a v menu (⋮ → *Nastavení pro vývojáře*) zaškrtněte **Neznámé zdroje**.
 
 ---
 
