@@ -1,10 +1,12 @@
 # KlipperControl
 
+🌐 **Jazyk / Language:** **Čeština** | [English](docs/README.en.md) | [Deutsch](docs/README.de.md) | [Polski](docs/README.pl.md) | [Español](docs/README.es.md) | [Français](docs/README.fr.md) | [中文](docs/README.zh.md)
+
 Multiplatformní klientská sada pro správu a sledování 3D tiskáren s firmwarem **Klipper / Moonraker** — s plnou podporou vícehlavých tiskáren (např. **Snapmaker U1** s `AFC_lane`, `filament_detect`, `lane_data` a RFID) i klasických jednohlavových tiskáren.
 
-Součástí repozitáře jsou **4 nativní/webové moduly** sdílející stejnou logiku a design:
-- **Android (`:app`)** — Jetpack Compose, Material 3, Android Auto, widgety na plochu, notifikace na pozadí, WebRTC kamera.
-- **Desktop (`:desktop`)** — nativní aplikace pro Windows, Linux a macOS (Compose Desktop + WebRTC + JavaFX + tray notifikace).
+Součástí repozitáře jsou **4 nativní/webové moduly** sdílející stejnou logiku, design i formát zálohy konfigurace:
+- **Android (`:app`)** — Jetpack Compose, Material 3, plnohodnotná aplikace pro **Android Auto** (včetně WebRTC kamery), Coolwalk media widget, widgety na plochu a služba na pozadí.
+- **Desktop (`:desktop`)** — nativní aplikace pro Windows, Linux a macOS (Compose Desktop + WebRTC + JavaFX + tray ikona se stavem připojení).
 - **Wear OS (`:wear`)** — aplikace pro chytré hodinky (Wear Compose M3, dlaždice / Tile, Glance widget, komunikace přes mobil i napřímo přes LAN / Cloudflare).
 - **Web / PWA (`:web`)** — samostatný backend v Kotlinu + Ktor s responzivním webovým rozhraním, instalovatelnou PWA a vestavěným proxy pro kameru i rozšířené webové UI tiskárny (ideální pro Docker / TrueNAS SCALE / Raspberry Pi).
 
@@ -14,19 +16,20 @@ Součástí repozitáře jsou **4 nativní/webové moduly** sdílející stejnou
 
 1. [Ukázky rozhraní](#ukázky-rozhraní)
 2. [Hlavní funkce](#hlavní-funkce)
-3. [Android Auto](#android-auto)
+3. [Android Auto (Plné UI + WebRTC + Coolwalk)](#android-auto)
 4. [Architektura projektu](#architektura-projektu)
 5. [Cloudflare Tunnel (CF) – vzdálený přístup](#cloudflare-tunnel-cf--vzdálený-přístup)
 6. [Nasazení Web UI v Dockeru a TrueNAS SCALE](#nasazení-web-ui-v-dockeru-a-truenas-scale)
-7. [Kompilace ze zdrojových kódů](#kompilace-ze-zdrojových-kódů)
-8. [Automatické buildy přes GitHub Actions](#automatické-buildy-přes-github-actions)
+7. [Instalace na Android a Android Auto](#instalace-na-android-a-android-auto)
+8. [Kompilace ze zdrojových kódů](#kompilace-ze-zdrojových-kódů)
+9. [Automatické buildy přes GitHub Actions](#automatické-buildy-přes-github-actions)
 
 ---
 
 ## Ukázky rozhraní
 
 ### Web / PWA – Přehled tiskárny (Dashboard)
-Živý stav tisku, progress bar, odhad zbývajícího času, teplotní graf, ovládání chytré zásuvky (Shelly/MQTT) s funkcí *Auto-OFF po vychladnutí* a živý náhled kamery.
+Živý stav tisku, progress bar, ETA s přesným časem dokončení, teplotní graf, ovládání chytré zásuvky (Shelly/MQTT) s funkcí *Auto-OFF po vychladnutí*, živý náhled kamery, Live Tuning a Rychlé akce — s volitelným pořadím a viditelností karet.
 
 ![KlipperControl Web Dashboard](docs/images/web-dashboard.png)
 
@@ -36,7 +39,7 @@ Automatické načítání materiálu, subtypu, barvy, preset teploty a RFID ze s
 ![Hlavy a filamenty](docs/images/web-heads.png)
 
 ### Ovládání, ventilátory, osvětlení a Live Tuning
-Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů včetně automaticky řízených (`heater_fan`, `controller_fan`, `temperature_fan`, otáčky v `RPM`, štítek `AUTO`), ovládání světel a ladění tisku za běhu (`Z-offset`, rychlost, průtok, Pressure Advance, rychlost/akcelerace).
+Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů včetně automaticky řízených (`heater_fan`, `controller_fan`, `temperature_fan`, otáčky v `RPM`, štítek `AUTO`), ovládání světel a ladění tisku za běhu (`Z-offset`, rychlost, průtok, objemový průtok v `mm³/s`, Pressure Advance, Velocity/Accel limity, Min Cruise Ratio a Firmware Retraction).
 
 ![Ovládání tiskárny](docs/images/web-control.png)
 
@@ -53,39 +56,41 @@ Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů v�
 
 ## Hlavní funkce
 
+- **Přizpůsobitelný Dashboard (`Tiskárna`)** — v *Nastavení* si můžete změnit pořadí karet nebo libovolné karty vypnout (Kamera, Průběh tisku, Hlavy & Podložka, Napájení, Graf teplot, Live Tuning, Senzory, Rychlé akce, Konzole). Rozložení se automaticky vyvažuje do 2 sloupců na širokých displejích (Landscape, Tablet, Desktop, Web, Android Auto) a ukládá se do JSON zálohy.
 - **Více tiskáren & Flotila** — rychlé přepínání profilů tiskáren a přehledné okno *Flotila* se stavem všech tiskáren i jejich zásuvek na jednom místě.
-- **Kamera s nízkou latencí** — podpora WebRTC (`camera-streamer` i `go2rtc` / WHEP), MJPEG streamu, periodických CF snapshotů i vzdálené obrazovky tiskárny (`/screen/`).
-- **Chytrá zásuvka & Měření spotřeby** — integrace **Shelly** (lokální HTTP i vzdálená CF URL) a **MQTT** (např. Tasmota / Zigbee2MQTT), automatické vypnutí po vychladnutí hotendu (*Auto-OFF*), měsíční statistiky v kWh a ceně.
-- **Auto přepínání LAN ↔ Cloudflare** — automatická detekce dostupnosti domácí LAN (každých 15 s); doma jede napřímo s WebRTC, mimo domov se přepne na HTTPS Cloudflare URL a snapshoty.
-- **G-code soubory & náhledy** — procházení `gcodes`, `config`, `timelapse` a `logs`, miniatury modelů, vyhledávání, řazení, hromadné akce a nahrávání s okamžitým spuštěním tisku.
+- **Kamera s nízkou latencí** — podpora **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** streamu, periodických **CF snapshotů** i vzdálené obrazovky tiskárny (`/screen/`).
+- **Live Tuning & Telemetrie** — aktuální rychlost (`mm/s` + `req`), objemový průtok (`mm³/s`), výška `Z`, `Z-Offset` babystepping, `Speed` (M220), `Flow` (M221), `Max Velocity / Accel / Min Cruise Ratio / Accel to Decel / SCV`, `Pressure Advance` a `Firmware Retraction`.
+- **Rychlé akce a kalibrace** — `Home (G28)`, `Bed Mesh`, `EDDYng Tap` (`PROBE_EDDY_NG_TAP`), `PID ladění`, `Odložit hlavu`, `Motory OFF`, `SAVE_CONFIG`.
+- **Exclude Object (Vyřazení objektů)** — interaktivní 2D mapa tiskové podložky s výběrem nepovedeného objektu a vyřazením za běhu tisku (responzivní rozložení i na Android Auto).
+- **Chytrá zásuvka & Měření spotřeby** — integrace **Shelly** (lokální HTTP i vzdálená CF URL) a **MQTT** (např. Tasmota / Zigbee2MQTT), automatické vypnutí po vychladnutí hotendu (*Auto-OFF*), měsíční statistiky v `kWh` a ceně + upozornění na překročení příkonu.
+- **Auto přepínání LAN ↔ Cloudflare** — automatická detekce dostupnosti domácí LAN; doma jede napřímo s WebRTC, mimo domov se přepne na HTTPS Cloudflare URL a snapshoty.
+- **G-code soubory & náhledy** — procházení `gcodes`, `config`, `timelapse` a `logs`, miniatury modelů, vyhledávání, řazení, hromadné mazání/přesun, editor konfigurací a nahrávání s okamžitým spuštěním tisku.
 - **Konzole & Makra** — interaktivní G-code terminál s historií příkazů a rychlými tlačítky maker.
-- **Android Auto (IoT + Coolwalk widget)** — plnohodnotné zobrazení průběhu tisku, teplot, ovládání světel, zásuvky, maker a nouzového zastavení na displeji auta + volitelný Coolwalk media widget.
 - **Wear OS & Widgety** — samostatná aplikace pro hodinky, dlaždice (Tile), Glance widget i widgety na plochu Androidu.
-- **8 jazyků & Záloha nastavení** — `Auto`, `Čeština`, `English`, `Deutsch`, `Polski`, `Español`, `Français`, `中文`; export a import celé konfigurace do JSON.
+- **7 jazyků (+ Auto) & Záloha nastavení** — `Čeština`, `English`, `Deutsch`, `Polski`, `Español`, `Français`, `中文`; kompletní export a import konfigurace do JSON kompatibilní mezi Androidem, Desktopem i Webem.
 
 ---
 
 ## Android Auto
 
-Android aplikace (`:app`) obsahuje plnohodnotnou podporu **Android Auto** ve dvou režimech (funguje jak po LAN, tak na cestách přes **Cloudflare Tunnel**):
+Android aplikace (`:app`) nabízí **dva režimy pro Android Auto**, které fungují jak lokálně po **LAN**, tak na cestách přes **Cloudflare Tunnel**:
 
-1. **Plná Android Auto aplikace (kategorie IoT — `KlipperCarAppService`)**
-   - **Přehled (`CarDashboardScreen`):** název souboru, procenta tisku, odhad zbývajícího času, aktuální vrstva, teploty trysek i podložky, rychlost/průtok/Z-offset, stav chytré zásuvky, banner chyb Klipperu a přímé tlačítko **Kamera** + **Menu**.
-   - **Kamera (`CarCameraScreen`):** živý JPEG snapshot z kamery tiskárny (LAN i Cloudflare) s automatickým obnovením každých 5 s, ručním tlačítkem **Obnovit** i přepínáním více kamer.
-   - **Hlavy & Filamenty (`CarHeadsScreen`, `CarHeadDetailScreen`):** přehled všech hlav `T0–T3`, materiály, barvy, RFID, předehřev, volba hlavy, zavedení/vysunutí filamentu a nastavení materiálu.
-   - **Ovládání, Teploty, Ventilátory & Světla (`CarControlsScreen`, `CarTempsScreen`, `CarFansLightsScreen`):** pozastavení/obnovení/zrušení tisku, předvolby teplot trysky i podložky, ovládání světel, chytré zásuvky + *Auto-OFF*, všechny ventilátory (`RPM` / `AUTO`), `Cooldown` a `M112` s potvrzením.
-   - **Live Tuning & Exclude Object (`CarTuningScreen`, `CarExcludeObjectScreen`):** úprava `Z-offset` (`±0.01 / ±0.05 mm`), rychlosti (`50–150 %`), průtoku (`95–105 %`) a vynechání nepovedeného objektu za běhu tisku.
-   - **Soubory (G-code) (`CarFilesScreen`):** procházení G-code souborů včetně miniatur modelů a spuštění tisku s potvrzovacím dialogem.
-   - **Pohyb os, Makra, Konzole & Systém (`CarMotionScreen`, `CarMacrosScreen`, `CarConsoleScreen`):** `G28` Home, bezpečné krokování X/Y/Z, motory OFF, `Bed Mesh`, `Save Config`, stránkovaná Klipper makra, výpis konzole a restarty (`Firmware / Klipper / Host`).
-   - **Flotila, LAN ↔ CF & Historie (`CarFleetScreen`, `CarPrinterListScreen`, `CarHistoryScreen`):** živý přehled všech tiskáren, přepínání profilů i režimu `LAN ↔ Cloudflare`, historie tisků a měsíční spotřeba energie (`kWh` / cena).
+### 1. Plná aplikace na displeji auta (`KlipperCarAppService` + `CarFullAppScreen`)
+KlipperControl využívá vlastní `CarAppService` (`NavigationTemplate` + `SurfaceCallback` + `VirtualDisplay`), díky čemuž vykresluje na obrazovce auta plnohodnotné responzivní rozhraní v Compose — bez přísných limitů běžných šablon:
+- **Stejné funkce jako v mobilní aplikaci:**
+  - **Tiskárna:** Průběh tisku (kompaktní karta s `Pause / Resume / Cancel / Exclude / STOP`), **živá WebRTC / MJPEG / CF Snapshot kamera**, Graf teplot, Hlavy & Podložka, Napájení & Auto-OFF, Live Tuning, Senzory, Rychlé akce.
+  - **Soubory:** procházení `gcodes` / `config` / `timelapse` / `logs`, filtrování, řazení, miniatury a spuštění tisku s potvrzením.
+  - **Ovládání, Konzole & Makra, Hlavy & Filamenty, FW / Displej, Historie & Spotřeba, Nastavení.**
+- **Optimalizace pro displej auta & Coolwalk:**
+  - Přizpůsobuje se šířce okna (široký celoobrazovkový režim se 2 vyváženými sloupci vs. úzký Coolwalk split-screen).
+  - Postranní tlačítka pro pohodlné scrollování (`Nahoru / Dolů`) a `Zpět` bez nutnosti složitých gest.
+  - Responzivní 2D dialog **Exclude Object** (dvousloupcová mapa + seznam objektů vedle sebe na širokém displeji, kompaktní náhled na úzkém).
+  - Podpora WebRTC videa kamery přímo v autě i bezpečný běh při zamčeném displeji telefonu.
 
-2. **Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)**
-   - Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku:
-     - **Snapshot z kamery (každých 5 s):** jako obal karty zobrazuje aktuální JPEG snapshot s odznakem `%` a teplot (nebo kruhový ukazatel `%`, pokud je snapshot vypnutý).
-     - **Ovládání na kartě:** tlačítko *Obnovit snímek*, *Pause / Resume* a přepnutí tiskárny tlačítkem *Další*.
-
-> **Instalace mimo Google Play (APK z GitHubu / vlastního buildu):**
-> Pokud aplikaci instalujete ručně z `.apk`, otevřete v mobilu **Nastavení → Android Auto**, klepněte 10× na **Verzi** pro zapnutí vývojářského režimu a v menu (⋮ → *Nastavení pro vývojáře*) zaškrtněte **Neznámé zdroje**.
+### 2. Coolwalk Media Widget (`KlipperCarMediaService` / `CarMediaBridge`)
+Volitelná funkce v nastavení Android aplikace, která promění kartu přehrávače v rozhraní **Android Auto Coolwalk** na živý widget průběhu tisku:
+- **Snapshot z kamery (každých 5 s):** jako obal karty zobrazuje aktuální JPEG snímek s odznakem `%` a teplot (nebo kruhový ukazatel `%`, pokud je snapshot vypnutý).
+- **Ovládání na kartě:** tlačítka *Obnovit snímek*, *Pause / Resume* a přepnutí tiskárny tlačítkem *Další*.
 
 ---
 
@@ -125,7 +130,7 @@ KlipperControl/
 ├── desktop/                 # Compose Desktop (Windows, Linux, macOS)
 ├── wear/                    # Wear OS hodinky (Tile, Glance Widget, App)
 ├── web/                     # Web / PWA server (Ktor) + Dockerfile + docker-compose.yml
-├── docs/images/             # Obrázky pro README
+├── docs/                    # Překlady README a obrázky (docs/images/)
 └── .github/workflows/       # GitHub Actions (Web Docker, Desktop, Android & Wear)
 ```
 
@@ -136,70 +141,57 @@ KlipperControl/
 KlipperControl podporuje bezpečný vzdálený přístup mimo domácí síť přes **Cloudflare Tunnel (`cloudflared`)** bez otevírání portů na routeru.
 
 ### 1. Nastavení tunelu (`cloudflared`)
-Na serveru / Raspberry Pi / v TrueNAS vystavte v Cloudflare Zero Trust (*Networks → Tunnels*) veřejné hostname pro jednotlivé služby:
 
 | Služba | Příklad veřejné URL | Interní cíl v LAN | Poznámka |
 | :--- | :--- | :--- | :--- |
 | **Moonraker + Web kamera** | `https://u1.mojedomeny.cz` | `http://192.168.1.167:80` *(nebo `:7125`)* | Pokud nginx na tiskárně směruje `/` na UI, `/server`, `/printer`, `/websocket` na Moonraker `:7125` a `/webcam/` na kameru, stačí jedna URL pro vše včetně CF snapshotů. |
 | **Shelly zásuvka** *(volitelně)* | `https://shelly-u1.mojedomeny.cz` | `http://192.168.1.245:80` | Umožní zapnout/vypnout tiskárnu a číst spotřebu i mimo domov. |
-| **KlipperControl Web** *(volitelně)* | `https://klipper.mojedomeny.cz` | `http://127.0.0.1:8080` | Pokud chcete mít Web UI ze serveru dostupné odkudkoli z prohlížeče; před tento endpoint lze dát i **Cloudflare Access** (přihlášení e-mailem/Googlem). |
+| **KlipperControl Web** *(volitelně)* | `https://klipper.mojedomeny.cz` | `http://127.0.0.1:8080` | Web UI přístupné odkudkoli; lze chránit pomocí **Cloudflare Access**. |
 
-> **Tip ke kameře přes Cloudflare:** WebRTC přes internet bez TURN serveru často neprojde přes NAT/firewall a MJPEG zatěžuje tunel. Proto při přepnutí profilu do režimu **CF** KlipperControl automaticky přejde na **CF Snapshot** (periodické stahování `/webcam/?action=snapshot` přes HTTPS). Interval v milisekundách si můžete upravit v *Nastavení* (výchozí `600 ms`).
+> **Tip ke kameře přes Cloudflare:** WebRTC přes internet bez TURN serveru často neprojde přes NAT/firewall a MJPEG zatěžuje tunel. Proto při přepnutí profilu do režimu **CF** KlipperControl automaticky přejde na **CF Snapshot** (periodické stahování `/webcam/?action=snapshot` přes HTTPS; interval je nastavitelný v *Nastavení*, výchozí `600 ms`).
 
 ### 2. Nastavení CF v profilu tiskárny
 V záložce **Nastavení** u vybrané tiskárny vyplňte:
 1. **Host / IP** a **Port** — lokální adresa tiskárny v LAN (např. `192.168.1.167`, port `7125`).
 2. **Cloudflare / Remote URL** — např. `https://u1.mojedomeny.cz`.
-3. **CF / Bearer Token** *(volitelné)* — pokud váš reverse proxy nebo Moonraker vyžaduje hlavičku `Authorization: Bearer <token>`.
-4. **Shelly Cloudflare URL** *(volitelné)* — vzdálená adresa chytré zásuvky.
-5. **Automatické přepínání LAN / Cloudflare** — zapnuto v globálním nastavení:
-   - Každých 15 s se krátce ověří TCP spojení na lokální `Host:Port`.
-   - Je-li tiskárna dosažitelná lokálně, přepínač v hlavičce ukazuje **`LAN`** (WebRTC + přímé HTTP/WS).
-   - Mimo domácí síť se přepne na **`CF`** (HTTPS/WSS přes Cloudflare + CF Snapshot).
-   - Přepnout mezi `LAN` a `CF` můžete kdykoli i ručně kliknutím na štítek v horní liště.
-
-> **Doporučení pro Cloudflare Access:** Pokud si před samotné Web UI (`https://klipper.mojedomeny.cz`) nasadíte Cloudflare Access (přihlášení v prohlížeči), pak Web UI na TrueNAS komunikuje s tiskárnou lokálně po LAN a zvenku jste chráněni přihlášením Cloudflare Access bez nutnosti vystavovat samotný Moonraker port do internetu.
+3. **CF / Bearer Token** *(volitelně)* — hlavička `Authorization: Bearer <token>`.
+4. **Shelly Cloudflare URL** *(volitelně)* — vzdálená adresa chytré zásuvky.
+5. **Automatické přepínání LAN / Cloudflare** — každých 15 s ověří dostupnost lokální `Host:Port` a podle toho automaticky přepne mezi **`LAN`** a **`CF`** (přepnout lze i ručně kliknutím na štítek v horní liště).
 
 ---
 
 ## Nasazení Web UI v Dockeru a TrueNAS SCALE
 
-Webová aplikace (`:web`) běží v samostatném kontejneru postaveném na `eclipse-temurin:17-jre` (~480 MB).
+Webová aplikace (`:web`) běží v samostatném kontejneru postaveném na `eclipse-temurin:17-jre`.
 
-### Varianta 1: Nasazení hotového image z GitHub Container Registry (doporučeno)
+### Varianta 1: Hotový image z GitHub Container Registry (doporučeno)
 
 Soubor [web/docker-compose.yml](web/docker-compose.yml) je připravený pro Docker Compose i TrueNAS SCALE (**Apps → Discover Apps → Custom App → Install via YAML**):
 
 ```yaml
 services:
   klippercontrol-web:
-    image: ghcr.io/veisen/klippercontrol-web:latest
+    image: ghcr.io/<github-uzivatel>/klippercontrol-web:latest
+    container_name: klippercontrol-web
     restart: unless-stopped
-    # Host síť zajistí přímý přístup na tiskárny v LAN (Moonraker, Shelly, MQTT, WebRTC)
     network_mode: host
     environment:
       KLIPPER_WEB_PORT: "8080"
       KLIPPER_DATA_DIR: "/data"
       TZ: "Europe/Prague"
     volumes:
-      # Na TrueNAS SCALE uprav levou stranu na cestu ke svému datasetu:
-      # - /mnt/tank/apps/klippercontrol/data:/data
-      - klippercontrol_data:/data
-
-volumes:
-  klippercontrol_data:
+      - ./data:/data
 ```
 
 - Po spuštění je rozhraní dostupné na `http://<IP-serveru>:8080`.
-- Pokud je port `8080` obsazený jinou službou, změňte `KLIPPER_WEB_PORT` (např. `"8095"`).
-- Pokud je balíček na GHCR **Private**, buď ho přepněte v *Package settings → Change visibility → Public* (zdrojový kód repozitáře může zůstat Private), nebo se na TrueNAS přihlaste v **System → Shell** pomocí **Classic PAT** s právem `read:packages`:
+- Na TrueNAS SCALE upravte levou stranu `volumes` na cestu ke svému datasetu (např. `/mnt/tank/apps/klippercontrol/data:/data`).
+- Pokud je image na GHCR soukromý (*Private*), přihlaste se pomocí Classic PAT s právem `read:packages`:
   ```bash
-  echo "TVUJ_GITHUB_TOKEN" | sudo docker login ghcr.io -u Veisen --password-stdin
+  echo "TVUJ_GITHUB_TOKEN" | sudo docker login ghcr.io -u <github-uzivatel> --password-stdin
   ```
 
 ### Varianta 2: Lokální build Docker image
 
-Z kořenového adresáře repozitáře:
 ```bash
 docker build -f web/Dockerfile -t klippercontrol-web:latest .
 docker run -d --name klippercontrol-web --network host \
@@ -213,17 +205,34 @@ docker run -d --name klippercontrol-web --network host \
 
 | Proměnná | Výchozí hodnota | Popis |
 | :--- | :--- | :--- |
-| `KLIPPER_WEB_PORT` | `8080` | HTTP port vestavěného Ktor serveru (lze přepsat i argumentem `--port=8080` nebo proměnnou `PORT`). |
+| `KLIPPER_WEB_PORT` | `8080` | HTTP port vestavěného Ktor serveru (lze předat i `--port=8080`). |
 | `KLIPPER_DATA_DIR` | dle OS (`/data` v Dockeru) | Složka pro ukládání konfigurace tiskáren, slotů filamentů a historie spotřeby energie. |
+
+---
+
+## Instalace na Android a Android Auto
+
+### 1. Běžná instalace APK
+Stáhněte si `app-release.apk` z GitHub Releases (nebo ho zkompilujte níže) a nainstalujte do telefonu.
+
+### 2. Povolení pro Android Auto (mimo Google Play)
+Android Auto standardně skrývá aplikace, které nebyly nainstalovány z Obchodu Play. Aby se **KlipperControl** v autě zobrazil:
+1. V telefonu otevřete **Nastavení → Android Auto** (nebo v aplikaci Android Auto).
+2. Sjeďte dolů na položku **Verze** a klepněte na ni **10×** pro aktivaci vývojářského režimu.
+3. V pravém horním menu **⋮ → Nastavení pro vývojáře** zaškrtněte **Neznámé zdroje** (*Unknown sources*).
+4. **Instalace přes ADB (doporučeno):** při instalaci z počítače předejte jako instalátora Obchod Play, pak není třeba řešit omezení původu balíčku:
+   ```bash
+   adb install -r -i com.android.vending app/build/outputs/apk/release/app-release.apk
+   ```
 
 ---
 
 ## Kompilace ze zdrojových kódů
 
 ### Požadavky
-- **JDK 17** (Gradle wrapper s `foojay-resolver-convention` si pro Gradle daemon automaticky dohledá toolchain dle [gradle/gradle-daemon-jvm.properties](gradle/gradle-daemon-jvm.properties)).
-- Pro Android (`:app`) a Wear OS (`:wear`): **Android SDK** s **API 37** (`compileSdk = 37`).
-- Pro Web a Desktop stačí samotné JDK bez Android SDK.
+- **JDK 17+** (Gradle daemon toolchain se automaticky dohledá dle [gradle/gradle-daemon-jvm.properties](gradle/gradle-daemon-jvm.properties) přes `foojay-resolver-convention`).
+- Pro Android (`:app`) a Wear OS (`:wear`): **Android SDK** s **API 37** (`compileSdk = 37`, `minSdk = 26` pro telefon / `minSdk = 30` pro Wear OS).
+- Pro Web (`:web`) a Desktop (`:desktop`) stačí samotné JDK bez Android SDK.
 
 ### Příkazy pro kompilaci a spuštění
 
@@ -232,8 +241,8 @@ docker run -d --name klippercontrol-web --network host \
 # Spuštění přímo z Gradle na portu 18080
 ./gradlew :web:run --args="--port=18080"
 
-# Sestavení samostatné distribuce (web/build/install/web/bin/web)
-./gradlew :web:installDist
+# Sestavení distribuce (web/build/install/web/bin/web a web/build/distributions/web.zip)
+./gradlew :web:installDist :web:distZip
 ```
 
 #### Desktop (`:desktop`)
@@ -241,7 +250,7 @@ docker run -d --name klippercontrol-web --network host \
 # Spuštění v dev režimu
 ./gradlew :desktop:run
 
-# Přenosná distribuce pro aktuální OS (Windows / Linux / macOS)
+# Přenosná distribuce s vlastním JRE pro aktuální OS (Windows / Linux / macOS)
 ./gradlew :desktop:createReleaseDistributable
 
 # Nativní instalátory (spouštějte na cílovém OS)
@@ -259,7 +268,13 @@ docker run -d --name klippercontrol-web --network host \
 # Release APK (podepsané debug klíčem pro přímou instalaci)
 ./gradlew :app:assembleRelease :wear:assembleRelease
 ```
-Výstupní soubory najdete v `app/build/outputs/apk/release/` a `wear/build/outputs/apk/release/`.
+Výstupní APK soubory jsou v `app/build/outputs/apk/release/` a `wear/build/outputs/apk/release/`.
+
+#### Vše najednou (App + Desktop + Web)
+```bash
+./gradlew :app:assembleRelease :desktop:createReleaseDistributable :web:installDist :web:distZip
+```
+*(Na Windows použijte `.\gradlew.bat` místo `./gradlew`. V Android Studiu jsou připravené i Run konfigurace **Desktop (Debug/Release/Build EXE)**, **Web Server (:8080)**, **Web (Build)** a **Build All (App + Desktop + Web)**.)*
 
 ---
 
