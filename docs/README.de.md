@@ -147,21 +147,70 @@ KlipperControl/
 
 KlipperControl unterstützt sicheren Fernzugriff außerhalb des Heimnetzes über **Cloudflare Tunnel (`cloudflared`)** ohne offene Router-Ports.
 
-### 1. Tunnel-Einrichtung (`cloudflared`)
+### 1. Tunnel & `cloudflared`-Token erstellen
+1. Öffne in **Cloudflare Zero Trust** den Bereich **Networks → Tunnels → Create a tunnel** und wähle den Connector **Cloudflared**.
+2. Vergib einen Namen (z. B. `klipper-home`) und kopiere den angezeigten **Tunnel-Token** (bzw. den Installationsbefehl für Linux/Raspberry Pi/Docker):
+   ```bash
+   # Linux / Raspberry Pi (als Systemdienst installieren)
+   sudo cloudflared service install <DEIN_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+   ```yaml
+   # Oder per Docker Compose (z. B. auf TrueNAS SCALE / NAS)
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       restart: unless-stopped
+       network_mode: host
+       command: tunnel --no-autoupdate run --token <DEIN_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+3. Lege unter **Public Hostnames** die Subdomains auf die internen LAN-Ziele fest:
 
 | Dienst | Beispiel-URL | Internes LAN-Ziel | Hinweis |
 | :--- | :--- | :--- | :--- |
 | **Moonraker + Webcam** | `https://u1.deinedomain.de` | `http://192.168.1.167:80` *(oder `:7125`)* | Leitet nginx `/` an das UI, `/server`, `/printer`, `/websocket` an Moonraker `:7125` und `/webcam/` an die Kamera weiter, genügt eine einzige URL inkl. CF-Snapshots. |
 | **Shelly-Steckdose** *(optional)* | `https://shelly-u1.deinedomain.de` | `http://192.168.1.245:80` | Ermöglicht Ein-/Ausschalten und Verbrauchsmessung von unterwegs. |
-| **KlipperControl Web** *(optional)* | `https://klipper.deinedomain.de` | `http://127.0.0.1:8080` | Macht das Server-Web-UI weltweit erreichbar; mit **Cloudflare Access** schützbar. |
+| **KlipperControl Web** *(optional)* | `https://klipper.deinedomain.de` | `http://127.0.0.1:8080` | Macht das Server-Web-UI im Browser erreichbar; mit **Cloudflare Access** (E-Mail/OTP) schützbar. |
 
 > **Hinweis zur Kamera über Cloudflare:** WebRTC scheitert im Internet häufig an NAT/Firewall ohne TURN-Server und MJPEG belastet den Tunnel. Im **CF**-Modus nutzt KlipperControl daher automatisch **CF Snapshot** (`/webcam/?action=snapshot` per HTTPS; Intervall in den *Einstellungen* anpassbar, Standard `600 ms`).
 
-### 2. CF im Druckerprofil einrichten
+### 2. `CF / Bearer Token` erstellen & verwenden (Schutz der öffentlichen URL)
+Gib deine öffentliche Moonraker-URL (`u1.deinedomain.de`) niemals ungeschützt frei. Im **CF**-Modus sendet KlipperControl bei jedem HTTPS- und WebSocket-Aufruf den Header **`Authorization: Bearer <token>`** (oder **`Authorization: Basic <base64>`**, wenn der eingetragene Wert mit `Basic ` beginnt).
+
+#### Schritt A: Starken Zufalls-Token erzeugen
+```bash
+# Linux / macOS / Git Bash
+openssl rand -hex 32
+```
+```powershell
+# Windows PowerShell
+-join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+```
+
+#### Schritt B: Token bei Cloudflare oder in Nginx prüfen
+- **Option 1: Cloudflare WAF Custom Rule *(ohne Änderung am Drucker)***
+  1. Öffne im Cloudflare-Dashboard deiner Domain **Security → WAF → Custom rules → Create rule**.
+  2. Trage folgenden Ausdruck ein (*Edit expression*):
+     ```text
+     (http.host eq "u1.deinedomain.de" and not any(http.request.headers["authorization"][*] eq "Bearer DEIN_ERZEUGTER_TOKEN"))
+     ```
+     *(Falls du auch eine Shelly-URL freigibst, ergänze entsprechend `or http.host eq "shelly-u1.deinedomain.de"`.)*
+  3. Wähle als Aktion **Block**.
+  > **Hinweis zu Cloudflare Access bei APIs:** Schalte vor `u1.deinedomain.de` keine interaktive *Cloudflare Access*-Loginseite (sie leitet API-/WebSocket-Anfragen auf ein HTML-Login um). Nutze *Cloudflare Access* für das Browser-Interface **KlipperControl Web** (`klipper.deinedomain.de`) und schütze die Drucker-API über die **WAF Custom Rule** mit `Bearer`-Token oder Nginx unten.
+
+- **Option 2: Direkt in Nginx auf dem Drucker *(oder LAN-Proxy)* prüfen**
+  ```nginx
+  # Zugriff nur mit gültigem Bearer-Token erlauben
+  if ($http_authorization != "Bearer DEIN_ERZEUGTER_TOKEN") {
+      return 401;
+  }
+  ```
+  *(Alternativ klassisches `auth_basic` in Nginx nutzen und in KlipperControl `Basic <base64(user:pass)>` eintragen.)*
+
+### 3. CF im Druckerprofil einrichten
 In den **Einstellungen** des Druckers konfigurieren:
 1. **Host / IP** & **Port** — lokale LAN-Adresse (z. B. `192.168.1.167`, Port `7125`).
 2. **Cloudflare / Remote URL** — z. B. `https://u1.deinedomain.de`.
-3. **CF / Bearer Token** *(optional)* — `Authorization: Bearer <token>`.
+3. **CF / Bearer Token** *(optional)* — erzeugten Token einfügen (ohne `Bearer `, wird automatisch vorangestellt; für Basic Auth `Basic <base64>` eingeben).
 4. **Shelly Cloudflare URL** *(optional)* — Remote-URL der Steckdose.
 5. **Automatisches Umschalten LAN / Cloudflare** — prüft alle 15 s die lokale Erreichbarkeit und wechselt automatisch zwischen **`LAN`** und **`CF`** (auch manuell in der oberen Leiste umschaltbar).
 

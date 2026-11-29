@@ -147,21 +147,70 @@ KlipperControl/
 
 KlipperControl podporuje bezpečný vzdálený přístup mimo domácí síť přes **Cloudflare Tunnel (`cloudflared`)** bez otevírání portů na routeru.
 
-### 1. Nastavení tunelu (`cloudflared`)
+### 1. Vytvoření tunelu a `cloudflared` tokenu
+1. V **Cloudflare Zero Trust** otevřete **Networks → Tunnels → Create a tunnel** a vyberte konektor **Cloudflared**.
+2. Pojmenujte tunel (např. `klipper-home`) a zkopírujte zobrazený **Tunnel Token** (nebo rovnou instalační příkaz pro Linux/Raspberry Pi/Docker):
+   ```bash
+   # Linux / Raspberry Pi (instalace jako systémová služba)
+   sudo cloudflared service install <TVUJ_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+   ```yaml
+   # Nebo v Docker Compose (např. na TrueNAS SCALE / NAS)
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       restart: unless-stopped
+       network_mode: host
+       command: tunnel --no-autoupdate run --token <TVUJ_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+3. V záložce **Public Hostnames** přidejte veřejné subdomény a nasměrujte je na lokální služby v LAN:
 
 | Služba | Příklad veřejné URL | Interní cíl v LAN | Poznámka |
 | :--- | :--- | :--- | :--- |
 | **Moonraker + Web kamera** | `https://u1.mojedomeny.cz` | `http://192.168.1.167:80` *(nebo `:7125`)* | Pokud nginx na tiskárně směruje `/` na UI, `/server`, `/printer`, `/websocket` na Moonraker `:7125` a `/webcam/` na kameru, stačí jedna URL pro vše včetně CF snapshotů. |
 | **Shelly zásuvka** *(volitelně)* | `https://shelly-u1.mojedomeny.cz` | `http://192.168.1.245:80` | Umožní zapnout/vypnout tiskárnu a číst spotřebu i mimo domov. |
-| **KlipperControl Web** *(volitelně)* | `https://klipper.mojedomeny.cz` | `http://127.0.0.1:8080` | Web UI přístupné odkudkoli; lze chránit pomocí **Cloudflare Access**. |
+| **KlipperControl Web** *(volitelně)* | `https://klipper.mojedomeny.cz` | `http://127.0.0.1:8080` | Web UI přístupné odkudkoli v prohlížeči; lze chránit pomocí **Cloudflare Access** (e-mail/OTP přihlášení). |
 
 > **Tip ke kameře přes Cloudflare:** WebRTC přes internet bez TURN serveru často neprojde přes NAT/firewall a MJPEG zatěžuje tunel. Proto při přepnutí profilu do režimu **CF** KlipperControl automaticky přejde na **CF Snapshot** (periodické stahování `/webcam/?action=snapshot` přes HTTPS; interval je nastavitelný v *Nastavení*, výchozí `600 ms`).
 
-### 2. Nastavení CF v profilu tiskárny
+### 2. Vytvoření a použití `CF / Bearer Token` (zabezpečení veřejné URL)
+Veřejnou URL Moonrakeru (`u1.mojedomeny.cz`) nenechávejte otevřenou světu bez ověření. KlipperControl při každém HTTPS / WebSocket požadavku v režimu **CF** posílá hlavičku **`Authorization: Bearer <token>`** (nebo **`Authorization: Basic <base64>`**, pokud token v aplikaci začíná slovem `Basic `).
+
+#### Krok A: Vygenerování silného náhodného tokenu
+```bash
+# Linux / macOS / Git Bash
+openssl rand -hex 32
+```
+```powershell
+# Windows PowerShell
+-join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+```
+
+#### Krok B: Ověření tokenu na Cloudflare nebo v Nginxu
+- **Varianta 1: Cloudflare WAF Custom Rule *(bez úprav v tiskárně)***
+  1. V Cloudflare Dashboardu pro svou doménu otevřete **Security → WAF → Custom rules → Create rule**.
+  2. Nastavte výraz (*Edit expression*):
+     ```text
+     (http.host eq "u1.mojedomeny.cz" and not any(http.request.headers["authorization"][*] eq "Bearer TVUJ_VYGENEROVANY_TOKEN"))
+     ```
+     *(Pokud používáte i vzdálenou Shelly zásuvku, přidejte obdobně `or http.host eq "shelly-u1.mojedomeny.cz"`.)*
+  3. Jako akci zvolte **Block**.
+  > **Pozor na Cloudflare Access u API:** Před API doménu `u1.mojedomeny.cz` nedávejte interaktivní přihlašovací obrazovku *Cloudflare Access* (přesměruje API/WebSocket požadavky na HTML login stránku). *Cloudflare Access* používejte pro webové rozhraní **KlipperControl Web** (`klipper.mojedomeny.cz`), zatímco pro API tiskárny použijte **WAF Custom Rule** s `Bearer` tokenem nebo Nginx níže.
+
+- **Varianta 2: Ověření přímo v Nginxu na tiskárně *(nebo LAN proxy)***
+  ```nginx
+  # Povolí přístup jen s platným Bearer tokenem (při přístupu přes CF tunel)
+  if ($http_authorization != "Bearer TVUJ_VYGENEROVANY_TOKEN") {
+      return 401;
+  }
+  ```
+  *(Alternativně lze použít klasické `auth_basic` a do pole v KlipperControl vložit `Basic <base64(uzivatel:heslo)>`.)*
+
+### 3. Nastavení CF v profilu tiskárny
 V záložce **Nastavení** u vybrané tiskárny vyplňte:
 1. **Host / IP** a **Port** — lokální adresa tiskárny v LAN (např. `192.168.1.167`, port `7125`).
 2. **Cloudflare / Remote URL** — např. `https://u1.mojedomeny.cz`.
-3. **CF / Bearer Token** *(volitelně)* — hlavička `Authorization: Bearer <token>`.
+3. **CF / Bearer Token** *(volitelně)* — vložte vygenerovaný token (bez prefixu `Bearer `, aplikace ho doplní automaticky; pro Basic Auth vložte `Basic <base64>`).
 4. **Shelly Cloudflare URL** *(volitelně)* — vzdálená adresa chytré zásuvky.
 5. **Automatické přepínání LAN / Cloudflare** — každých 15 s ověří dostupnost lokální `Host:Port` a podle toho automaticky přepne mezi **`LAN`** a **`CF`** (přepnout lze i ručně kliknutím na štítek v horní liště).
 

@@ -147,21 +147,70 @@ KlipperControl/
 
 KlipperControl prend en charge l'accès à distance sécurisé hors du réseau local via **Cloudflare Tunnel (`cloudflared`)** sans ouvrir de ports sur le routeur.
 
-### 1. Configuration du tunnel (`cloudflared`)
+### 1. Création du tunnel et du jeton `cloudflared`
+1. Dans **Cloudflare Zero Trust**, ouvrez **Networks → Tunnels → Create a tunnel** et sélectionnez **Cloudflared**.
+2. Nommez le tunnel (ex. `klipper-home`) et copiez le **Tunnel Token** généré (ou la commande d'installation Linux/Raspberry Pi/Docker) :
+   ```bash
+   # Linux / Raspberry Pi (installer en tant que service système)
+   sudo cloudflared service install <VOTRE_JETON_TUNNEL_CLOUDFLARED>
+   ```
+   ```yaml
+   # Ou via Docker Compose (ex. sur TrueNAS SCALE / NAS)
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       restart: unless-stopped
+       network_mode: host
+       command: tunnel --no-autoupdate run --token <VOTRE_JETON_TUNNEL_CLOUDFLARED>
+   ```
+3. Sous **Public Hostnames**, associez vos sous-domaines publics aux adresses locales LAN :
 
 | Service | Exemple d'URL publique | Cible interne LAN | Notes |
 | :--- | :--- | :--- | :--- |
 | **Moonraker + Caméra** | `https://u1.mondomaine.fr` | `http://192.168.1.167:80` *(ou `:7125`)* | Si nginx redirige `/` vers l'UI, `/server`, `/printer`, `/websocket` vers Moonraker `:7125` et `/webcam/` vers la caméra, une seule URL suffit pour tout, y compris les snapshots CF. |
 | **Prise Shelly** *(optionnel)* | `https://shelly-u1.mondomaine.fr` | `http://192.168.1.245:80` | Permet d'allumer/éteindre l'imprimante et de lire la consommation à distance. |
-| **KlipperControl Web** *(optionnel)* | `https://klipper.mondomaine.fr` | `http://127.0.0.1:8080` | Expose la Web UI partout ; peut être protégée par **Cloudflare Access**. |
+| **KlipperControl Web** *(optionnel)* | `https://klipper.mondomaine.fr` | `http://127.0.0.1:8080` | Expose la Web UI dans un navigateur ; peut être protégée par **Cloudflare Access** (email/OTP). |
 
 > **Astuce caméra via Cloudflare :** WebRTC sur internet échoue souvent derrière un NAT/pare-feu sans serveur TURN et le MJPEG sature les tunnels. En mode **CF**, KlipperControl bascule automatiquement vers **CF Snapshot** (téléchargement périodique de `/webcam/?action=snapshot` en HTTPS ; intervalle réglable dans *Paramètres*, `600 ms` par défaut).
 
-### 2. Paramètres CF du profil d'imprimante
+### 2. Créer et utiliser `CF / Bearer Token` (sécuriser l'URL publique)
+Ne laissez pas l'URL publique Moonraker (`u1.mondomaine.fr`) accessible sans authentification. En mode **CF**, KlipperControl ajoute l'en-tête **`Authorization: Bearer <token>`** à chaque requête HTTPS et WebSocket (ou **`Authorization: Basic <base64>`** si la valeur commence par `Basic `).
+
+#### Étape A : Générer un jeton aléatoire robuste
+```bash
+# Linux / macOS / Git Bash
+openssl rand -hex 32
+```
+```powershell
+# Windows PowerShell
+-join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+```
+
+#### Étape B : Vérifier le jeton sur Cloudflare ou dans Nginx
+- **Option 1 : Règle personnalisée Cloudflare WAF *(sans modifier l'imprimante)***
+  1. Dans le tableau de bord Cloudflare de votre domaine, ouvrez **Security → WAF → Custom rules → Create rule**.
+  2. Saisissez l'expression (*Edit expression*) :
+     ```text
+     (http.host eq "u1.mondomaine.fr" and not any(http.request.headers["authorization"][*] eq "Bearer VOTRE_JETON_GENERE"))
+     ```
+     *(Si vous exposez aussi une prise Shelly, ajoutez `or http.host eq "shelly-u1.mondomaine.fr"`.)*
+  3. Choisissez l'action **Block**.
+  > **Remarque sur Cloudflare Access pour l'API :** Ne placez pas d'écran de connexion interactif *Cloudflare Access* devant `u1.mondomaine.fr` (il redirige les appels API/WebSocket vers une page HTML de connexion). Réservez *Cloudflare Access* à l'interface web **KlipperControl Web** (`klipper.mondomaine.fr`) et protégez l'API imprimante via une **WAF Custom Rule** (`Bearer`) ou Nginx ci-dessous.
+
+- **Option 2 : Vérifier directement dans Nginx sur l'imprimante *(ou proxy LAN)***
+  ```nginx
+  # Autorise uniquement les requêtes contenant le bon jeton Bearer
+  if ($http_authorization != "Bearer VOTRE_JETON_GENERE") {
+      return 401;
+  }
+  ```
+  *(Sinon, utilisez `auth_basic` dans Nginx et saisissez `Basic <base64(utilisateur:motdepasse)>` dans KlipperControl.)*
+
+### 3. Paramètres CF du profil d'imprimante
 Dans les **Paramètres** de votre imprimante, renseignez :
 1. **Host / IP** & **Port** — adresse locale LAN (ex. `192.168.1.167`, port `7125`).
 2. **Cloudflare / Remote URL** — ex. `https://u1.mondomaine.fr`.
-3. **CF / Bearer Token** *(optionnel)* — envoyé via l'en-tête `Authorization: Bearer <token>`.
+3. **CF / Bearer Token** *(optionnel)* — collez le jeton généré (sans `Bearer `, il est ajouté automatiquement ; pour Basic Auth saisissez `Basic <base64>`).
 4. **Shelly Cloudflare URL** *(optionnel)* — URL distante de la prise connectée.
 5. **Bascule auto LAN / Cloudflare** — vérifie la joignabilité de `Host:Port` toutes les 15 s et bascule automatiquement entre **`LAN`** et **`CF`** (bascule manuelle possible depuis la barre supérieure).
 

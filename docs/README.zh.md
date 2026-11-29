@@ -147,21 +147,70 @@ KlipperControl/
 
 KlipperControl 支持通过 **Cloudflare Tunnel (`cloudflared`)** 在外网安全远程访问，无需在路由器上开放端口。
 
-### 1. 隧道配置 (`cloudflared`)
+### 1. 创建隧道与 `cloudflared` Token
+1. 在 **Cloudflare Zero Trust** 中打开 **Networks → Tunnels → Create a tunnel**，选择 **Cloudflared** 连接器。
+2. 为隧道命名（例如 `klipper-home`），并复制生成的 **Tunnel Token**（或 Linux/Raspberry Pi/Docker 安装命令）：
+   ```bash
+   # Linux / Raspberry Pi（作为系统服务安装）
+   sudo cloudflared service install <YOUR_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+   ```yaml
+   # 或通过 Docker Compose 运行（例如在 TrueNAS SCALE / NAS 上）
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       restart: unless-stopped
+       network_mode: host
+       command: tunnel --no-autoupdate run --token <YOUR_CLOUDFLARED_TUNNEL_TOKEN>
+   ```
+3. 在 **Public Hostnames** 中添加公网子域名并映射到局域网内的目标服务：
 
 | 服务 | 公网 URL 示例 | 内网 LAN 目标 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Moonraker + 摄像头** | `https://u1.yourdomain.com` | `http://192.168.1.167:80` *(或 `:7125`)* | 若 nginx 将 `/` 指向界面，`/server`、`/printer`、`/websocket` 指向 Moonraker `:7125`，`/webcam/` 指向摄像头，则一个域名即可完成包括 CF 快照在内的所有访问。 |
 | **Shelly 智能插座** *(可选)* | `https://shelly-u1.yourdomain.com` | `http://192.168.1.245:80` | 支持在外部网络远程开关电源与读取功耗。 |
-| **KlipperControl Web** *(可选)* | `https://klipper.yourdomain.com` | `http://127.0.0.1:8080` | 随时随地访问服务端 Web UI；可配合 **Cloudflare Access** 增加访问鉴权。 |
+| **KlipperControl Web** *(可选)* | `https://klipper.yourdomain.com` | `http://127.0.0.1:8080` | 随时随地通过浏览器访问 Web UI；可配合 **Cloudflare Access**（邮箱/OTP 登录）保护。 |
 
 > **Cloudflare 摄像头提示：** 在无 TURN 服务器的情况下，公网 WebRTC 常因 NAT/防火墙受阻，而 MJPEG 流容易占满隧道带宽。切换至 **CF** 模式时，KlipperControl 会自动切为 **CF Snapshot**（通过 HTTPS 定时轮询 `/webcam/?action=snapshot`，间隔可在*设置*中调整，默认 `600 ms`）。
 
-### 2. 打印机配置中的 CF 参数
+### 2. 创建并使用 `CF / Bearer Token`（保护公网接口）
+切勿将 Moonraker 公网地址（`u1.yourdomain.com`）无鉴权直接暴露在互联网上。在 **CF** 模式下，KlipperControl 会在每次 HTTPS 与 WebSocket 请求中自动附带请求头 **`Authorization: Bearer <token>`**（若填写内容以 `Basic ` 开头，则按 **`Authorization: Basic <base64>`** 原样发送）。
+
+#### 步骤 A：生成高强度随机 Token
+```bash
+# Linux / macOS / Git Bash
+openssl rand -hex 32
+```
+```powershell
+# Windows PowerShell
+-join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+```
+
+#### 步骤 B：在 Cloudflare 或 Nginx 中校验 Token
+- **方案一：Cloudflare WAF 自定义规则 *(无需修改打印机配置)***
+  1. 在 Cloudflare 控制台选择你的域名，进入 **Security → WAF → Custom rules → Create rule**。
+  2. 填写表达式（*Edit expression*）：
+     ```text
+     (http.host eq "u1.yourdomain.com" and not any(http.request.headers["authorization"][*] eq "Bearer YOUR_GENERATED_TOKEN"))
+     ```
+     *（如果同时暴露了 Shelly 域名，可追加 `or http.host eq "shelly-u1.yourdomain.com"`。）*
+  3. 动作选择 **Block**。
+  > **关于 Cloudflare Access 的注意事项：** 不要在 API 域名 `u1.yourdomain.com` 前开启交互式 *Cloudflare Access* 登录页（它会把 API/WebSocket 请求重定向到 HTML 登录页）。*Cloudflare Access* 适合用于浏览器访问的 **KlipperControl Web**（`klipper.yourdomain.com`），而打印机 API 推荐使用 **WAF Custom Rule** 的 `Bearer` Token 或下方的 Nginx 校验。
+
+- **方案二：在打印机的 Nginx *(或局域网反向代理)* 中直接校验**
+  ```nginx
+  # 仅允许携带有效 Bearer Token 的请求访问
+  if ($http_authorization != "Bearer YOUR_GENERATED_TOKEN") {
+      return 401;
+  }
+  ```
+  *（或者在 Nginx 中配置 `auth_basic`，并在 KlipperControl 中填入 `Basic <base64(用户名:密码)>`。）*
+
+### 3. 打印机配置中的 CF 参数
 在对应打印机的**设置**中填写：
 1. **Host / IP** 与 **端口** — 局域网地址（例如 `192.168.1.167`，端口 `7125`）。
 2. **Cloudflare / Remote URL** — 例如 `https://u1.yourdomain.com`。
-3. **CF / Bearer Token** *(可选)* — 以 `Authorization: Bearer <token>` 请求头发送。
+3. **CF / Bearer Token** *(可选)* — 粘贴生成的 Token（无需填写 `Bearer ` 前缀，应用会自动补全；若使用 Basic Auth 请填写 `Basic <base64>`）。
 4. **Shelly Cloudflare URL** *(可选)* — 智能插座的远程地址。
 5. **自动切换 LAN / Cloudflare** — 每 15 秒探测本地 `Host:Port` 可达性，自动在 **`LAN`** 与 **`CF`** 之间切换（也可点击顶部栏状态徽章手动切换）。
 
