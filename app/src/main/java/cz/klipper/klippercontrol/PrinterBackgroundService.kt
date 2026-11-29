@@ -28,6 +28,14 @@ object PrinterSession {
     val autoPowerOff: StateFlow<Boolean> = _autoPowerOff.asStateFlow()
 
     @Volatile
+    var isCarActive: Boolean = false
+        private set
+
+    fun setCarActive(active: Boolean) {
+        isCarActive = active
+    }
+
+    @Volatile
     var currentProfileId: String = ""
         private set
 

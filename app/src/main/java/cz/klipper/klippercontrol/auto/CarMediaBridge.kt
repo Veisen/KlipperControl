@@ -91,13 +91,9 @@ object CarMediaBridge {
 
     fun syncFromPrefs(context: Context) {
         val appCtx = context.applicationContext
-        val enabled = isEnabled(appCtx)
-        setServiceComponentEnabled(appCtx, enabled)
-        if (enabled) {
-            ensureSession(appCtx)
-        } else {
-            releaseSession()
-        }
+        // Hudební MediaBrowserService zůstává vypnutá, aby Android Auto používalo plnou aplikaci.
+        setServiceComponentEnabled(appCtx, false)
+        releaseSession()
     }
 
     private fun setServiceComponentEnabled(context: Context, enabled: Boolean) {

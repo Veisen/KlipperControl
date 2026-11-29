@@ -325,6 +325,7 @@ class KlipperWebBackend {
                 put("profiles", JSONArray().apply {
                     cfg.profiles.forEach { put(it.toJsonObject()) }
                 })
+                put("dashboardCards", WebConfigStore.dashboardCardsToJsonArray(cfg.dashboardCards))
             })
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
             put("printer", moonraker.state.value.toJsonObject())
@@ -687,6 +688,10 @@ fun main(args: Array<String>) {
                     }
                     if (o.has("autoSwitchLanCf")) {
                         cfg = cfg.copy(autoSwitchLanCf = o.optBoolean("autoSwitchLanCf", cfg.autoSwitchLanCf))
+                    }
+                    if (o.has("dashboardCards") || o.has("dashboard_cards")) {
+                        val arr = o.optJSONArray("dashboardCards") ?: o.optJSONArray("dashboard_cards")
+                        cfg = cfg.copy(dashboardCards = WebConfigStore.parseDashboardCardsJsonArray(arr))
                     }
                     o.optJSONObject("energySettings")?.let { e ->
                         WebEnergyTracker.saveSettings(

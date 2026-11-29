@@ -66,6 +66,12 @@ import java.util.Locale
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 data class PrinterProfile(
     val id: String,
@@ -273,11 +279,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun U1ControlApp(
     sharedUri: Uri? = null,
-    onClearSharedUri: () -> Unit = {}
+    onClearSharedUri: () -> Unit = {},
+    externalTabRequest: Int? = null,
+    onExternalTabHandled: () -> Unit = {},
+    carContentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
     val config = LocalConfiguration.current
-    val isWide = config.screenWidthDp >= 600 || config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isCarSurface = LocalIsCarSurface.current
+    val isWide = isCarSurface || config.screenWidthDp >= 600 || config.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val prefs = remember { context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE) }
     val moonraker = PrinterSession.moonraker
@@ -312,7 +322,17 @@ fun U1ControlApp(
         mutableStateOf(AppLanguage.entries.firstOrNull { it.code == saved } ?: AppLanguage.AUTO)
     }
 
+    var dashboardCards by remember {
+        mutableStateOf(SettingsBackup.loadDashboardCards(context))
+    }
+
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(externalTabRequest) {
+        if (externalTabRequest != null) {
+            selectedTab = externalTabRequest
+            onExternalTabHandled()
+        }
+    }
     val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
 
     DisposableEffect(Unit) {
@@ -435,9 +455,9 @@ fun U1ControlApp(
     }
 
     val currentRunInBackground by rememberUpdatedState(runInBackground)
-    DisposableEffect(Unit) {
+    DisposableEffect(isCarSurface) {
         onDispose {
-            if (!currentRunInBackground) {
+            if (!currentRunInBackground && !isCarSurface && !PrinterSession.isCarActive) {
                 moonraker.disconnect()
                 powerController.stop()
             }
@@ -471,6 +491,7 @@ fun U1ControlApp(
                     profiles = profiles,
                     activeProfile = activeProfile,
                     isWide = isWide,
+                    dashboardCards = dashboardCards,
                     onToggleAutoPowerOff = { enabled ->
                         PrinterSession.setAutoPowerOff(enabled)
                         if (enabled && !runInBackground) {
@@ -511,6 +532,12 @@ fun U1ControlApp(
                     onToggleAutoSwitchLanCf = { enabled ->
                         autoSwitchLanCf = enabled
                         prefs.edit { putBoolean("auto_switch_lan_cf", enabled) }
+                    },
+                    dashboardCards = dashboardCards,
+                    onDashboardCardsChange = { nextCards ->
+                        val normalized = normalizeDashboardCards(nextCards)
+                        dashboardCards = normalized
+                        SettingsBackup.saveDashboardCards(context, normalized)
                     },
                     connected = state.connected,
                     statusText = state.statusText,
@@ -568,6 +595,11 @@ fun U1ControlApp(
                         backup.runInBackground?.let { runInBackground = it }
                         backup.snapshotIntervalMs?.let { snapshotIntervalMs = it }
                         backup.autoSwitchLanCf?.let { autoSwitchLanCf = it }
+                        backup.dashboardCards?.let { importedCards ->
+                            val normalized = normalizeDashboardCards(importedCards)
+                            dashboardCards = normalized
+                            SettingsBackup.saveDashboardCards(context, normalized)
+                        }
 
                         saveProfiles(context, backup.profiles, backup.activeProfileId)
                         saveMqttConfig(context, backup.mqttConfig)
@@ -681,17 +713,88 @@ fun U1ControlApp(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (isWide) Modifier.safeDrawingPadding() else Modifier.padding(padding))
+                    .then(
+                        when {
+                            isCarSurface -> Modifier.padding(carContentPadding)
+                            isWide -> Modifier.safeDrawingPadding()
+                            else -> Modifier.padding(padding)
+                        }
+                    )
             ) {
                 if (isWide) {
-                    NavigationRail {
-                        navItems.forEach { (idx, icon, label) ->
-                            NavigationRailItem(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx },
-                                icon = { Icon(icon, contentDescription = null) },
-                                label = { Text(label) }
-                            )
+                    if (isCarSurface) {
+                        Surface(
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.width(64.dp).fillMaxHeight()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 4.dp, horizontal = 3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                navItems.forEach { (idx, icon, label) ->
+                                    val selected = selectedTab == idx
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                                else Color.Transparent
+                                            )
+                                            .clickable { selectedTab = idx }
+                                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = label,
+                                            fontSize = 9.sp,
+                                            lineHeight = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        NavigationRail {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                navItems.forEach { (idx, icon, label) ->
+                                    NavigationRailItem(
+                                        selected = selectedTab == idx,
+                                        onClick = { selectedTab = idx },
+                                        icon = { Icon(icon, contentDescription = null) },
+                                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -728,7 +831,7 @@ fun U1ControlApp(
                 }
             }
 
-            AlertDialog(
+            AppAlertDialog(
                 onDismissRequest = { if (!uploading) onClearSharedUri() },
                 title = { Text("${s.uploadToPrinterTitle} ${activeProfile.name}") },
                 text = {
@@ -766,6 +869,7 @@ fun PrinterTab(
     snapshotIntervalMs: Long,
     activeProfile: PrinterProfile,
     isWide: Boolean,
+    dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
     onToggleAutoPowerOff: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
     onToggleRemote: () -> Unit
@@ -804,9 +908,11 @@ fun PrinterTab(
         .coerceIn(0, (effectiveCams.size - 1).coerceAtLeast(0))
     val detectedCam = effectiveCams.getOrNull(safeCamIndex)
 
-    val defaultCamMode = remember(detectedCam, activeProfile.useRemote) {
+    val isCarSurface = LocalIsCarSurface.current
+    val defaultCamMode = remember(detectedCam, activeProfile.useRemote, isCarSurface) {
         when {
             detectedCam?.isRemoteScreen == true -> AndroidCamMode.REMOTE_SCREEN
+            isCarSurface -> AndroidCamMode.SNAPSHOT
             activeProfile.useRemote -> AndroidCamMode.SNAPSHOT
             detectedCam?.isWebRtc == true -> AndroidCamMode.WEBRTC
             else -> AndroidCamMode.MJPEG
@@ -840,11 +946,28 @@ fun PrinterTab(
     var showKlipperErrorDialog by remember { mutableStateOf(false) }
     var showPidDialog by remember { mutableStateOf(false) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(activeProfile.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
         onDispose {
             webrtcClient?.release()
             webrtcClient = null
         }
+    }
+    DisposableEffect(lifecycleOwner, webrtcClient, activeCamMode, effectiveCamUrl, effectiveWebRtcMode) {
+        val observer = LifecycleEventObserver { _, event ->
+            val client = webrtcClient ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_STOP -> client.stop()
+                Lifecycle.Event.ON_START -> {
+                    if (activeCamMode == AndroidCamMode.WEBRTC && !showFullscreenCam && effectiveCamUrl.isNotBlank()) {
+                        client.start(effectiveCamUrl, effectiveWebRtcMode)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val effectiveSnapshotUrl = detectedCam?.snapshotUrl?.ifBlank {
@@ -888,10 +1011,14 @@ fun PrinterTab(
         movableContentOf {
             if (hasCameraContent || effectiveCams.isNotEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(if (isCarSurface) 6.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isCarSurface) 5.dp else 8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (isCarSurface) Modifier.heightIn(max = 185.dp) else Modifier)
                                 .aspectRatio(16f / 9f)
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center
@@ -1041,112 +1168,171 @@ fun PrinterTab(
         }
     }
 
+    val profileMenuOverlay: @Composable () -> Unit = {
+        if (!isCarSurface) {
+            DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
+                profiles.forEach { p ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    p.name,
+                                    fontWeight = if (p.id == activeProfile.id) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                        },
+                        trailingIcon = {
+                            if (p.id == activeProfile.id) {
+                                Icon(Icons.Default.Check, contentDescription = null)
+                            }
+                        },
+                        onClick = {
+                            showProfileMenu = false
+                            onSelectProfile(p)
+                        }
+                    )
+                }
+            }
+        } else if (showProfileMenu) {
+            AppAlertDialog(
+                onDismissRequest = { showProfileMenu = false },
+                title = { Text(s.fleetButton) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        profiles.forEach { p ->
+                            val selected = p.id == activeProfile.id
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showProfileMenu = false
+                                        onSelectProfile(p)
+                                    },
+                                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            p.name,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                        Text(
+                                            "${p.host}:${p.port}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.Gray
+                                        )
+                                    }
+                                    if (selected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showProfileMenu = false }) { Text(s.close) }
+                }
+            )
+        }
+    }
+
+    val klippyErrorBanner: @Composable () -> Unit = {
+        val kState = state.klippyState.lowercase()
+        if (state.connected && kState.isNotBlank() && kState != "ready") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showKlipperErrorDialog = true },
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Klipper: ${state.klippyState.uppercase()}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        if (state.klippyMessage.isNotBlank()) {
+                            Text(
+                                text = state.klippyMessage.lineSequence().firstOrNull().orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TextButton(onClick = { moonraker.firmwareRestart() }) {
+                        Text(s.fwRestart, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
     val headerRow: @Composable () -> Unit = {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-            Box {
-                FilledTonalButton(
-                    onClick = { showProfileMenu = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(activeProfile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                }
-                DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
-                    profiles.forEach { p ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        p.name,
-                                        fontWeight = if (p.id == activeProfile.id) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                    Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                                }
-                            },
-                            trailingIcon = {
-                                if (p.id == activeProfile.id) {
-                                    Icon(Icons.Default.Check, contentDescription = null)
-                                }
-                            },
-                            onClick = {
-                                showProfileMenu = false
-                                onSelectProfile(p)
-                            }
-                        )
-                    }
-                }
-            }
-
-            Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Box {
+                    FilledTonalButton(
+                        onClick = { showProfileMenu = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            activeProfile.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    profileMenuOverlay()
+                }
                 if (activeProfile.remoteUrl.isNotBlank()) {
                     FilterChip(
                         selected = activeProfile.useRemote,
                         onClick = onToggleRemote,
-                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN") }
+                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) }
                     )
                 }
                 AssistChip(
                     onClick = { showFleetDialog = true },
-                    label = { Text("${s.fleetButton} (${profiles.size})") }
+                    label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) }
                 )
                 AssistChip(
                     onClick = {},
-                    label = { Text(if (state.connected) s.online else s.offline) }
+                    label = { Text(if (state.connected) s.online else s.offline, maxLines = 1, softWrap = false) }
                 )
             }
-                val kState = state.klippyState.lowercase()
-                if (state.connected && kState.isNotBlank() && kState != "ready") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showKlipperErrorDialog = true },
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Klipper: ${state.klippyState.uppercase()}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                if (state.klippyMessage.isNotBlank()) {
-                                    Text(
-                                        text = state.klippyMessage.lineSequence().firstOrNull().orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            TextButton(onClick = { moonraker.firmwareRestart() }) {
-                                Text(s.fwRestart, color = MaterialTheme.colorScheme.onErrorContainer)
-                            }
-                        }
-                    }
-                }
-            }
+            klippyErrorBanner()
         }
     }
 
@@ -1320,22 +1506,23 @@ fun PrinterTab(
         }
     }
 
-    val tempsAndHeadsSection: @Composable () -> Unit = {
+    val headsAndBedCards: @Composable () -> Unit = {
         val isMultiTool = state.toolheads.size > 1
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TemperatureChartCard(state)
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(s.printHeadsHint, style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { moonraker.cooldownAll() }) {
-                    Text(s.cooldownAll)
+                Text(s.printHeadsHint, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(
+                    onClick = { moonraker.cooldownAll() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(s.cooldownAll, maxLines = 1)
                 }
             }
 
@@ -1362,8 +1549,8 @@ fun PrinterTab(
                             border = if (isActive && isMultiTool) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.padding(if (isCarSurface) 8.dp else 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1385,6 +1572,7 @@ fun PrinterTab(
                                             text = if (isActive && isMultiTool) "${tool.label} ★ ${slotInfo.material}" else "${tool.label} ${slotInfo.material}",
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = if (isActive && isMultiTool) MaterialTheme.colorScheme.primary else Color.Unspecified
                                         )
                                     }
@@ -1392,15 +1580,16 @@ fun PrinterTab(
                                         OutlinedButton(
                                             onClick = { moonraker.selectToolhead(tool.index) },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            modifier = Modifier.height(28.dp)
+                                            modifier = Modifier.height(26.dp)
                                         ) {
-                                            Text(s.select, style = MaterialTheme.typography.labelSmall)
+                                            Text(s.select, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                         }
                                     }
                                 }
                                 Text(
                                     String.format(Locale.US, "%.1f °C / %.0f °C", tool.temp, tool.target),
-                                    style = MaterialTheme.typography.titleMedium
+                                    style = if (isCarSurface) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -1419,44 +1608,307 @@ fun PrinterTab(
                     }
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(if (isCarSurface) 10.dp else 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(s.bedHint, style = MaterialTheme.typography.titleSmall)
+                    Text(s.bedHint, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         String.format(Locale.US, "%.1f °C / %.0f °C", state.bedTemp, state.bedTarget),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = if (isCarSurface) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
+        }
+    }
 
-            SensorsAndFansSection(state, moonraker)
+    val compactCarPrintCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.printState,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${(state.progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (state.filename.isNotEmpty()) {
+                    Text(
+                        text = state.filename.substringAfterLast("/"),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!state.currentObject.isNullOrBlank()) {
+                    Text(
+                        text = "${s.currentObject}: ${state.currentObject}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { state.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { moonraker.pausePrint() },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) { Text(s.pause, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    Button(
+                        onClick = { moonraker.resumePrint() },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) { Text(s.resume, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    OutlinedButton(
+                        onClick = { moonraker.cancelPrint() },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) { Text(s.cancel, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showExcludeDialog = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) {
+                        val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
+                        Text("${s.excludeBtn}$countText", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = { moonraker.emergencyStop() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(0.7f).height(34.dp)
+                    ) { Text("STOP", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    val carHeaderBar: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box {
+                    FilledTonalButton(
+                        onClick = { showProfileMenu = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (state.connected) Color(0xFF34D399) else Color(0xFFEF4444))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            activeProfile.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    profileMenuOverlay()
+                }
+                if (activeProfile.remoteUrl.isNotBlank()) {
+                    FilterChip(
+                        selected = activeProfile.useRemote,
+                        onClick = onToggleRemote,
+                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.height(34.dp)
+                    )
+                }
+                AssistChip(
+                    onClick = { showFleetDialog = true },
+                    label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.height(34.dp)
+                )
+                if (powerState.configured) {
+                    FilterChip(
+                        selected = powerState.isOn,
+                        enabled = powerState.online,
+                        onClick = {
+                            val turnOn = !powerState.isOn
+                            if (!turnOn && state.printState == "printing") showPowerOffConfirm = true
+                            else powerController.setPower(turnOn)
+                        },
+                        label = {
+                            Text(
+                                text = if (powerState.online) String.format(Locale.US, "%.0f W", powerState.powerW) else "OFF",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.height(34.dp)
+                    )
+                }
+            }
+            klippyErrorBanner()
+        }
+    }
+
+    @Composable
+    fun renderDashboardCard(cardId: String, compactPrint: Boolean) {
+        when (cardId) {
+            DashboardCardIds.CAMERA -> cameraCard()
+            DashboardCardIds.PRINT_STATUS -> if (compactPrint) compactCarPrintCard() else printStatusCard()
+            DashboardCardIds.HEADS_BED -> headsAndBedCards()
+            DashboardCardIds.POWER -> powerCard()
+            DashboardCardIds.TEMP_CHART -> TemperatureChartCard(state)
+            DashboardCardIds.TUNING -> PrintStatsAndTuningCard(state, moonraker)
+            DashboardCardIds.SENSORS -> SensorsAndFansSection(state, moonraker)
+            DashboardCardIds.QUICK_ACTIONS -> quickActionsCard()
+        }
+    }
+
+    val visibleCardIds = remember(dashboardCards, hasCameraContent, effectiveCams.size, powerState.configured, state.sensors.size) {
+        normalizeDashboardCards(dashboardCards)
+            .filter { it.enabled }
+            .map { it.id }
+            .filter { id ->
+                when (id) {
+                    DashboardCardIds.CAMERA -> hasCameraContent || effectiveCams.isNotEmpty()
+                    DashboardCardIds.POWER -> powerState.configured
+                    DashboardCardIds.SENSORS -> state.sensors.isNotEmpty()
+                    DashboardCardIds.CONSOLE -> false
+                    else -> true
+                }
+            }
+    }
+
+    val (leftCards, rightCards) = remember(visibleCardIds, isCarSurface, state.toolheads.size, state.sensors.size) {
+        splitDashboardCardsIntoColumns(visibleCardIds) { id ->
+            estimateDashboardCardHeight(
+                cardId = id,
+                compactPrint = isCarSurface,
+                toolheadCount = state.toolheads.size,
+                sensorCount = state.sensors.size
+            )
         }
     }
 
     if (isWide) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        if (isCarSurface) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            var contentWidth by remember { mutableStateOf(600.dp) }
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size ->
+                        contentWidth = with(density) { size.width.toDp() }
+                    }
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                carHeaderBar()
+
+                if (contentWidth >= 500.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            leftCards.forEach { cardId ->
+                                key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rightCards.forEach { cardId ->
+                                key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
+                            }
+                        }
+                    }
+                } else if (contentWidth >= 330.dp) {
+                    if (visibleCardIds.size >= 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                key(visibleCardIds[0]) { renderDashboardCard(visibleCardIds[0], compactPrint = true) }
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                key(visibleCardIds[1]) { renderDashboardCard(visibleCardIds[1], compactPrint = true) }
+                            }
+                        }
+                        visibleCardIds.drop(2).forEach { cardId ->
+                            key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
+                        }
+                    } else {
+                        visibleCardIds.forEach { cardId ->
+                            key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
+                        }
+                    }
+                } else {
+                    visibleCardIds.forEach { cardId ->
+                        key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 headerRow()
-                powerCard()
-                cameraCard()
-                printStatusCard()
-                PrintStatsAndTuningCard(state, moonraker)
-                quickActionsCard()
-            }
-            Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                tempsAndHeadsSection()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        leftCards.forEach { cardId ->
+                            key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        rightCards.forEach { cardId ->
+                            key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
+                        }
+                    }
+                }
             }
         }
     } else {
@@ -1468,18 +1920,15 @@ fun PrinterTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             headerRow()
-            powerCard()
-            cameraCard()
-            tempsAndHeadsSection()
-            printStatusCard()
-            PrintStatsAndTuningCard(state, moonraker)
-            quickActionsCard()
+            visibleCardIds.forEach { cardId ->
+                key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
+            }
         }
     }
 
     tempDialogTarget?.let { (title, currentTarget, onConfirm) ->
         var input by remember(title) { mutableStateOf(currentTarget.toString()) }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { tempDialogTarget = null },
             title = { Text(title) },
             text = {
@@ -1560,7 +2009,7 @@ fun PrinterTab(
     }
 
     if (showPowerOffConfirm) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showPowerOffConfirm = false },
             title = { Text(s.printingPowerWarningTitle) },
             text = { Text(s.printingPowerWarningText) },
@@ -1574,7 +2023,7 @@ fun PrinterTab(
         )
     }
     if (showKlipperErrorDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showKlipperErrorDialog = false },
             title = { Text("Klipper: ${state.klippyState.uppercase()}") },
             text = {
@@ -1611,7 +2060,7 @@ fun PrinterTab(
             mutableStateOf(if (selectedHeater == "heater_bed") "60" else "210")
         }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showPidDialog = false },
             title = { Text(s.pidTuningTitle) },
             text = {
@@ -1808,6 +2257,19 @@ fun ExtendedFwTab(
     }
 }
 
+private fun androidDashboardCardLabel(id: String, s: AppStrings): String = when (id) {
+    DashboardCardIds.CAMERA -> s.cardCamera
+    DashboardCardIds.PRINT_STATUS -> s.cardPrintStatus
+    DashboardCardIds.HEADS_BED -> s.cardHeadsBed
+    DashboardCardIds.POWER -> s.cardPower
+    DashboardCardIds.TEMP_CHART -> s.cardTempChart
+    DashboardCardIds.TUNING -> s.cardTuning
+    DashboardCardIds.SENSORS -> s.cardSensors
+    DashboardCardIds.QUICK_ACTIONS -> s.cardQuickActions
+    DashboardCardIds.CONSOLE -> s.cardConsole
+    else -> id
+}
+
 @Composable
 fun SettingsTab(
     profiles: List<PrinterProfile>,
@@ -1817,6 +2279,8 @@ fun SettingsTab(
     runInBackground: Boolean,
     autoSwitchLanCf: Boolean,
     onToggleAutoSwitchLanCf: (Boolean) -> Unit,
+    dashboardCards: List<DashboardCardConfig>,
+    onDashboardCardsChange: (List<DashboardCardConfig>) -> Unit,
     snapshotIntervalMs: Long,
     onSnapshotIntervalChange: (Long) -> Unit,
     connected: Boolean,
@@ -1853,7 +2317,8 @@ fun SettingsTab(
                     language = selectedLang,
                     runInBackground = runInBackground,
                     snapshotIntervalMs = snapshotIntervalMs,
-                    autoSwitchLanCf = autoSwitchLanCf
+                    autoSwitchLanCf = autoSwitchLanCf,
+                    dashboardCards = dashboardCards
                 )
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
@@ -2146,56 +2611,16 @@ fun SettingsTab(
 
                 HorizontalDivider()
 
-                var aaCoolwalkEnabled by remember(activeProfile.id, selectedLang) {
-                    mutableStateOf(cz.klipper.klippercontrol.auto.CarMediaBridge.isEnabled(context))
-                }
-                var aaCoolwalkCamEnabled by remember(activeProfile.id, selectedLang) {
-                    mutableStateOf(cz.klipper.klippercontrol.auto.CarMediaBridge.isCameraSnapshotEnabled(context))
-                }
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Android Auto: Coolwalk karta", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Zobrazí průběh tisku v mediálním okně vedle navigace (vyžaduje Neznámé zdroje v AA)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = aaCoolwalkEnabled,
-                        onCheckedChange = { enabled ->
-                            aaCoolwalkEnabled = enabled
-                            cz.klipper.klippercontrol.auto.CarMediaBridge.setEnabled(context, enabled)
-                        }
+                    Text("Android Auto: Plná aplikace", fontWeight = FontWeight.Bold)
+                    Text(
+                        "KlipperControl vykresluje na displeji auta kompletní rozhraní aplikace i za jízdy (vyžaduje Neznámé zdroje v AA a instalaci přes KingInstaller / adb -i com.android.vending).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-
-                if (aaCoolwalkEnabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Coolwalk: Snapshot z kamery", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Obnovuje JPEG snímek kamery každých 5 s místo kruhového ukazatele %",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = aaCoolwalkCamEnabled,
-                            onCheckedChange = { enabled ->
-                                aaCoolwalkCamEnabled = enabled
-                                cz.klipper.klippercontrol.auto.CarMediaBridge.setCameraSnapshotEnabled(context, enabled)
-                            }
-                        )
-                    }
                 }
 
                 HorizontalDivider()
@@ -2298,24 +2723,148 @@ fun SettingsTab(
         }
     }
 
-    if (isWide) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    val dashboardLayoutCard: @Composable () -> Unit = {
+        val allCards = remember(dashboardCards) { normalizeDashboardCards(dashboardCards) }
+        val androidIndices = remember(allCards) {
+            allCards.indices.filter { allCards[it].id != DashboardCardIds.CONSOLE }
+        }
+        Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                printersCard()
-                mqttCard()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        s.dashboardLayoutTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onDashboardCardsChange(defaultDashboardCards()) }) {
+                        Text(s.resetDefault)
+                    }
+                }
+                Text(
+                    s.dashboardLayoutDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    androidIndices.forEachIndexed { visiblePos, fullIdx ->
+                        val card = allCards[fullIdx]
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    enabled = visiblePos > 0,
+                                    onClick = {
+                                        val mutable = allCards.toMutableList()
+                                        val prevIdx = androidIndices[visiblePos - 1]
+                                        val tmp = mutable[prevIdx]
+                                        mutable[prevIdx] = mutable[fullIdx]
+                                        mutable[fullIdx] = tmp
+                                        onDashboardCardsChange(mutable)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
+                                }
+                                IconButton(
+                                    enabled = visiblePos < androidIndices.lastIndex,
+                                    onClick = {
+                                        val mutable = allCards.toMutableList()
+                                        val nextIdx = androidIndices[visiblePos + 1]
+                                        val tmp = mutable[nextIdx]
+                                        mutable[nextIdx] = mutable[fullIdx]
+                                        mutable[fullIdx] = tmp
+                                        onDashboardCardsChange(mutable)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                                }
+                                Text(
+                                    text = androidDashboardCardLabel(card.id, s),
+                                    modifier = Modifier.weight(1f),
+                                    fontWeight = if (card.enabled) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (card.enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Switch(
+                                    checked = card.enabled,
+                                    onCheckedChange = { enabled ->
+                                        val updated = allCards.map { if (it.id == card.id) it.copy(enabled = enabled) else it }
+                                        onDashboardCardsChange(updated)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    if (isWide) {
+        if (LocalIsCarSurface.current) {
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp)
             ) {
-                printerSystemCard()
-                appAndLanguageCard()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        printersCard()
+                        mqttCard()
+                        dashboardLayoutCard()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        printerSystemCard()
+                        appAndLanguageCard()
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    printersCard()
+                    mqttCard()
+                    dashboardLayoutCard()
+                }
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    printerSystemCard()
+                    appAndLanguageCard()
+                }
             }
         }
     } else {
@@ -2328,6 +2877,7 @@ fun SettingsTab(
         ) {
             printersCard()
             mqttCard()
+            dashboardLayoutCard()
             printerSystemCard()
             appAndLanguageCard()
         }
@@ -2347,7 +2897,7 @@ fun SettingsTab(
         var editRemoteToken by remember(prof.id) { mutableStateOf(prof.remoteToken) }
         var editShellyRemoteUrl by remember(prof.id) { mutableStateOf(prof.shellyRemoteUrl) }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { editingProfile = null },
             title = { Text(prof.name.ifBlank { s.newPrinter }) },
             text = {
@@ -2511,7 +3061,7 @@ fun SettingsTab(
         var maxWattsInput by remember { mutableStateOf(energySettings.maxWattsAlert.toInt().toString()) }
         var currencyInput by remember { mutableStateOf(energySettings.currency) }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showEnergyDialog = false },
             title = { Text(s.energyPriceTitle) },
             text = {
@@ -2588,6 +3138,29 @@ fun SettingsTab(
     }
 }
 
+private val sharedSnapshotOkHttpClient: okhttp3.OkHttpClient by lazy {
+    okhttp3.OkHttpClient.Builder()
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+}
+
+private fun decodeScaledBitmap(bytes: ByteArray, maxWidth: Int = 960): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    if (bounds.outWidth > maxWidth) {
+        while ((bounds.outWidth / sample) > maxWidth) {
+            sample *= 2
+        }
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+    }
+    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
 @Composable
 fun SnapshotCameraView(
     snapshotUrl: String,
@@ -2597,48 +3170,44 @@ fun SnapshotCameraView(
     onStatus: (String) -> Unit
 ) {
     val s = LocalStrings.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var bitmap by remember(snapshotUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
-    LaunchedEffect(snapshotUrl, remoteToken, intervalMs) {
+    LaunchedEffect(snapshotUrl, remoteToken, intervalMs, lifecycleOwner) {
         val cleanToken = remoteToken.trim()
-        val client = okhttp3.OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                if (cleanToken.isNotBlank()) {
-                    val value = if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
-                        cleanToken
-                    } else {
-                        "Bearer $cleanToken"
-                    }
-                    chain.proceed(req.newBuilder().header("Authorization", value).build())
-                } else {
-                    chain.proceed(req)
-                }
+        val authValue = if (cleanToken.isNotBlank()) {
+            if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
+                cleanToken
+            } else {
+                "Bearer $cleanToken"
             }
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        } else {
+            ""
+        }
 
-        while (isActive) {
-            try {
-                val bmp = withContext(Dispatchers.IO) {
-                    val req = okhttp3.Request.Builder()
-                        .url("$snapshotUrl?t=${System.currentTimeMillis()}")
-                        .header("Cache-Control", "no-cache")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
-                        val bytes = resp.body?.bytes() ?: throw Exception(s.emptyResponse)
-                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            ?: throw Exception(s.invalidJpeg)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                try {
+                    val bmp = withContext(Dispatchers.IO) {
+                        val reqBuilder = okhttp3.Request.Builder()
+                            .url("$snapshotUrl?t=${System.currentTimeMillis()}")
+                            .header("Cache-Control", "no-cache")
+                        if (authValue.isNotBlank()) {
+                            reqBuilder.header("Authorization", authValue)
+                        }
+                        sharedSnapshotOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
+                            val bytes = resp.body?.bytes() ?: throw Exception(s.emptyResponse)
+                            decodeScaledBitmap(bytes) ?: throw Exception(s.invalidJpeg)
+                        }
                     }
+                    bitmap = bmp
+                    onStatus(s.snapshotOk)
+                } catch (e: Exception) {
+                    onStatus("${s.snapshotError}: ${e.message}")
                 }
-                bitmap = bmp
-                onStatus(s.snapshotOk)
-            } catch (e: Exception) {
-                onStatus("${s.snapshotError}: ${e.message}")
+                kotlinx.coroutines.delay(intervalMs)
             }
-            kotlinx.coroutines.delay(intervalMs)
         }
     }
 
@@ -2684,7 +3253,7 @@ fun FullscreenSnapshotDialog(
         }
     }
 
-    Dialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -2941,7 +3510,7 @@ fun FullscreenRemoteScreenDialog(
         }
     }
 
-    Dialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

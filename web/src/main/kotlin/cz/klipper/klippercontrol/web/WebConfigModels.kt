@@ -98,13 +98,63 @@ data class PrinterProfile(
     }
 }
 
+data class DashboardCardConfig(
+    val id: String,
+    val enabled: Boolean = true
+)
+
+object DashboardCardIds {
+    const val CAMERA = "camera"
+    const val PRINT_STATUS = "print_status"
+    const val HEADS_BED = "heads_bed"
+    const val POWER = "power"
+    const val TEMP_CHART = "temp_chart"
+    const val TUNING = "tuning"
+    const val SENSORS = "sensors"
+    const val QUICK_ACTIONS = "quick_actions"
+    const val CONSOLE = "console"
+
+    val ALL_ORDERED = listOf(
+        CAMERA,
+        PRINT_STATUS,
+        HEADS_BED,
+        POWER,
+        TEMP_CHART,
+        TUNING,
+        SENSORS,
+        QUICK_ACTIONS,
+        CONSOLE
+    )
+}
+
+fun defaultDashboardCards(): List<DashboardCardConfig> =
+    DashboardCardIds.ALL_ORDERED.map { DashboardCardConfig(it, enabled = true) }
+
+fun normalizeDashboardCards(raw: List<DashboardCardConfig>?): List<DashboardCardConfig> {
+    val validIds = DashboardCardIds.ALL_ORDERED.toSet()
+    val seen = HashSet<String>()
+    val result = mutableListOf<DashboardCardConfig>()
+    raw?.forEach { item ->
+        if (item.id in validIds && seen.add(item.id)) {
+            result.add(item)
+        }
+    }
+    DashboardCardIds.ALL_ORDERED.forEach { id ->
+        if (seen.add(id)) {
+            result.add(DashboardCardConfig(id, enabled = true))
+        }
+    }
+    return result
+}
+
 data class WebConfig(
     val profiles: List<PrinterProfile> = emptyList(),
     val activeProfileId: String = "",
     val mqttConfig: MqttConfig = MqttConfig(),
     val language: AppLanguage = AppLanguage.AUTO,
     val snapshotIntervalMs: Long = 600L,
-    val autoSwitchLanCf: Boolean = true
+    val autoSwitchLanCf: Boolean = true,
+    val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards()
 )
 
 data class FilamentSlotInfo(
@@ -428,6 +478,29 @@ object WebEnergyTracker {
 object WebConfigStore {
     private fun configFile() = File(WebDataPaths.dataDir(), "config.json")
 
+    fun dashboardCardsToJsonArray(cards: List<DashboardCardConfig>): JSONArray = JSONArray().apply {
+        normalizeDashboardCards(cards).forEach { c ->
+            put(JSONObject().apply {
+                put("id", c.id)
+                put("enabled", c.enabled)
+            })
+        }
+    }
+
+    fun parseDashboardCardsJsonArray(arr: JSONArray?): List<DashboardCardConfig> {
+        if (arr == null) return defaultDashboardCards()
+        val parsed = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                if (id.isNotBlank()) {
+                    add(DashboardCardConfig(id = id, enabled = o.optBoolean("enabled", true)))
+                }
+            }
+        }
+        return normalizeDashboardCards(parsed)
+    }
+
     @Synchronized
     fun load(): WebConfig {
         val f = configFile()
@@ -484,6 +557,7 @@ object WebConfigStore {
                 put("max_watts_alert", energySettings.maxWattsAlert)
             })
             put("energy_records", energyRecordsArr)
+            put("dashboard_cards", dashboardCardsToJsonArray(cfg.dashboardCards))
         }
         return root.toString(2)
     }
@@ -581,13 +655,20 @@ object WebConfigStore {
             }
         }
 
+        val dashboardCards = if (root.has("dashboard_cards")) {
+            parseDashboardCardsJsonArray(root.optJSONArray("dashboard_cards"))
+        } else {
+            defaultDashboardCards()
+        }
+
         WebConfig(
             profiles = profiles,
             activeProfileId = activeId,
             mqttConfig = mqtt,
             language = lang,
             snapshotIntervalMs = snapMs,
-            autoSwitchLanCf = autoLanCf
+            autoSwitchLanCf = autoLanCf,
+            dashboardCards = dashboardCards
         )
     }
 }

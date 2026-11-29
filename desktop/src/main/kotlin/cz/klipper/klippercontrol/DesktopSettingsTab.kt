@@ -19,6 +19,19 @@ import java.awt.Frame
 import java.io.File
 import java.util.Locale
 
+internal fun dashboardCardLabel(id: String, s: AppStrings): String = when (id) {
+    DashboardCardIds.CAMERA -> s.cardCamera
+    DashboardCardIds.PRINT_STATUS -> s.cardPrintStatus
+    DashboardCardIds.HEADS_BED -> s.cardHeadsBed
+    DashboardCardIds.POWER -> s.cardPower
+    DashboardCardIds.TEMP_CHART -> s.cardTempChart
+    DashboardCardIds.TUNING -> s.cardTuning
+    DashboardCardIds.SENSORS -> s.cardSensors
+    DashboardCardIds.QUICK_ACTIONS -> s.cardQuickActions
+    DashboardCardIds.CONSOLE -> s.cardConsole
+    else -> id
+}
+
 @Composable
 fun DesktopSettingsTab(
     config: DesktopConfig,
@@ -289,6 +302,85 @@ fun DesktopSettingsTab(
         }
     }
 
+    val dashboardLayoutCard: @Composable () -> Unit = {
+        val cards = remember(config.dashboardCards) { normalizeDashboardCards(config.dashboardCards) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.dashboardLayoutTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { onUpdateConfig(config.copy(dashboardCards = defaultDashboardCards())) }) {
+                        Text(s.resetDefault)
+                    }
+                }
+                Text(
+                    s.dashboardLayoutDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cards.forEachIndexed { idx, card ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    enabled = idx > 0,
+                                    onClick = {
+                                        val mutable = cards.toMutableList()
+                                        val tmp = mutable[idx - 1]
+                                        mutable[idx - 1] = mutable[idx]
+                                        mutable[idx] = tmp
+                                        onUpdateConfig(config.copy(dashboardCards = mutable))
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
+                                }
+                                IconButton(
+                                    enabled = idx < cards.lastIndex,
+                                    onClick = {
+                                        val mutable = cards.toMutableList()
+                                        val tmp = mutable[idx + 1]
+                                        mutable[idx + 1] = mutable[idx]
+                                        mutable[idx] = tmp
+                                        onUpdateConfig(config.copy(dashboardCards = mutable))
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                                }
+                                Text(
+                                    text = dashboardCardLabel(card.id, s),
+                                    modifier = Modifier.weight(1f),
+                                    fontWeight = if (card.enabled) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (card.enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Switch(
+                                    checked = card.enabled,
+                                    onCheckedChange = { enabled ->
+                                        val updated = cards.map { if (it.id == card.id) it.copy(enabled = enabled) else it }
+                                        onUpdateConfig(config.copy(dashboardCards = updated))
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Row(
         modifier = modifier.fillMaxSize().padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -299,6 +391,7 @@ fun DesktopSettingsTab(
         ) {
             printersCard()
             mqttCard()
+            dashboardLayoutCard()
         }
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),

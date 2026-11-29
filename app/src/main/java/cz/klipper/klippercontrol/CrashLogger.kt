@@ -72,7 +72,7 @@ fun CrashReportDialog() {
     var crashText by remember { mutableStateOf(CrashLogger.read(context)) }
 
     crashText?.let { report ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { crashText = null },
             title = { Text("Poslední pád aplikace") },
             text = {

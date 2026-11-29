@@ -96,15 +96,18 @@ compose.desktop {
             windows {
                 menuGroup = "KlipperControl"
                 shortcut = true
+                iconFile.set(project.file("src/main/resources/icon.ico"))
             }
             macOS {
                 bundleID = "cz.klipper.klippercontrol"
                 dockName = "KlipperControl"
+                iconFile.set(project.file("src/main/resources/icon.icns"))
             }
             linux {
                 packageName = "klippercontrol"
                 menuGroup = "Utility"
                 shortcut = true
+                iconFile.set(project.file("src/main/resources/icon.png"))
             }
         }
     }

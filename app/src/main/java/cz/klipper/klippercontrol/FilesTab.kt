@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -280,10 +281,11 @@ fun FilesTab(
         PrintEnergyTracker.calculateAutoAvgWatts(profileId, measuredRecords)
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    val filesHeader: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         // Horní lišta: Kořenové složky
         Row(
             modifier = Modifier
@@ -559,13 +561,11 @@ fun FilesTab(
         statusMessage?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
+        }
+    }
 
-        if (currentRoot == "history") {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(filteredHistory, key = { it.jobId }) { job ->
+    val historyItems: LazyListScope.() -> Unit = {
+        items(filteredHistory, key = { it.jobId }) { job ->
                     val (kwh, isShelly) = PrintEnergyTracker.resolveEnergyKwh(
                         profileId = profileId,
                         job = job,
@@ -626,13 +626,10 @@ fun FilesTab(
                         }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(foldersInDir, key = { "dir_$it" }) { folderName ->
+    }
+
+    val fileBrowserItems: LazyListScope.() -> Unit = {
+        items(foldersInDir, key = { "dir_$it" }) { folderName ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -828,6 +825,29 @@ fun FilesTab(
                         }
                     }
                 }
+    }
+
+    if (LocalIsCarSurface.current) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item(key = "car_files_header") {
+                filesHeader()
+            }
+            if (currentRoot == "history") historyItems() else fileBrowserItems()
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            filesHeader()
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (currentRoot == "history") historyItems() else fileBrowserItems()
             }
         }
     }
@@ -839,7 +859,7 @@ fun FilesTab(
         var maxWattsInput by remember { mutableStateOf(energySettings.maxWattsAlert.toInt().toString()) }
         var currencyInput by remember { mutableStateOf(energySettings.currency) }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showEnergyDialog = false },
             title = { Text(s.energyPriceTitle) },
             text = {
@@ -918,7 +938,7 @@ fun FilesTab(
     // Dialog pro hromadné smazání
     if (confirmBulkDelete) {
         val count = selectedPaths.size
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmBulkDelete = false },
             title = { Text("${s.deleteFileTitle} ($count)") },
             text = { Text("${s.deleteFileConfirm}\n\n\${s.filesCountLabel}: $count") },
@@ -959,7 +979,7 @@ fun FilesTab(
         val initialTarget = if (isSingle) moveTargetFiles.first().path else currentDir
         var destInput by remember(moveTargetFiles) { mutableStateOf(initialTarget) }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { moveTargetFiles = emptyList() },
             title = { Text(if (isSingle) s.moveRenameTitle else "${s.moveMultipleTitle} (${moveTargetFiles.size})") },
             text = {
@@ -1007,7 +1027,7 @@ fun FilesTab(
     }
 
     playingVideoFile?.let { (title, file) ->
-        Dialog(
+        AppDialog(
             onDismissRequest = { playingVideoFile = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
@@ -1049,7 +1069,7 @@ fun FilesTab(
     }
 
     viewingImage?.let { (title, bmp) ->
-        Dialog(
+        AppDialog(
             onDismissRequest = { viewingImage = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
@@ -1089,7 +1109,7 @@ fun FilesTab(
     }
 
     confirmPrintFile?.let { file ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmPrintFile = null },
             title = { Text(s.startPrintTitle) },
             text = { Text(file.path) },
@@ -1107,7 +1127,7 @@ fun FilesTab(
     }
 
     confirmDeleteFile?.let { file ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmDeleteFile = null },
             title = { Text(s.deleteFileTitle) },
             text = { Text("${s.deleteFileConfirm}\n\n'${file.path}'") },
@@ -1132,7 +1152,7 @@ fun FilesTab(
         var textContent by remember(path) { mutableStateOf(initialText) }
         var saving by remember { mutableStateOf(false) }
 
-        Dialog(
+        AppDialog(
             onDismissRequest = { if (!saving) editingFile = null },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,

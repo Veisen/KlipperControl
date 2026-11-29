@@ -10,6 +10,7 @@ import org.webrtc.*
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class WebRtcMode {
@@ -22,9 +23,23 @@ class WebRtcClient(
     private val renderer: SurfaceViewRenderer,
     private val onStatus: (String) -> Unit
 ) {
+    companion object {
+        private val webrtcInitialized = AtomicBoolean(false)
+
+        private fun ensureWebRtcInitialized(appContext: Context) {
+            if (webrtcInitialized.compareAndSet(false, true)) {
+                PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(appContext)
+                        .createInitializationOptions()
+                )
+            }
+        }
+    }
+
     private val eglBase: EglBase = EglBase.create()
     private val factory: PeerConnectionFactory
     private var peerConnection: PeerConnection? = null
+    private var activeVideoTrack: VideoTrack? = null
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
@@ -41,10 +56,7 @@ class WebRtcClient(
     private var reconnectFuture: ScheduledFuture<*>? = null
 
     init {
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
-                .createInitializationOptions()
-        )
+        ensureWebRtcInitialized(context.applicationContext)
         factory = PeerConnectionFactory.builder()
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
@@ -55,19 +67,29 @@ class WebRtcClient(
         renderer.setEnableHardwareScaler(true)
     }
 
+    private fun postSerial(task: () -> Unit) {
+        if (!scheduler.isShutdown) {
+            runCatching { scheduler.execute(task) }
+        }
+    }
+
     fun start(url: String, mode: WebRtcMode) {
         if (released) return
         manuallyStopped = false
         lastUrl = url
         lastMode = mode
-        connectInternal(url, mode)
+        val token = sessionCounter.incrementAndGet()
+        postSerial {
+            if (!released && !manuallyStopped && token == sessionCounter.get()) {
+                connectInternal(url, mode, token)
+            }
+        }
     }
 
-    private fun connectInternal(url: String, mode: WebRtcMode) {
-        if (released || manuallyStopped) return
+    private fun connectInternal(url: String, mode: WebRtcMode, token: Int) {
+        if (released || manuallyStopped || token != sessionCounter.get()) return
 
         cancelReconnect()
-        val token = sessionCounter.incrementAndGet()
         closePeerConnection()
         onStatus("WebRTC: připojuji...")
 
@@ -75,44 +97,52 @@ class WebRtcClient(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
 
-        val pc = factory.createPeerConnection(config, object : PeerConnection.Observer {
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                if (released || manuallyStopped || token != sessionCounter.get()) return
-                val stateName = state?.name ?: "UNKNOWN"
-                onStatus("WebRTC: $stateName")
+        val pc = runCatching {
+            factory.createPeerConnection(config, object : PeerConnection.Observer {
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    if (released || manuallyStopped || token != sessionCounter.get()) return
+                    val stateName = state?.name ?: "UNKNOWN"
+                    onStatus("WebRTC: $stateName")
 
-                when (state) {
-                    PeerConnection.IceConnectionState.CONNECTED,
-                    PeerConnection.IceConnectionState.COMPLETED -> cancelReconnect()
+                    when (state) {
+                        PeerConnection.IceConnectionState.CONNECTED,
+                        PeerConnection.IceConnectionState.COMPLETED -> cancelReconnect()
 
-                    PeerConnection.IceConnectionState.FAILED,
-                    PeerConnection.IceConnectionState.DISCONNECTED,
-                    PeerConnection.IceConnectionState.CLOSED -> {
-                        scheduleReconnect(token, "WebRTC: $stateName (obnovuji...)")
+                        PeerConnection.IceConnectionState.FAILED,
+                        PeerConnection.IceConnectionState.DISCONNECTED,
+                        PeerConnection.IceConnectionState.CLOSED -> {
+                            scheduleReconnect(token, "WebRTC: $stateName (obnovuji...)")
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
                 }
-            }
 
-            override fun onTrack(transceiver: RtpTransceiver?) {
-                if (released || token != sessionCounter.get()) return
-                val track = transceiver?.receiver?.track()
-                if (track is VideoTrack) {
-                    track.addSink(renderer)
+                override fun onTrack(transceiver: RtpTransceiver?) {
+                    if (released || token != sessionCounter.get()) return
+                    val track = transceiver?.receiver?.track()
+                    if (track is VideoTrack) {
+                        postSerial {
+                            if (!released && token == sessionCounter.get()) {
+                                runCatching { activeVideoTrack?.removeSink(renderer) }
+                                activeVideoTrack = track
+                                runCatching { track.addSink(renderer) }
+                            }
+                        }
+                    }
                 }
-            }
 
-            override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
-            override fun onIceConnectionReceivingChange(p0: Boolean) {}
-            override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
-            override fun onIceCandidate(p0: IceCandidate?) {}
-            override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
-            override fun onAddStream(p0: MediaStream?) {}
-            override fun onRemoveStream(p0: MediaStream?) {}
-            override fun onDataChannel(p0: DataChannel?) {}
-            override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(p0: RtpReceiver?, p1: Array<out MediaStream>?) {}
-        }) ?: run {
+                override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
+                override fun onIceConnectionReceivingChange(p0: Boolean) {}
+                override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
+                override fun onIceCandidate(p0: IceCandidate?) {}
+                override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
+                override fun onAddStream(p0: MediaStream?) {}
+                override fun onRemoveStream(p0: MediaStream?) {}
+                override fun onDataChannel(p0: DataChannel?) {}
+                override fun onRenegotiationNeeded() {}
+                override fun onAddTrack(p0: RtpReceiver?, p1: Array<out MediaStream>?) {}
+            })
+        }.getOrNull() ?: run {
             scheduleReconnect(token, "WebRTC: chyba PeerConnection (obnovuji...)")
             return
         }
@@ -125,8 +155,8 @@ class WebRtcClient(
     }
 
     private fun startCameraStreamer(pc: PeerConnection, url: String, token: Int) {
-        scheduler.execute {
-            if (released || manuallyStopped || token != sessionCounter.get()) return@execute
+        postSerial {
+            if (released || manuallyStopped || token != sessionCounter.get()) return@postSerial
             try {
                 val reqBody = JSONObject().put("type", "request").toString()
                     .toRequestBody("application/json".toMediaType())
@@ -136,12 +166,12 @@ class WebRtcClient(
                     resp.body?.string() ?: throw Exception("Prázdná odpověď")
                 }
 
-                if (released || manuallyStopped || token != sessionCounter.get()) return@execute
+                if (released || manuallyStopped || token != sessionCounter.get()) return@postSerial
 
                 val offerJson = JSONObject(respStr)
                 if (!offerJson.has("sdp")) {
                     scheduleReconnect(token, "Bez SDP ($url): ${respStr.take(160)}")
-                    return@execute
+                    return@postSerial
                 }
                 val sessionId = offerJson.opt("id")
                 val offerSdp = SessionDescription(
@@ -157,8 +187,8 @@ class WebRtcClient(
                                 if (released || manuallyStopped || token != sessionCounter.get()) return
                                 pc.setLocalDescription(object : SimpleSdpObserver() {
                                     override fun onSetSuccess() {
-                                        scheduler.execute {
-                                            if (released || manuallyStopped || token != sessionCounter.get()) return@execute
+                                        postSerial {
+                                            if (released || manuallyStopped || token != sessionCounter.get()) return@postSerial
                                             try {
                                                 val ansJson = JSONObject().apply {
                                                     put("type", "answer")
@@ -210,8 +240,8 @@ class WebRtcClient(
                 if (released || manuallyStopped || token != sessionCounter.get()) return
                 pc.setLocalDescription(object : SimpleSdpObserver() {
                     override fun onSetSuccess() {
-                        scheduler.execute {
-                            if (released || manuallyStopped || token != sessionCounter.get()) return@execute
+                        postSerial {
+                            if (released || manuallyStopped || token != sessionCounter.get()) return@postSerial
                             try {
                                 val req = Request.Builder()
                                     .url(url)
@@ -221,7 +251,7 @@ class WebRtcClient(
                                     if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
                                     resp.body?.string() ?: throw Exception("Prázdný SDP answer")
                                 }
-                                if (released || manuallyStopped || token != sessionCounter.get()) return@execute
+                                if (released || manuallyStopped || token != sessionCounter.get()) return@postSerial
                                 pc.setRemoteDescription(
                                     object : SimpleSdpObserver() {
                                         override fun onSetFailure(error: String?) {
@@ -250,19 +280,21 @@ class WebRtcClient(
 
     @Synchronized
     private fun scheduleReconnect(token: Int, reason: String) {
-        if (released || manuallyStopped || token != sessionCounter.get()) return
+        if (released || manuallyStopped || token != sessionCounter.get() || scheduler.isShutdown) return
         onStatus(reason)
         if (reconnectFuture?.isDone == false) return
 
-        reconnectFuture = scheduler.schedule({
-            if (!released && !manuallyStopped && token == sessionCounter.get()) {
-                val u = lastUrl
-                val m = lastMode
-                if (!u.isNullOrBlank() && m != null) {
-                    connectInternal(u, m)
+        reconnectFuture = runCatching {
+            scheduler.schedule({
+                if (!released && !manuallyStopped && token == sessionCounter.get()) {
+                    val u = lastUrl
+                    val m = lastMode
+                    if (!u.isNullOrBlank() && m != null) {
+                        connectInternal(u, m, token)
+                    }
                 }
-            }
-        }, 3, TimeUnit.SECONDS)
+            }, 3, TimeUnit.SECONDS)
+        }.getOrNull()
     }
 
     @Synchronized
@@ -272,25 +304,38 @@ class WebRtcClient(
     }
 
     private fun closePeerConnection() {
-        peerConnection?.close()
-        peerConnection?.dispose()
+        runCatching { activeVideoTrack?.removeSink(renderer) }
+        activeVideoTrack = null
+        val pc = peerConnection
         peerConnection = null
+        if (pc != null) {
+            runCatching { pc.close() }
+            runCatching { pc.dispose() }
+        }
     }
 
     fun stop() {
         manuallyStopped = true
         sessionCounter.incrementAndGet()
         cancelReconnect()
-        closePeerConnection()
+        postSerial {
+            closePeerConnection()
+        }
     }
 
     fun release() {
+        if (released) return
         released = true
-        stop()
-        renderer.release()
-        factory.dispose()
-        eglBase.release()
-        scheduler.shutdownNow()
+        manuallyStopped = true
+        sessionCounter.incrementAndGet()
+        cancelReconnect()
+        postSerial {
+            closePeerConnection()
+            runCatching { renderer.release() }
+            runCatching { factory.dispose() }
+            runCatching { eglBase.release() }
+            scheduler.shutdown()
+        }
     }
 }
 

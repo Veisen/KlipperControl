@@ -1,4 +1,4 @@
-const CACHE_NAME = 'klippercontrol-shell-v4';
+const CACHE_NAME = 'klippercontrol-shell-v5';
 const SHELL_ASSETS = ['/', '/index.html', '/styles.css', '/i18n.js', '/app.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

@@ -248,7 +248,20 @@ data class AppStrings(
     val restartKlipper: String,
     val fwRestart: String,
     val rebootPrinter: String,
-    val languageLabel: String
+    val languageLabel: String,
+    // Rozložení karet na hlavní obrazovce Tiskárna
+    val dashboardLayoutTitle: String,
+    val dashboardLayoutDesc: String,
+    val resetDefault: String,
+    val cardCamera: String,
+    val cardPrintStatus: String,
+    val cardHeadsBed: String,
+    val cardPower: String,
+    val cardTempChart: String,
+    val cardTuning: String,
+    val cardSensors: String,
+    val cardQuickActions: String,
+    val cardConsole: String
 )
 
 private val StringsCS = AppStrings(
@@ -351,7 +364,19 @@ private val StringsCS = AppStrings(
     moonrakerPort = "Moonraker port (obvykle 7125)", webrtcUrl = "WebRTC URL kamery",
     saveAndConnect = "Uložit a připojit", saveAndReconnect = "Uložit a znovu připojit",
     printerSystem = "Systém tiskárny", restartKlipper = "Restart Klipper", fwRestart = "FW Restart",
-    rebootPrinter = "Reboot tiskárny", languageLabel = "Jazyk aplikace"
+    rebootPrinter = "Reboot tiskárny", languageLabel = "Jazyk aplikace",
+    dashboardLayoutTitle = "Rozložení karty Tiskárna",
+    dashboardLayoutDesc = "Změňte pořadí karet nebo vypněte ty, které nechcete zobrazovat.",
+    resetDefault = "Výchozí",
+    cardCamera = "Kamera",
+    cardPrintStatus = "Průběh tisku",
+    cardHeadsBed = "Hlavy a podložka",
+    cardPower = "Napájení a Auto-OFF",
+    cardTempChart = "Graf teplot",
+    cardTuning = "Live Tuning a statistiky",
+    cardSensors = "Další teploty a senzory",
+    cardQuickActions = "Rychlé akce a kalibrace",
+    cardConsole = "Konzole G-code"
 )
 
 private val StringsEN = AppStrings(
@@ -454,7 +479,19 @@ private val StringsEN = AppStrings(
     moonrakerPort = "Moonraker port (default 7125)", webrtcUrl = "WebRTC camera URL",
     saveAndConnect = "Save & connect", saveAndReconnect = "Save & reconnect",
     printerSystem = "Printer system", restartKlipper = "Restart Klipper", fwRestart = "FW Restart",
-    rebootPrinter = "Reboot printer", languageLabel = "App language"
+    rebootPrinter = "Reboot printer", languageLabel = "App language",
+    dashboardLayoutTitle = "Printer dashboard layout",
+    dashboardLayoutDesc = "Reorder cards or hide the ones you don't need.",
+    resetDefault = "Reset",
+    cardCamera = "Camera",
+    cardPrintStatus = "Print progress",
+    cardHeadsBed = "Print heads & Bed",
+    cardPower = "Power & Auto-OFF",
+    cardTempChart = "Temperature chart",
+    cardTuning = "Live Tuning & Stats",
+    cardSensors = "Extra sensors",
+    cardQuickActions = "Quick actions & Calibration",
+    cardConsole = "G-code Console"
 )
 
 private val StringsDE = AppStrings(
@@ -557,7 +594,19 @@ private val StringsDE = AppStrings(
     moonrakerPort = "Moonraker Port (Standard 7125)", webrtcUrl = "WebRTC Kamera-URL",
     saveAndConnect = "Speichern & verbinden", saveAndReconnect = "Speichern & neu verbinden",
     printerSystem = "Druckersystem", restartKlipper = "Klipper Neustart", fwRestart = "FW Neustart",
-    rebootPrinter = "Drucker neustarten", languageLabel = "App-Sprache"
+    rebootPrinter = "Drucker neustarten", languageLabel = "App-Sprache",
+    dashboardLayoutTitle = "Drucker-Dashboard-Layout",
+    dashboardLayoutDesc = "Karten neu anordnen oder unerwünschte ausblenden.",
+    resetDefault = "Standard",
+    cardCamera = "Kamera",
+    cardPrintStatus = "Druckfortschritt",
+    cardHeadsBed = "Druckköpfe & Bett",
+    cardPower = "Strom & Auto-OFF",
+    cardTempChart = "Temperaturverlauf",
+    cardTuning = "Live-Tuning & Statistik",
+    cardSensors = "Weitere Sensoren",
+    cardQuickActions = "Schnellaktionen & Kalibrierung",
+    cardConsole = "G-Code-Konsole"
 )
 
 private val StringsPL = AppStrings(
@@ -660,7 +709,19 @@ private val StringsPL = AppStrings(
     moonrakerPort = "Port Moonraker (domyślnie 7125)", webrtcUrl = "URL kamery WebRTC",
     saveAndConnect = "Zapisz i połącz", saveAndReconnect = "Zapisz i połącz ponownie",
     printerSystem = "System drukarki", restartKlipper = "Restart Klipper", fwRestart = "Restart FW",
-    rebootPrinter = "Restart drukarki", languageLabel = "Język aplikacji"
+    rebootPrinter = "Restart drukarki", languageLabel = "Język aplikacji",
+    dashboardLayoutTitle = "Układ ekranu Drukarka",
+    dashboardLayoutDesc = "Zmień kolejność kart lub ukryj niepotrzebne.",
+    resetDefault = "Domyślne",
+    cardCamera = "Kamera",
+    cardPrintStatus = "Postęp druku",
+    cardHeadsBed = "Głowice i stół",
+    cardPower = "Zasilanie i Auto-OFF",
+    cardTempChart = "Wykres temperatur",
+    cardTuning = "Live Tuning i statystyki",
+    cardSensors = "Dodatkowe czujniki",
+    cardQuickActions = "Szybkie akcje i kalibracja",
+    cardConsole = "Konsola G-code"
 )
 
 private val StringsES = AppStrings(
@@ -763,7 +824,19 @@ private val StringsES = AppStrings(
     moonrakerPort = "Puerto Moonraker (7125)", webrtcUrl = "URL cámara WebRTC",
     saveAndConnect = "Guardar y conectar", saveAndReconnect = "Guardar y reconectar",
     printerSystem = "Sistema", restartKlipper = "Reiniciar Klipper", fwRestart = "Reiniciar FW",
-    rebootPrinter = "Reiniciar impresora", languageLabel = "Idioma"
+    rebootPrinter = "Reiniciar impresora", languageLabel = "Idioma",
+    dashboardLayoutTitle = "Diseño de pantalla Impresora",
+    dashboardLayoutDesc = "Reordena las tarjetas u oculta las que no necesites.",
+    resetDefault = "Restablecer",
+    cardCamera = "Cámara",
+    cardPrintStatus = "Progreso de impresión",
+    cardHeadsBed = "Cabezales y cama",
+    cardPower = "Energía y Auto-OFF",
+    cardTempChart = "Gráfico de temperaturas",
+    cardTuning = "Ajuste en vivo y estadísticas",
+    cardSensors = "Sensores adicionales",
+    cardQuickActions = "Acciones rápidas y calibración",
+    cardConsole = "Consola G-code"
 )
 
 private val StringsFR = AppStrings(
@@ -866,7 +939,19 @@ private val StringsFR = AppStrings(
     moonrakerPort = "Port Moonraker (7125)", webrtcUrl = "URL caméra WebRTC",
     saveAndConnect = "Enregistrer et connecter", saveAndReconnect = "Enregistrer et reconnecter",
     printerSystem = "Système", restartKlipper = "Redémarrer Klipper", fwRestart = "Redémarrer FW",
-    rebootPrinter = "Redémarrer imprimante", languageLabel = "Langue"
+    rebootPrinter = "Redémarrer imprimante", languageLabel = "Langue",
+    dashboardLayoutTitle = "Disposition écran Imprimante",
+    dashboardLayoutDesc = "Réorganisez les cartes ou masquez celles inutiles.",
+    resetDefault = "Défaut",
+    cardCamera = "Caméra",
+    cardPrintStatus = "Progression",
+    cardHeadsBed = "Têtes & plateau",
+    cardPower = "Alimentation & Auto-OFF",
+    cardTempChart = "Graphique températures",
+    cardTuning = "Réglages live & stats",
+    cardSensors = "Autres capteurs",
+    cardQuickActions = "Actions rapides & calibration",
+    cardConsole = "Console G-code"
 )
 
 private val StringsZH = AppStrings(
@@ -969,7 +1054,19 @@ private val StringsZH = AppStrings(
     moonrakerPort = "Moonraker 端口 (默认 7125)", webrtcUrl = "WebRTC 摄像头地址",
     saveAndConnect = "保存并连接", saveAndReconnect = "保存并重连",
     printerSystem = "打印机系统", restartKlipper = "重启 Klipper", fwRestart = "重启固件",
-    rebootPrinter = "重启设备", languageLabel = "应用语言"
+    rebootPrinter = "重启设备", languageLabel = "应用语言",
+    dashboardLayoutTitle = "打印机主页布局",
+    dashboardLayoutDesc = "调整卡片顺序或隐藏不需要的卡片。",
+    resetDefault = "默认",
+    cardCamera = "摄像头",
+    cardPrintStatus = "打印进度",
+    cardHeadsBed = "打印头与热床",
+    cardPower = "电源与自动关机",
+    cardTempChart = "温度曲线",
+    cardTuning = "实时微调与统计",
+    cardSensors = "其他传感器",
+    cardQuickActions = "快捷操作与校准",
+    cardConsole = "G-code 控制台"
 )
 
 fun resolveStrings(lang: AppLanguage): AppStrings {

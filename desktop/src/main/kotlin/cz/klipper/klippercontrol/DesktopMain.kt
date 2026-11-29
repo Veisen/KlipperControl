@@ -1,6 +1,7 @@
 package cz.klipper.klippercontrol
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,7 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,9 +30,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
+import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.seconds
 
 private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
@@ -46,7 +52,40 @@ private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Bo
     }
 }
 
+private fun loadDesktopIconImage(): BufferedImage? = runCatching {
+    Thread.currentThread().contextClassLoader
+        .getResourceAsStream("icon.png")
+        ?.use { ImageIO.read(it) }
+}.getOrNull()
+
+private fun createTrayIconImage(baseIcon: BufferedImage?, connected: Boolean): BufferedImage {
+    val size = 64
+    val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = img.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+    if (baseIcon != null) {
+        g.drawImage(baseIcon, 0, 0, size, size, null)
+    } else {
+        g.color = java.awt.Color(0x0F, 0x13, 0x1A)
+        g.fillRoundRect(2, 2, size - 4, size - 4, 14, 14)
+    }
+    val dotSize = 18
+    val dotX = size - dotSize - 2
+    val dotY = size - dotSize - 2
+    g.color = java.awt.Color(0x0F, 0x13, 0x1A)
+    g.fillOval(dotX - 3, dotY - 3, dotSize + 6, dotSize + 6)
+    g.color = if (connected) java.awt.Color(0x34, 0xD3, 0x99) else java.awt.Color(0x9C, 0xA3, 0xAF)
+    g.fillOval(dotX, dotY, dotSize, dotSize)
+    g.dispose()
+    return img
+}
+
 fun main() = application {
+    val baseIconImage = remember { loadDesktopIconImage() }
+    val appIconPainter = remember(baseIconImage) {
+        baseIconImage?.let { BitmapPainter(it.toComposeImageBitmap()) }
+    }
     var config by remember { mutableStateOf(DesktopConfigStore.load()) }
     val moonraker = remember { MoonrakerClient() }
     val powerController = remember { PowerController() }
@@ -200,9 +239,12 @@ fun main() = application {
     }
 
     if (traySupported) {
+        val trayIconPainter = remember(baseIconImage, printerState.connected) {
+            BitmapPainter(createTrayIconImage(baseIconImage, printerState.connected).toComposeImageBitmap())
+        }
         Tray(
             state = trayState,
-            icon = ColorPainter(if (printerState.connected) Color(0xFF34D399) else Color(0xFF9CA3AF)),
+            icon = trayIconPainter,
             tooltip = trayTooltip,
             onAction = { isVisible = true },
             menu = {
@@ -229,12 +271,14 @@ fun main() = application {
                 }
             },
             state = windowState,
-            title = "KlipperControl — ${activeProfile?.name ?: "Desktop"}"
+            title = "KlipperControl — ${activeProfile?.name ?: "Desktop"}",
+            icon = appIconPainter
         ) {
             val strings = remember(config.language) { resolveStrings(config.language) }
             CompositionLocalProvider(LocalStrings provides strings) {
                 MaterialTheme(colorScheme = darkColorScheme()) {
                     DesktopAppRoot(
+                        appIcon = appIconPainter,
                         config = config,
                         activeProfile = activeProfile,
                         state = printerState,
@@ -256,6 +300,7 @@ fun main() = application {
 
 @Composable
 private fun DesktopAppRoot(
+    appIcon: Painter?,
     config: DesktopConfig,
     activeProfile: PrinterProfile?,
     state: PrinterState,
@@ -294,7 +339,15 @@ private fun DesktopAppRoot(
     Surface(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                if (appIcon != null) {
+                    Image(
+                        painter = appIcon,
+                        contentDescription = "KlipperControl",
+                        modifier = Modifier.size(38.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 navItems.forEach { item ->
                     NavigationRailItem(
                         selected = selectedTab == item.idx,
@@ -391,17 +444,293 @@ private fun DesktopPrinterTab(
     var showPowerOffConfirm by remember { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        // Levý sloupec
+    val cameraCard = remember(state.webcams, activeProfile, config.snapshotIntervalMs, cameraState) {
+        movableContentOf {
+            DesktopCameraPanel(
+                webcams = state.webcams,
+                activeProfile = activeProfile,
+                snapshotIntervalMs = config.snapshotIntervalMs,
+                cameraState = cameraState,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    val powerCard: @Composable () -> Unit = {
+        if (power.configured) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (power.online) "${s.powerLabel}: ${String.format(Locale.US, "%.1f W", power.powerW)}" else power.statusText,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (power.online) {
+                                val details = buildString {
+                                    if (power.voltageV > 0) append(String.format(Locale.US, "%.0f V • %.2f A • ", power.voltageV, power.currentA))
+                                    append("${s.totalEnergyLabel} ${String.format(Locale.US, "%.2f kWh", power.totalKwh)}")
+                                }
+                                Text(details, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                        }
+                        Switch(
+                            checked = power.isOn,
+                            enabled = power.online,
+                            onCheckedChange = { turnOn ->
+                                if (!turnOn && state.printState == "printing") showPowerOffConfirm = true
+                                else powerController.setPower(turnOn)
+                            }
+                        )
+                    }
+
+                    if (power.online && power.isOn) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.autoPowerOffTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(s.autoPowerOffDesc, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            }
+                            Switch(
+                                checked = autoPowerOff,
+                                onCheckedChange = onToggleAutoPowerOff
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val printStatusCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        if (state.filename.isNotBlank()) state.filename.substringAfterLast("/") else state.printState,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("${(state.progress * 100).toInt()}%")
+                }
+                LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                if (!state.currentObject.isNullOrBlank()) {
+                    Text("${s.currentObject}: ${state.currentObject}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { moonraker.pausePrint() }, modifier = Modifier.weight(1f)) { Text(s.pause) }
+                    Button(onClick = { moonraker.resumePrint() }, modifier = Modifier.weight(1f)) { Text(s.resume) }
+                    OutlinedButton(onClick = { moonraker.cancelPrint() }, modifier = Modifier.weight(1f)) { Text(s.cancel) }
+                }
+                OutlinedButton(
+                    onClick = { showExcludeDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
+                    Text("${s.excludeBtn}$countText")
+                }
+                Button(
+                    onClick = { moonraker.emergencyStop() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("EMERGENCY STOP") }
+            }
+        }
+    }
+
+    val quickActionsCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(s.quickActionsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                val isPrinting = state.printState == "printing"
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !isPrinting, onClick = { moonraker.home() }, modifier = Modifier.weight(1f)) { Text("Home (G28)", maxLines = 1) }
+                    OutlinedButton(enabled = !isPrinting, onClick = { moonraker.bedMeshCalibrate() }, modifier = Modifier.weight(1f)) { Text("Bed Mesh", maxLines = 1) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !isPrinting, onClick = { moonraker.sendGcode("PROBE_EDDY_NG_TAP") }, modifier = Modifier.weight(1f)) { Text("EDDYng Tap", maxLines = 1) }
+                    OutlinedButton(enabled = !isPrinting, onClick = { showPidDialog = true }, modifier = Modifier.weight(1f)) { Text(s.pidTuningTitle, maxLines = 1) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.toolheads.size > 1) {
+                        OutlinedButton(enabled = !isPrinting, onClick = { moonraker.detachToolhead() }, modifier = Modifier.weight(1f)) { Text(s.detachHead, maxLines = 1) }
+                    }
+                    OutlinedButton(enabled = !isPrinting, onClick = { moonraker.motorsOff() }, modifier = Modifier.weight(1f)) { Text(s.motorsOffAction, maxLines = 1) }
+                    FilledTonalButton(enabled = !isPrinting, onClick = { moonraker.saveConfig() }, modifier = Modifier.weight(1f)) { Text("SAVE_CONFIG", maxLines = 1) }
+                }
+            }
+        }
+    }
+
+    val headsAndBedCards: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(s.printHeadsHint, style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { moonraker.cooldownAll() }) { Text(s.cooldownAll) }
+            }
+
+            val isMultiTool = state.toolheads.size > 1
+            state.toolheads.chunked(if (isMultiTool) 2 else 1).forEach { rowTools ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowTools.forEach { tool ->
+                        val isActive = state.activeExtruder == tool.objectName
+                        val localSlot = filamentSlots.getOrElse(tool.index) {
+                            FilamentSlotInfo(colorHex = FilamentPalette[tool.index % FilamentPalette.size])
+                        }
+                        val slotInfo = resolveFilamentSlot(tool, localSlot)
+                        Card(
+                            modifier = Modifier.weight(1f).clickable {
+                                tempTargetDialog = tool.objectName to tool.target
+                            },
+                            border = if (isActive && isMultiTool) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(slotInfo.colorHex))
+                                        )
+                                        Text(
+                                            text = if (isActive && isMultiTool) "${tool.label} ★ ${slotInfo.material}" else "${tool.label} ${slotInfo.material}",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            color = if (isActive && isMultiTool) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                        )
+                                    }
+                                    if (isMultiTool) {
+                                        OutlinedButton(
+                                            onClick = { moonraker.selectToolhead(tool.index) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text(s.select, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    String.format(Locale.US, "%.1f °C / %.0f °C", tool.temp, tool.target),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                        }
+                    }
+                    if (isMultiTool && rowTools.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { tempTargetDialog = "heater_bed" to state.bedTarget }
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.bedHint, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        String.format(Locale.US, "%.1f °C / %.0f °C", state.bedTemp, state.bedTarget),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+
+    val consoleCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.consoleTitle, style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = { moonraker.clearConsole() }) { Text(s.clearConsole) }
+                }
+                LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    items(state.consoleLog.takeLast(100)) { entry ->
+                        Text(
+                            entry.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                entry.isCommand -> Color(0xFF60A5FA)
+                                entry.text.startsWith("!!") -> Color(0xFFEF4444)
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+                var gcodeInput by remember { mutableStateOf("") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = gcodeInput,
+                        onValueChange = { gcodeInput = it },
+                        label = { Text(s.gcodeCommand) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        if (gcodeInput.isNotBlank()) {
+                            moonraker.sendGcode(gcodeInput.trim())
+                            gcodeInput = ""
+                        }
+                    }) { Text(s.send) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun renderDesktopCard(cardId: String) {
+        when (cardId) {
+            DashboardCardIds.CAMERA -> cameraCard()
+            DashboardCardIds.PRINT_STATUS -> printStatusCard()
+            DashboardCardIds.HEADS_BED -> headsAndBedCards()
+            DashboardCardIds.POWER -> powerCard()
+            DashboardCardIds.TEMP_CHART -> DesktopTemperatureChartCard(state)
+            DashboardCardIds.TUNING -> DesktopPrintStatsAndTuningCard(state, moonraker)
+            DashboardCardIds.SENSORS -> DesktopSensorsAndFansSection(state, moonraker)
+            DashboardCardIds.QUICK_ACTIONS -> quickActionsCard()
+            DashboardCardIds.CONSOLE -> consoleCard()
+        }
+    }
+
+    val visibleCardIds = remember(config.dashboardCards, power.configured, state.sensors.size) {
+        normalizeDashboardCards(config.dashboardCards)
+            .filter { it.enabled }
+            .map { it.id }
+            .filter { id ->
+                when (id) {
+                    DashboardCardIds.POWER -> power.configured
+                    DashboardCardIds.SENSORS -> state.sensors.isNotEmpty()
+                    else -> true
+                }
+            }
+    }
+    val (leftCards, rightCards) = remember(visibleCardIds, state.toolheads.size, state.sensors.size) {
+        splitDesktopDashboardCardsIntoColumns(visibleCardIds) { id ->
+            estimateDesktopDashboardCardHeight(
+                cardId = id,
+                toolheadCount = state.toolheads.size,
+                sensorCount = state.sensors.size
+            )
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Hlavička: dropdown tiskárny + LAN/CF + Flotila + Status + Klipper banner
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Hlavička: dropdown tiskárny + LAN/CF + Flotila + Status + Power
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -513,252 +842,35 @@ private fun DesktopPrinterTab(
                     }
                 }
             }
-
-            // Power karta (Shelly/MQTT) + Auto-OFF
-            if (power.configured) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    if (power.online) "${s.powerLabel}: ${String.format(Locale.US, "%.1f W", power.powerW)}" else power.statusText,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (power.online) {
-                                    val details = buildString {
-                                        if (power.voltageV > 0) append(String.format(Locale.US, "%.0f V • %.2f A • ", power.voltageV, power.currentA))
-                                        append("${s.totalEnergyLabel} ${String.format(Locale.US, "%.2f kWh", power.totalKwh)}")
-                                    }
-                                    Text(details, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                                }
-                            }
-                            Switch(
-                                checked = power.isOn,
-                                enabled = power.online,
-                                onCheckedChange = { turnOn ->
-                                    if (!turnOn && state.printState == "printing") showPowerOffConfirm = true
-                                    else powerController.setPower(turnOn)
-                                }
-                            )
-                        }
-
-                        if (power.online && power.isOn) {
-                            HorizontalDivider()
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(s.autoPowerOffTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    Text(s.autoPowerOffDesc, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                                }
-                                Switch(
-                                    checked = autoPowerOff,
-                                    onCheckedChange = onToggleAutoPowerOff
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Kamera (přirozená výška 16:9 + tlačítka)
-            DesktopCameraPanel(
-                webcams = state.webcams,
-                activeProfile = activeProfile,
-                snapshotIntervalMs = config.snapshotIntervalMs,
-                cameraState = cameraState,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Průběh tisku
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            if (state.filename.isNotBlank()) state.filename.substringAfterLast("/") else state.printState,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text("${(state.progress * 100).toInt()}%")
-                    }
-                    LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                    if (!state.currentObject.isNullOrBlank()) {
-                        Text("${s.currentObject}: ${state.currentObject}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { moonraker.pausePrint() }, modifier = Modifier.weight(1f)) { Text(s.pause) }
-                        Button(onClick = { moonraker.resumePrint() }, modifier = Modifier.weight(1f)) { Text(s.resume) }
-                        OutlinedButton(onClick = { moonraker.cancelPrint() }, modifier = Modifier.weight(1f)) { Text(s.cancel) }
-                    }
-                    OutlinedButton(
-                        onClick = { showExcludeDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
-                        Text("${s.excludeBtn}$countText")
-                    }
-                    Button(
-                        onClick = { moonraker.emergencyStop() },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("EMERGENCY STOP") }
-                }
-            }
-
-            // Live tuning (PrintStats)
-            DesktopPrintStatsAndTuningCard(state, moonraker)
-
-            // Quick akce
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(s.quickActionsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    val isPrinting = state.printState == "printing"
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !isPrinting, onClick = { moonraker.home() }, modifier = Modifier.weight(1f)) { Text("Home (G28)", maxLines = 1) }
-                        OutlinedButton(enabled = !isPrinting, onClick = { moonraker.bedMeshCalibrate() }, modifier = Modifier.weight(1f)) { Text("Bed Mesh", maxLines = 1) }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !isPrinting, onClick = { moonraker.sendGcode("PROBE_EDDY_NG_TAP") }, modifier = Modifier.weight(1f)) { Text("EDDYng Tap", maxLines = 1) }
-                        OutlinedButton(enabled = !isPrinting, onClick = { showPidDialog = true }, modifier = Modifier.weight(1f)) { Text(s.pidTuningTitle, maxLines = 1) }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.toolheads.size > 1) {
-                            OutlinedButton(enabled = !isPrinting, onClick = { moonraker.detachToolhead() }, modifier = Modifier.weight(1f)) { Text(s.detachHead, maxLines = 1) }
-                        }
-                        OutlinedButton(enabled = !isPrinting, onClick = { moonraker.motorsOff() }, modifier = Modifier.weight(1f)) { Text(s.motorsOffAction, maxLines = 1) }
-                        FilledTonalButton(enabled = !isPrinting, onClick = { moonraker.saveConfig() }, modifier = Modifier.weight(1f)) { Text("SAVE_CONFIG", maxLines = 1) }
-                    }
-                }
-            }
         }
 
-        // Pravý sloupec
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            DesktopTemperatureChartCard(state)
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(s.printHeadsHint, style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { moonraker.cooldownAll() }) { Text(s.cooldownAll) }
-            }
-
-            val isMultiTool = state.toolheads.size > 1
-            state.toolheads.chunked(if (isMultiTool) 2 else 1).forEach { rowTools ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowTools.forEach { tool ->
-                        val isActive = state.activeExtruder == tool.objectName
-                        val localSlot = filamentSlots.getOrElse(tool.index) {
-                            FilamentSlotInfo(colorHex = FilamentPalette[tool.index % FilamentPalette.size])
-                        }
-                        val slotInfo = resolveFilamentSlot(tool, localSlot)
-                        Card(
-                            modifier = Modifier.weight(1f).clickable {
-                                tempTargetDialog = tool.objectName to tool.target
-                            },
-                            border = if (isActive && isMultiTool) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(slotInfo.colorHex))
-                                        )
-                                        Text(
-                                            text = if (isActive && isMultiTool) "${tool.label} ★ ${slotInfo.material}" else "${tool.label} ${slotInfo.material}",
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            color = if (isActive && isMultiTool) MaterialTheme.colorScheme.primary else Color.Unspecified
-                                        )
-                                    }
-                                    if (isMultiTool) {
-                                        OutlinedButton(
-                                            onClick = { moonraker.selectToolhead(tool.index) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            modifier = Modifier.height(28.dp)
-                                        ) {
-                                            Text(s.select, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                                Text(
-                                    String.format(Locale.US, "%.1f °C / %.0f °C", tool.temp, tool.target),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-                        }
-                    }
-                    if (isMultiTool && rowTools.size == 1) Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable { tempTargetDialog = "heater_bed" to state.bedTarget }
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.bedHint, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        String.format(Locale.US, "%.1f °C / %.0f °C", state.bedTemp, state.bedTarget),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                leftCards.forEach { cardId ->
+                    key(cardId) {
+                        renderDesktopCard(cardId)
+                    }
                 }
             }
 
-            DesktopSensorsAndFansSection(state, moonraker)
-
-            Card(modifier = Modifier.fillMaxWidth().height(260.dp)) {
-                Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.consoleTitle, style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = { moonraker.clearConsole() }) { Text(s.clearConsole) }
-                    }
-                    LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        items(state.consoleLog.takeLast(100)) { entry ->
-                            Text(
-                                entry.text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    entry.isCommand -> Color(0xFF60A5FA)
-                                    entry.text.startsWith("!!") -> Color(0xFFEF4444)
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
-                    var gcodeInput by remember { mutableStateOf("") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = gcodeInput,
-                            onValueChange = { gcodeInput = it },
-                            label = { Text(s.gcodeCommand) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = {
-                            if (gcodeInput.isNotBlank()) {
-                                moonraker.sendGcode(gcodeInput.trim())
-                                gcodeInput = ""
-                            }
-                        }) { Text(s.send) }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rightCards.forEach { cardId ->
+                    key(cardId) {
+                        renderDesktopCard(cardId)
                     }
                 }
             }

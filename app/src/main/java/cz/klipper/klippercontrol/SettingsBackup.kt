@@ -12,6 +12,97 @@ data class BackupFilamentSlot(
     val temp: Int
 )
 
+data class DashboardCardConfig(
+    val id: String,
+    val enabled: Boolean = true
+)
+
+object DashboardCardIds {
+    const val CAMERA = "camera"
+    const val PRINT_STATUS = "print_status"
+    const val HEADS_BED = "heads_bed"
+    const val POWER = "power"
+    const val TEMP_CHART = "temp_chart"
+    const val TUNING = "tuning"
+    const val SENSORS = "sensors"
+    const val QUICK_ACTIONS = "quick_actions"
+    const val CONSOLE = "console"
+
+    val ALL_ORDERED = listOf(
+        CAMERA,
+        PRINT_STATUS,
+        HEADS_BED,
+        POWER,
+        TEMP_CHART,
+        TUNING,
+        SENSORS,
+        QUICK_ACTIONS,
+        CONSOLE
+    )
+}
+
+fun defaultDashboardCards(): List<DashboardCardConfig> =
+    DashboardCardIds.ALL_ORDERED.map { DashboardCardConfig(it, enabled = true) }
+
+fun normalizeDashboardCards(raw: List<DashboardCardConfig>?): List<DashboardCardConfig> {
+    val validIds = DashboardCardIds.ALL_ORDERED.toSet()
+    val seen = HashSet<String>()
+    val result = mutableListOf<DashboardCardConfig>()
+    raw?.forEach { item ->
+        if (item.id in validIds && seen.add(item.id)) {
+            result.add(item)
+        }
+    }
+    DashboardCardIds.ALL_ORDERED.forEach { id ->
+        if (seen.add(id)) {
+            result.add(DashboardCardConfig(id, enabled = true))
+        }
+    }
+    return result
+}
+
+fun estimateDashboardCardHeight(
+    cardId: String,
+    compactPrint: Boolean,
+    toolheadCount: Int,
+    sensorCount: Int
+): Int = when (cardId) {
+    DashboardCardIds.CAMERA -> 260
+    DashboardCardIds.PRINT_STATUS -> if (compactPrint) 190 else 235
+    DashboardCardIds.HEADS_BED -> {
+        val toolRows = if (toolheadCount <= 1) 1 else (toolheadCount + 1) / 2
+        85 + toolRows * 76 + 56
+    }
+    DashboardCardIds.POWER -> 120
+    DashboardCardIds.TEMP_CHART -> 250
+    DashboardCardIds.TUNING -> 210
+    DashboardCardIds.SENSORS -> 60 + ((sensorCount.coerceAtLeast(1) + 1) / 2) * 44
+    DashboardCardIds.QUICK_ACTIONS -> 175
+    DashboardCardIds.CONSOLE -> 260
+    else -> 180
+}
+
+fun splitDashboardCardsIntoColumns(
+    visibleCardIds: List<String>,
+    estimateHeight: (String) -> Int
+): Pair<List<String>, List<String>> {
+    val left = mutableListOf<String>()
+    val right = mutableListOf<String>()
+    var leftH = 0
+    var rightH = 0
+    visibleCardIds.forEach { id ->
+        val h = estimateHeight(id).coerceAtLeast(60)
+        if (leftH <= rightH) {
+            left.add(id)
+            leftH += h
+        } else {
+            right.add(id)
+            rightH += h
+        }
+    }
+    return left to right
+}
+
 data class AppBackupData(
     val profiles: List<PrinterProfile>,
     val activeProfileId: String,
@@ -23,10 +114,50 @@ data class AppBackupData(
     val aaCoolwalkMediaWidget: Boolean? = null,
     val filaments: List<BackupFilamentSlot> = emptyList(),
     val energySettings: EnergySettings? = null,
-    val energyRecords: List<MeasuredPrintEnergy>? = null
+    val energyRecords: List<MeasuredPrintEnergy>? = null,
+    val dashboardCards: List<DashboardCardConfig>? = null
 )
 
 object SettingsBackup {
+    fun loadDashboardCards(context: Context): List<DashboardCardConfig> {
+        val raw = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("dashboard_cards_json", null)
+        if (raw.isNullOrBlank()) return defaultDashboardCards()
+        return runCatching {
+            parseDashboardCardsJsonArray(JSONArray(raw))
+        }.getOrDefault(defaultDashboardCards())
+    }
+
+    fun saveDashboardCards(context: Context, cards: List<DashboardCardConfig>) {
+        val normalized = normalizeDashboardCards(cards)
+        context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
+            putString("dashboard_cards_json", dashboardCardsToJsonArray(normalized).toString())
+        }
+    }
+
+    fun dashboardCardsToJsonArray(cards: List<DashboardCardConfig>): JSONArray = JSONArray().apply {
+        normalizeDashboardCards(cards).forEach { c ->
+            put(JSONObject().apply {
+                put("id", c.id)
+                put("enabled", c.enabled)
+            })
+        }
+    }
+
+    fun parseDashboardCardsJsonArray(arr: JSONArray?): List<DashboardCardConfig> {
+        if (arr == null) return defaultDashboardCards()
+        val parsed = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                if (id.isNotBlank()) {
+                    add(DashboardCardConfig(id = id, enabled = o.optBoolean("enabled", true)))
+                }
+            }
+        }
+        return normalizeDashboardCards(parsed)
+    }
+
     fun exportToJson(
         context: Context,
         profiles: List<PrinterProfile>,
@@ -35,7 +166,8 @@ object SettingsBackup {
         language: AppLanguage,
         runInBackground: Boolean,
         snapshotIntervalMs: Long,
-        autoSwitchLanCf: Boolean
+        autoSwitchLanCf: Boolean,
+        dashboardCards: List<DashboardCardConfig> = loadDashboardCards(context)
     ): String {
         val profilesArr = JSONArray()
         profiles.forEach { p ->
@@ -102,6 +234,7 @@ object SettingsBackup {
                 put("max_watts_alert", energySettings.maxWattsAlert)
             })
             put("energy_records", energyRecordsArr)
+            put("dashboard_cards", dashboardCardsToJsonArray(dashboardCards))
         }
         return root.toString(2)
     }
@@ -214,6 +347,12 @@ object SettingsBackup {
                 null
             }
 
+            val dashboardCards = if (root.has("dashboard_cards")) {
+                parseDashboardCardsJsonArray(root.optJSONArray("dashboard_cards"))
+            } else {
+                null
+            }
+
             Result.success(
                 AppBackupData(
                     profiles = profiles,
@@ -226,7 +365,8 @@ object SettingsBackup {
                     aaCoolwalkMediaWidget = aaCoolwalk,
                     filaments = filaments,
                     energySettings = energySettings,
-                    energyRecords = energyRecords
+                    energyRecords = energyRecords,
+                    dashboardCards = dashboardCards
                 )
             )
         } catch (e: Exception) {
