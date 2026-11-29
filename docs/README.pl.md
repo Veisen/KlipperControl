@@ -1,5 +1,7 @@
 # KlipperControl
 
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
+
 🌐 **Język:** [Čeština](../README.md) | [English](README.en.md) | [Deutsch](README.de.md) | **Polski** | [Español](README.es.md) | [Français](README.fr.md) | [中文](README.zh.md)
 
 Wieloplatformowy zestaw aplikacji klienckich do zarządzania i monitorowania drukarek 3D z firmwarem **Klipper / Moonraker** — z pełnym wsparciem dla drukarek wielogłowicowych (np. **Snapmaker U1** z `AFC_lane`, `filament_detect`, `lane_data` i RFID) oraz klasycznych drukarek jednogłowicowych.
@@ -23,6 +25,7 @@ Repozytorium zawiera **4 moduły natywne/webowe** współdzielące logikę, wygl
 7. [Instalacja na Android i Android Auto](#instalacja-na-android-i-android-auto)
 8. [Kompilacja ze źródeł](#kompilacja-ze-źródeł)
 9. [Automatyczne buildy w GitHub Actions](#automatyczne-buildy-w-github-actions)
+10. [Licencja](#licencja)
 
 ---
 
@@ -283,3 +286,11 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 Wysłanie tagu `v*` uruchamia wszystkie 3 workflow, publikuje obraz Docker na `ghcr.io` i tworzy GitHub **Release** z paczkami dla **Android, Wear OS, Windows, Linux i macOS**.
+
+---
+
+## Licencja
+
+Ten projekt jest udostępniany na licencji **GNU General Public License v3.0 (GPL-3.0)** — szczegóły w pliku [LICENSE](../LICENSE).
+
+> **Wyłączenie odpowiedzialności:** Oprogramowanie jest dostarczane *"tak jak jest"* (AS IS), bez jakichkolwiek gwarancji. Sterowanie grzałkami i mechaniką drukarki 3D odbywa się na własne ryzyko użytkownika.

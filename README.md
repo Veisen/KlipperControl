@@ -1,5 +1,7 @@
 # KlipperControl
 
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 🌐 **Jazyk / Language:** **Čeština** | [English](docs/README.en.md) | [Deutsch](docs/README.de.md) | [Polski](docs/README.pl.md) | [Español](docs/README.es.md) | [Français](docs/README.fr.md) | [中文](docs/README.zh.md)
 
 Multiplatformní klientská sada pro správu a sledování 3D tiskáren s firmwarem **Klipper / Moonraker** — s plnou podporou vícehlavých tiskáren (např. **Snapmaker U1** s `AFC_lane`, `filament_detect`, `lane_data` a RFID) i klasických jednohlavových tiskáren.
@@ -23,6 +25,7 @@ Součástí repozitáře jsou **4 nativní/webové moduly** sdílející stejnou
 7. [Instalace na Android a Android Auto](#instalace-na-android-a-android-auto)
 8. [Kompilace ze zdrojových kódů](#kompilace-ze-zdrojových-kódů)
 9. [Automatické buildy přes GitHub Actions](#automatické-buildy-přes-github-actions)
+10. [Licence](#licence)
 
 ---
 
@@ -294,3 +297,11 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 Pushnutí tagu `v*` automaticky spustí všechna 3 workflow, nahraje otagovaný Docker image na `ghcr.io` a vytvoří na GitHubu **Release** se soubory pro **Android, Wear OS, Windows, Linux i macOS** ke stažení.
+
+---
+
+## Licence
+
+Tento projekt je licencován pod **GNU General Public License v3.0 (GPL-3.0)** — podrobnosti najdete v souboru [LICENSE](LICENSE).
+
+> **Bez záruky:** Software je poskytován *"tak jak je"* (AS IS), bez jakýchkoli záruk. Použití k ovládání 3D tiskárny a jejích topných či pohybových prvků je vždy na vlastní odpovědnost uživatele.

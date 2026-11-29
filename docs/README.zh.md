@@ -1,5 +1,7 @@
 # KlipperControl
 
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
+
 🌐 **语言：** [Čeština](../README.md) | [English](README.en.md) | [Deutsch](README.de.md) | [Polski](README.pl.md) | [Español](README.es.md) | [Français](README.fr.md) | **中文**
 
 用于控制和监控 **Klipper / Moonraker** 3D 打印机的跨平台客户端套件 — 完整支持多打印头打印机（例如带 `AFC_lane`、`filament_detect`、`lane_data` 和 RFID 的 **Snapmaker U1**）以及标准单挤出机打印机。
@@ -23,6 +25,7 @@
 7. [Android 与 Android Auto 安装指南](#android-与-android-auto-安装指南)
 8. [从源码编译构建](#从源码编译构建)
 9. [通过 GitHub Actions 自动构建](#通过-github-actions-自动构建)
+10. [开源许可证](#开源许可证)
 
 ---
 
@@ -294,3 +297,11 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 推送 `v*` 标签后会自动触发全部 3 个工作流，将带版本标签的 Docker 镜像推送至 `ghcr.io`，并在 GitHub 创建一个包含 **Android、Wear OS、Windows、Linux 和 macOS** 安装包的 **Release**。
+
+---
+
+## 开源许可证
+
+本项目采用 **GNU General Public License v3.0 (GPL-3.0)** 开源许可证 — 详情请参阅 [LICENSE](../LICENSE) 文件。
+
+> **免责声明：** 本软件按*"现状"*（AS IS）提供，不附带任何明示或暗示担保。使用本软件控制 3D 打印机加热部件及运动机构所产生的风险由用户自行承担。
