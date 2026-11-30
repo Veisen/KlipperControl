@@ -290,12 +290,19 @@ class PrinterStatusWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.btn_refresh_status, refreshPi)
         }
 
+        private fun resolveWidgetStrings(context: Context): AppStrings {
+            val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            val langCode = prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code
+            return resolveStringsWithPacks(langCode, AppLanguageStore.listPacks(context)).first
+        }
+
         private fun updateStatusWidgetBlocking(
             context: Context,
             mgr: AppWidgetManager,
             widgetId: Int,
             showLoading: Boolean
         ): Boolean {
+            val s = resolveWidgetStrings(context)
             val target = readActivePrinter(context)
             val views = RemoteViews(context.packageName, R.layout.widget_printer_status)
             bindBaseClicks(context, views, widgetId)
@@ -308,7 +315,7 @@ class PrinterStatusWidget : AppWidgetProvider() {
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_status)
                 bindBaseClicks(context, partial, widgetId)
                 partial.setTextViewText(R.id.tv_printer_name, "$printerTitle • ${target.modeTag()}")
-                partial.setTextViewText(R.id.tv_updated_at, "Obnovuji...")
+                partial.setTextViewText(R.id.tv_updated_at, s.widgetRefreshing)
                 mgr.partiallyUpdateAppWidget(widgetId, partial)
             }
 
@@ -316,7 +323,7 @@ class PrinterStatusWidget : AppWidgetProvider() {
             if (baseUrl.isBlank()) {
                 views.setTextViewText(R.id.tv_conn_badge, "OFFLINE")
                 views.setTextColor(R.id.tv_conn_badge, 0xFFF87171.toInt())
-                views.setTextViewText(R.id.tv_print_state, "Není nastavena IP")
+                views.setTextViewText(R.id.tv_print_state, s.widgetNoIp)
                 views.setTextViewText(R.id.tv_eta, "")
                 views.setTextViewText(R.id.tv_updated_at, nowTime)
                 mgr.updateAppWidget(widgetId, views)
@@ -416,12 +423,12 @@ class PrinterStatusWidget : AppWidgetProvider() {
                     val bTgt = bed?.optDouble("target", 0.0) ?: 0.0
 
                     val (statusLabel, statusColor) = when (stateStr) {
-                        "printing" -> "Tiskne" to 0xFF60A5FA.toInt()
-                        "paused" -> "Pozastaveno" to 0xFFFBBF24.toInt()
-                        "complete" -> "Hotovo" to 0xFF34D399.toInt()
-                        "error" -> (if (errMsg.isNotBlank()) "Chyba: $errMsg" else "Chyba") to 0xFFF87171.toInt()
-                        "cancelled" -> "Zrušeno" to 0xFF94A3B8.toInt()
-                        else -> "Připraveno" to 0xFFCBD5E1.toInt()
+                        "printing" -> s.statePrinting to 0xFF60A5FA.toInt()
+                        "paused" -> s.statePaused to 0xFFFBBF24.toInt()
+                        "complete" -> s.stateComplete to 0xFF34D399.toInt()
+                        "error" -> (if (errMsg.isNotBlank()) "${s.stateError}: $errMsg" else s.stateError) to 0xFFF87171.toInt()
+                        "cancelled" -> s.stateCancelled to 0xFF94A3B8.toInt()
+                        else -> s.stateReady to 0xFFCBD5E1.toInt()
                     }
 
                     views.setTextViewText(R.id.tv_conn_badge, "ONLINE")
@@ -596,12 +603,19 @@ class PrinterCameraWidget : AppWidgetProvider() {
             return u
         }
 
+        private fun resolveWidgetStrings(context: Context): AppStrings {
+            val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            val langCode = prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code
+            return resolveStringsWithPacks(langCode, AppLanguageStore.listPacks(context)).first
+        }
+
         private fun updateCameraWidgetBlocking(
             context: Context,
             mgr: AppWidgetManager,
             widgetId: Int,
             showLoading: Boolean
         ) {
+            val s = resolveWidgetStrings(context)
             val target = readActivePrinter(context)
             val printerTitle = target.name.ifBlank { "Klipper" }
             val baseUrl = target.effectiveBaseUrl()
@@ -609,14 +623,14 @@ class PrinterCameraWidget : AppWidgetProvider() {
             if (showLoading) {
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
                 bindBaseClicks(context, partial, widgetId)
-                partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • ${target.modeTag()} • obnovuji...")
+                partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • ${target.modeTag()} • ${s.widgetRefreshing.lowercase()}")
                 mgr.partiallyUpdateAppWidget(widgetId, partial)
             }
 
             if (baseUrl.isBlank()) {
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
                 bindBaseClicks(context, partial, widgetId)
-                partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • ${target.modeTag()} • offline")
+                partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • ${target.modeTag()} • ${s.offline.lowercase()}")
                 mgr.partiallyUpdateAppWidget(widgetId, partial)
                 return
             }
@@ -693,14 +707,14 @@ class PrinterCameraWidget : AppWidgetProvider() {
                     } else {
                         val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
                         bindBaseClicks(context, partial, widgetId)
-                        partial.setTextViewText(R.id.tv_cam_meta, "$camName • ${target.modeTag()} • bez snímku ($timeStr)")
+                        partial.setTextViewText(R.id.tv_cam_meta, "$camName • ${target.modeTag()} • ${s.widgetNoSnapshot} ($timeStr)")
                         mgr.partiallyUpdateAppWidget(widgetId, partial)
                     }
                 }
             } catch (_: Exception) {
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
                 bindBaseClicks(context, partial, widgetId)
-                partial.setTextViewText(R.id.tv_cam_meta, "$camName • ${target.modeTag()} • chyba ($timeStr)")
+                partial.setTextViewText(R.id.tv_cam_meta, "$camName • ${target.modeTag()} • ${s.widgetError} ($timeStr)")
                 mgr.partiallyUpdateAppWidget(widgetId, partial)
             }
         }

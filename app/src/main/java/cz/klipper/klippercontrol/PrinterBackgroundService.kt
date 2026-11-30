@@ -108,10 +108,15 @@ class PrinterBackgroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun currentStrings(): AppStrings {
+        val langCode = getSharedPreferences("u1_prefs", MODE_PRIVATE).getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code
+        return resolveStringsWithPacks(langCode, AppLanguageStore.listPacks(this)).first
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        startForeground(SERVICE_NOTIF_ID, buildNotification("Připravuji..."))
+        startForeground(SERVICE_NOTIF_ID, buildNotification(currentStrings().bgPreparing))
         CarPrinterHelper.ensureSessionInitialized(this)
         CarMediaBridge.syncFromPrefs(this)
         PhoneWearSyncManager.syncConfig(this)
@@ -120,6 +125,7 @@ class PrinterBackgroundService : Service() {
         monitorJob = serviceScope.launch {
             PrinterSession.moonraker.state.collectLatest { st ->
                 PhoneWearSyncManager.pushStateToWatches(this@PrinterBackgroundService)
+                val s = currentStrings()
                 val pct = (st.progress * 100).toInt().coerceIn(0, 100)
                 val autoOffTag = if (PrinterSession.autoPowerOff.value) " • Auto-OFF" else ""
                 val activeTool = st.toolheads.firstOrNull { it.objectName == st.activeExtruder }
@@ -138,7 +144,7 @@ class PrinterBackgroundService : Service() {
                 }
 
                 val statusLine = when {
-                    !st.connected -> st.statusText.ifBlank { "Odpojeno" }
+                    !st.connected -> st.statusText.ifBlank { s.offline }
                     st.printState == "printing" -> "${st.filename.substringAfterLast("/")} ($pct%) • $tempsTag$autoOffTag"
                     tempsTag.isNotBlank() -> "${st.printState} • $tempsTag$autoOffTag"
                     else -> "${st.printState}$autoOffTag"
@@ -168,19 +174,19 @@ class PrinterBackgroundService : Service() {
                     when (st.printState) {
                         "complete" -> NotificationHelper.sendPrintAlert(
                             this@PrinterBackgroundService,
-                            "${PrinterSession.currentProfileName}: Dokončeno",
+                            "${PrinterSession.currentProfileName}: ${s.notifPrintComplete}",
                             "$file ($pct%)"
                         )
                         "paused" -> NotificationHelper.sendPrintAlert(
                             this@PrinterBackgroundService,
-                            "${PrinterSession.currentProfileName}: Pozastaveno",
+                            "${PrinterSession.currentProfileName}: ${s.notifPrintPaused}",
                             "$file ($pct%)"
                         )
                         "error" -> {
                             val msg = st.printMessage.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
                             NotificationHelper.sendPrintAlert(
                                 this@PrinterBackgroundService,
-                                "${PrinterSession.currentProfileName}: Chyba tisku",
+                                "${PrinterSession.currentProfileName}: ${s.notifPrintError}",
                                 "$file ($pct%)$msg"
                             )
                         }
@@ -259,7 +265,7 @@ class PrinterBackgroundService : Service() {
         val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val ch = NotificationChannel(
             SERVICE_CHANNEL_ID,
-            "Klipper služba na pozadí",
+            currentStrings().bgServiceChannelName,
             NotificationManager.IMPORTANCE_LOW
         )
         mgr.createNotificationChannel(ch)
@@ -295,7 +301,7 @@ class PrinterBackgroundService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(openAppIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Zastavit", stopPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, currentStrings().stopAction, stopPendingIntent)
 
         if (progressPct in 0..100) {
             builder.setProgress(100, progressPct, false)

@@ -339,6 +339,96 @@ object WebLanguageStore {
     }
 }
 
+data class WebThemeConfig(
+    val presetId: String = "default",
+    val layoutDensity: String = "comfortable",
+    val navStyle: String = "rail",
+    val fontFamily: String = "default",
+    val vars: Map<String, String> = emptyMap(),
+    val customCss: String = ""
+)
+
+object WebThemeStore {
+    private fun themeFile() = File(WebDataPaths.dataDir(), "theme.json")
+    private fun customCssFile() = File(WebDataPaths.dataDir(), "custom-theme.css")
+
+    fun toJsonObject(theme: WebThemeConfig): JSONObject = JSONObject().apply {
+        put("presetId", theme.presetId)
+        put("layoutDensity", theme.layoutDensity)
+        put("navStyle", theme.navStyle)
+        put("fontFamily", theme.fontFamily)
+        put("vars", JSONObject().apply {
+            theme.vars.forEach { (k, v) -> put(k, v) }
+        })
+        put("customCss", theme.customCss)
+    }
+
+    fun fromJsonObject(obj: JSONObject): WebThemeConfig {
+        val varsObj = obj.optJSONObject("vars")
+        val varsMap = linkedMapOf<String, String>()
+        if (varsObj != null) {
+            val keys = varsObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = varsObj.optString(k, "").trim()
+                if (k.startsWith("--") && v.isNotBlank()) {
+                    varsMap[k] = v
+                }
+            }
+        }
+        val density = obj.optString("layoutDensity", "comfortable").let {
+            if (it in setOf("compact", "comfortable", "spacious")) it else "comfortable"
+        }
+        val nav = obj.optString("navStyle", "rail").let {
+            if (it in setOf("rail", "top")) it else "rail"
+        }
+        val font = obj.optString("fontFamily", "default").let {
+            if (it in setOf("default", "mono", "rounded")) it else "default"
+        }
+        return WebThemeConfig(
+            presetId = obj.optString("presetId", "default").trim().ifBlank { "default" },
+            layoutDensity = density,
+            navStyle = nav,
+            fontFamily = font,
+            vars = varsMap,
+            customCss = obj.optString("customCss", "")
+        )
+    }
+
+    @Synchronized
+    fun load(): WebThemeConfig {
+        val f = themeFile()
+        if (!f.exists()) return WebThemeConfig()
+        val base = runCatching {
+            fromJsonObject(JSONObject(f.readText(Charsets.UTF_8)))
+        }.getOrDefault(WebThemeConfig())
+        val cssFile = customCssFile()
+        return if (cssFile.exists() && base.customCss.isBlank()) {
+            base.copy(customCss = runCatching { cssFile.readText(Charsets.UTF_8) }.getOrDefault(""))
+        } else {
+            base
+        }
+    }
+
+    @Synchronized
+    fun save(theme: WebThemeConfig) {
+        themeFile().writeText(toJsonObject(theme).toString(2), Charsets.UTF_8)
+        val cssFile = customCssFile()
+        if (theme.customCss.isNotBlank()) {
+            cssFile.writeText(theme.customCss, Charsets.UTF_8)
+        } else if (cssFile.exists()) {
+            cssFile.delete()
+        }
+    }
+
+    @Synchronized
+    fun reset(): WebThemeConfig {
+        themeFile().takeIf { it.exists() }?.delete()
+        customCssFile().takeIf { it.exists() }?.delete()
+        return WebThemeConfig()
+    }
+}
+
 object WebFilamentStore {
     private fun filamentFile() = File(WebDataPaths.dataDir(), "filament_slots.json")
 

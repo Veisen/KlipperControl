@@ -973,7 +973,7 @@ fun FilesTab(
         AppAlertDialog(
             onDismissRequest = { confirmBulkDelete = false },
             title = { Text("${s.deleteFileTitle} ($count)") },
-            text = { Text("${s.deleteFileConfirm}\n\n\${s.filesCountLabel}: $count") },
+            text = { Text("${s.deleteFileConfirm}\n\n${s.filesCountLabel}: $count") },
             confirmButton = {
                 Button(
                     onClick = {

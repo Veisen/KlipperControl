@@ -70,11 +70,16 @@ object CrashLogger {
 fun CrashReportDialog() {
     val context = LocalContext.current
     var crashText by remember { mutableStateOf(CrashLogger.read(context)) }
+    val s = remember {
+        val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+        val langCode = prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code
+        resolveStringsWithPacks(langCode, AppLanguageStore.listPacks(context)).first
+    }
 
     crashText?.let { report ->
         AppAlertDialog(
             onDismissRequest = { crashText = null },
-            title = { Text("Poslední pád aplikace") },
+            title = { Text(s.crashReportTitle) },
             text = {
                 Column(
                     modifier = Modifier
@@ -98,7 +103,7 @@ fun CrashReportDialog() {
                         crashText = null
                     }
                 ) {
-                    Text("Kopírovat a smazat")
+                    Text(s.crashCopyAndClear)
                 }
             },
             dismissButton = {
@@ -108,7 +113,7 @@ fun CrashReportDialog() {
                         crashText = null
                     }
                 ) {
-                    Text("Smazat")
+                    Text(s.crashClear)
                 }
             }
         )

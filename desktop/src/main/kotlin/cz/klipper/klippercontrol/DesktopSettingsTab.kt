@@ -286,7 +286,7 @@ fun DesktopSettingsTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
-                            val fd = FileDialog(null as Frame?, "Exportovat šablonu jazyka (JSON)", FileDialog.SAVE)
+                            val fd = FileDialog(null as Frame?, s.exportLangTemplateDialogTitle, FileDialog.SAVE)
                             fd.file = "klippercontrol-lang-en.json"
                             fd.isVisible = true
                             if (fd.directory != null && fd.file != null) {
@@ -304,11 +304,11 @@ fun DesktopSettingsTab(
                             }
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text(if (s.tabPrinter == "Tiskárna") "Šablona JSON" else "JSON Template") }
+                    ) { Text(s.jsonTemplateBtn) }
 
                     OutlinedButton(
                         onClick = {
-                            val fd = FileDialog(null as Frame?, "Importovat jazykový soubor (.json)", FileDialog.LOAD)
+                            val fd = FileDialog(null as Frame?, s.importLangJsonDialogTitle, FileDialog.LOAD)
                             fd.file = "*.json"
                             fd.isVisible = true
                             if (fd.directory != null && fd.file != null) {
@@ -325,7 +325,7 @@ fun DesktopSettingsTab(
                             }
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text(if (s.tabPrinter == "Tiskárna") "Nahrát jazyk (.json)" else "Load Lang (.json)") }
+                    ) { Text(s.loadLangJsonBtn) }
                 }
                 if (customLanguagePacks.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -361,7 +361,7 @@ fun DesktopSettingsTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
-                            val fd = FileDialog(null as Frame?, "Exportovat zálohu JSON", FileDialog.SAVE)
+                            val fd = FileDialog(null as Frame?, s.exportBackupDialogTitle, FileDialog.SAVE)
                             fd.file = "klipper_control_backup.json"
                             fd.isVisible = true
                             if (fd.directory != null && fd.file != null) {
@@ -379,7 +379,7 @@ fun DesktopSettingsTab(
 
                     Button(
                         onClick = {
-                            val fd = FileDialog(null as Frame?, "Importovat zálohu JSON", FileDialog.LOAD)
+                            val fd = FileDialog(null as Frame?, s.importBackupDialogTitle, FileDialog.LOAD)
                             fd.file = "*.json"
                             fd.isVisible = true
                             if (fd.directory != null && fd.file != null) {

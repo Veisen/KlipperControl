@@ -328,6 +328,7 @@ class KlipperWebBackend {
                 put("dashboardCards", WebConfigStore.dashboardCardsToJsonArray(cfg.dashboardCards))
             })
             put("customLanguages", WebLanguageStore.toJsonArray())
+            put("theme", WebThemeStore.toJsonObject(WebThemeStore.load()))
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
             put("printer", moonraker.state.value.toJsonObject())
             put("power", powerController.state.value.toJsonObject())
@@ -751,6 +752,26 @@ fun main(args: Array<String>) {
                     if (backend.config.languageCode.equals(code, ignoreCase = true)) {
                         backend.updateConfig(backend.config.copy(languageCode = "auto"))
                     }
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/theme") {
+                    call.respondJson(WebThemeStore.toJsonObject(WebThemeStore.load()))
+                }
+
+                post("/theme") {
+                    val obj = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                    if (obj == null) {
+                        call.respondJson(JSONObject().put("error", "Neplatný JSON"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val theme = WebThemeStore.fromJsonObject(obj)
+                    WebThemeStore.save(theme)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                post("/theme/reset") {
+                    WebThemeStore.reset()
                     call.respondJson(backend.buildBootstrapJson())
                 }
 

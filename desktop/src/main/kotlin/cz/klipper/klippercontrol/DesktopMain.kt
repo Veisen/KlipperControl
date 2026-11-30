@@ -239,6 +239,10 @@ fun main() = application {
         }
     }
 
+    val (strings, extraStrings) = remember(config.languageCode, customLanguagePacks) {
+        resolveStringsWithPacks(config.languageCode, customLanguagePacks)
+    }
+
     if (traySupported) {
         val trayIconPainter = remember(baseIconImage, printerState.connected) {
             BitmapPainter(createTrayIconImage(baseIconImage, printerState.connected).toComposeImageBitmap())
@@ -249,9 +253,9 @@ fun main() = application {
             tooltip = trayTooltip,
             onAction = { isVisible = true },
             menu = {
-                Item("Otevřít KlipperControl", onClick = { isVisible = true })
+                Item(strings.trayOpenApp, onClick = { isVisible = true })
                 Separator()
-                Item("Ukončit", onClick = {
+                Item(strings.trayExitApp, onClick = {
                     moonraker.disconnect()
                     powerController.stop()
                     exitApplication()
@@ -275,9 +279,6 @@ fun main() = application {
             title = "KlipperControl — ${activeProfile?.name ?: "Desktop"}",
             icon = appIconPainter
         ) {
-            val (strings, extraStrings) = remember(config.languageCode, customLanguagePacks) {
-                resolveStringsWithPacks(config.languageCode, customLanguagePacks)
-            }
             CompositionLocalProvider(
                 LocalStrings provides strings,
                 LocalExtraStrings provides extraStrings

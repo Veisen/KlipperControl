@@ -2426,7 +2426,7 @@ fun SettingsTab(
         if (uri != null) {
             try {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: throw IllegalStateException("Prázdný soubor")
+                    ?: throw IllegalStateException(s.emptyResponse)
                 AppLanguageStore.savePack(context, text, uri.lastPathSegment ?: "custom")
                     .onSuccess { pack ->
                         onReloadLanguagePacks()
@@ -2448,7 +2448,7 @@ fun SettingsTab(
         if (uri != null) {
             try {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: throw IllegalStateException("Prázdný soubor")
+                    ?: throw IllegalStateException(s.emptyResponse)
                 SettingsBackup.importFromJson(text)
                     .onSuccess { backup ->
                         onImportBackup(backup)
@@ -2732,9 +2732,9 @@ fun SettingsTab(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("Android Auto: Plná aplikace", fontWeight = FontWeight.Bold)
+                    Text(s.androidAutoFullTitle, fontWeight = FontWeight.Bold)
                     Text(
-                        "KlipperControl vykresluje na displeji auta kompletní rozhraní aplikace i za jízdy (vyžaduje Neznámé zdroje v AA a instalaci přes KingInstaller / adb -i com.android.vending).",
+                        s.androidAutoFullDesc,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2836,13 +2836,13 @@ fun SettingsTab(
                         onClick = { exportLangTemplateLauncher.launch("klippercontrol-lang-en.json") },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (s.tabPrinter == "Tiskárna") "Šablona JSON" else "JSON Template")
+                        Text(s.jsonTemplateBtn)
                     }
                     OutlinedButton(
                         onClick = { importLangPackLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (s.tabPrinter == "Tiskárna") "Nahrát jazyk (.json)" else "Load Lang (.json)")
+                        Text(s.loadLangJsonBtn)
                     }
                 }
 

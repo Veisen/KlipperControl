@@ -76,11 +76,27 @@ internal data class DesktopPrinterToolsStrings(
     val metadataTime: String,
     val metadataLayer: String,
     val metadataFilament: String,
-    val metadataTemps: String
+    val metadataTemps: String,
+    val freeLabel: String,
+    val fullUpdateStarted: String,
+    val updatingPrefix: String
 )
 
-internal fun desktopPrinterToolsDefaultStrings(isCzech: Boolean): DesktopPrinterToolsStrings = if (isCzech) {
-    DesktopPrinterToolsStrings(
+private fun detectDesktopPrinterToolsLang(tabPrinter: String): String = when (tabPrinter) {
+    "Tiskárna" -> "cs"
+    "Drucker" -> "de"
+    "Drukarka" -> "pl"
+    "Impresora" -> "es"
+    "Imprimante" -> "fr"
+    "打印机" -> "zh"
+    else -> "en"
+}
+
+internal fun desktopPrinterToolsDefaultStrings(isCzech: Boolean): DesktopPrinterToolsStrings =
+    desktopPrinterToolsDefaultStringsForLang(if (isCzech) "cs" else "en")
+
+internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): DesktopPrinterToolsStrings = when (langCode) {
+    "cs" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Mapa podložky)",
         bedMeshActive = "Aktivní",
         bedMeshEmpty = "Žádný aktivní mesh – spusť kalibraci nebo načti uložený profil.",
@@ -128,10 +144,277 @@ internal fun desktopPrinterToolsDefaultStrings(isCzech: Boolean): DesktopPrinter
         metadataTime = "Odhad času",
         metadataLayer = "Výška vrstvy",
         metadataFilament = "Filament",
-        metadataTemps = "Teploty"
+        metadataTemps = "Teploty",
+        freeLabel = "volné",
+        fullUpdateStarted = "Spuštěna aktualizace všeho",
+        updatingPrefix = "Aktualizuji"
     )
-} else {
-    DesktopPrinterToolsStrings(
+    "de" -> DesktopPrinterToolsStrings(
+        bedMeshTitle = "Bed Mesh",
+        bedMeshActive = "Aktiv",
+        bedMeshEmpty = "Kein aktives Mesh – Kalibrierung starten oder gespeichertes Profil laden.",
+        bedMeshCalibrate = "Kalibrieren",
+        bedMeshClear = "Leeren",
+        bedMeshSaveAs = "Profil speichern",
+        bedMeshProfileName = "Profilname",
+        calibrationTitle = "Kalibrierung & Input Shaper",
+        probeWizardBtn = "Papiertest (PROBE_CALIBRATE)",
+        probeWizardTitle = "Z-Kalibrierung (Papiertest)",
+        probeWizardHint = "1. PROBE_CALIBRATE starten.\n2. Düsenhöhe mit TESTZ feinjustieren.\n3. Mit ACCEPT bestätigen und SAVE_CONFIG speichern.",
+        screwsTiltBtn = "Bettschrauben (SCREWS_TILT)",
+        inputShaperTitle = "Input Shaper",
+        shaperCalibrateBtn = "Shaper kalibrieren",
+        moonrakerPowerTitle = "Moonraker Stromgeräte",
+        lockedPrinting = "Während Druck gesperrt",
+        spoolmanTitle = "Spoolman (Aktive Spule)",
+        spoolmanNone = "Keine Spule ausgewählt",
+        spoolmanPick = "Spule wählen",
+        spoolmanClear = "Entfernen",
+        announcementsTitle = "Moonraker-Ankündigungen",
+        dismissLabel = "Ausblenden",
+        systemAndUpdatesBtn = "Host-System, Dienste & Updates",
+        systemAndUpdatesTitle = "System, Dienste & Update Manager",
+        hostHealthTitle = "Host-Status",
+        servicesTitle = "Dienste",
+        updatesTitle = "Updates (Update Manager)",
+        updateAllBtn = "Alle aktualisieren",
+        updateBtn = "Aktualisieren",
+        upToDate = "Aktuell",
+        jobQueueTitle = "Druckwarteschlange",
+        addToQueue = "In Warteschlange",
+        startQueue = "Warteschlange starten",
+        pauseQueue = "Pausieren",
+        clearQueue = "Leeren",
+        hiddenMacros = "_Makros anzeigen",
+        macroParamsTitle = "Makro-Parameter",
+        runMacro = "Makro ausführen",
+        consoleHideTemps = "Status/Temp ausblenden",
+        consoleHistory = "Verlauf",
+        hideBackups = "Backups ausblenden",
+        newFolder = "Neuer Ordner",
+        folderNameLabel = "Ordnername",
+        searchInFile = "In Datei suchen...",
+        metadataTime = "Gesch. Zeit",
+        metadataLayer = "Schichthöhe",
+        metadataFilament = "Filament",
+        metadataTemps = "Temperaturen",
+        freeLabel = "frei",
+        fullUpdateStarted = "Voll-Update gestartet",
+        updatingPrefix = "Aktualisiere"
+    )
+    "pl" -> DesktopPrinterToolsStrings(
+        bedMeshTitle = "Bed Mesh (Mapa stołu)",
+        bedMeshActive = "Aktywny",
+        bedMeshEmpty = "Brak aktywnej siatki – uruchom kalibrację lub wczytaj profil.",
+        bedMeshCalibrate = "Kalibruj",
+        bedMeshClear = "Wyczyść",
+        bedMeshSaveAs = "Zapisz profil",
+        bedMeshProfileName = "Nazwa profilu",
+        calibrationTitle = "Kalibracja & Input Shaper",
+        probeWizardBtn = "Test kartki (PROBE_CALIBRATE)",
+        probeWizardTitle = "Kalibracja Z (Test kartki)",
+        probeWizardHint = "1. Uruchom PROBE_CALIBRATE.\n2. Dopasuj wysokość dyszy przez TESTZ.\n3. Zatwierdź ACCEPT i zapisz SAVE_CONFIG.",
+        screwsTiltBtn = "Śruby stołu (SCREWS_TILT)",
+        inputShaperTitle = "Input Shaper",
+        shaperCalibrateBtn = "Kalibruj Shaper",
+        moonrakerPowerTitle = "Zasilanie Moonraker",
+        lockedPrinting = "Zablokowane podczas druku",
+        spoolmanTitle = "Spoolman (Aktywna szpula)",
+        spoolmanNone = "Nie wybrano szpuli",
+        spoolmanPick = "Wybierz szpulę",
+        spoolmanClear = "Usuń",
+        announcementsTitle = "Ogłoszenia Moonraker",
+        dismissLabel = "Ukryj",
+        systemAndUpdatesBtn = "System hosta, usługi i aktualizacje",
+        systemAndUpdatesTitle = "System, usługi i Update Manager",
+        hostHealthTitle = "Stan hosta",
+        servicesTitle = "Usługi",
+        updatesTitle = "Aktualizacje (Update Manager)",
+        updateAllBtn = "Aktualizuj wszystko",
+        updateBtn = "Aktualizuj",
+        upToDate = "Aktualne",
+        jobQueueTitle = "Kolejka druku",
+        addToQueue = "Do kolejki",
+        startQueue = "Start kolejki",
+        pauseQueue = "Pauza",
+        clearQueue = "Wyczyść",
+        hiddenMacros = "Pokaż _makra",
+        macroParamsTitle = "Parametry makra",
+        runMacro = "Uruchom makro",
+        consoleHideTemps = "Ukryj status/temp",
+        consoleHistory = "Historia",
+        hideBackups = "Ukryj kopie",
+        newFolder = "Nowy folder",
+        folderNameLabel = "Nazwa folderu",
+        searchInFile = "Szukaj w pliku...",
+        metadataTime = "Szac. czas",
+        metadataLayer = "Wysokość warstwy",
+        metadataFilament = "Filament",
+        metadataTemps = "Temperatury",
+        freeLabel = "wolne",
+        fullUpdateStarted = "Rozpoczęto pełną aktualizację",
+        updatingPrefix = "Aktualizuję"
+    )
+    "es" -> DesktopPrinterToolsStrings(
+        bedMeshTitle = "Bed Mesh (Malla de cama)",
+        bedMeshActive = "Activo",
+        bedMeshEmpty = "Sin malla activa – inicia la calibración o carga un perfil.",
+        bedMeshCalibrate = "Calibrar",
+        bedMeshClear = "Limpiar",
+        bedMeshSaveAs = "Guardar perfil",
+        bedMeshProfileName = "Nombre del perfil",
+        calibrationTitle = "Calibración & Input Shaper",
+        probeWizardBtn = "Prueba de papel (PROBE_CALIBRATE)",
+        probeWizardTitle = "Calibración Z (Prueba de papel)",
+        probeWizardHint = "1. Inicia PROBE_CALIBRATE.\n2. Ajusta la boquilla con TESTZ.\n3. Confirma ACCEPT y guarda SAVE_CONFIG.",
+        screwsTiltBtn = "Tornillos cama (SCREWS_TILT)",
+        inputShaperTitle = "Input Shaper",
+        shaperCalibrateBtn = "Calibrar Shaper",
+        moonrakerPowerTitle = "Energía Moonraker",
+        lockedPrinting = "Bloqueado al imprimir",
+        spoolmanTitle = "Spoolman (Bobina activa)",
+        spoolmanNone = "Ninguna bobina seleccionada",
+        spoolmanPick = "Elegir bobina",
+        spoolmanClear = "Quitar",
+        announcementsTitle = "Anuncios de Moonraker",
+        dismissLabel = "Ocultar",
+        systemAndUpdatesBtn = "Sistema host, servicios y actualizaciones",
+        systemAndUpdatesTitle = "Sistema, servicios y Update Manager",
+        hostHealthTitle = "Estado del host",
+        servicesTitle = "Servicios",
+        updatesTitle = "Actualizaciones (Update Manager)",
+        updateAllBtn = "Actualizar todo",
+        updateBtn = "Actualizar",
+        upToDate = "Actualizado",
+        jobQueueTitle = "Cola de impresión",
+        addToQueue = "A la cola",
+        startQueue = "Iniciar cola",
+        pauseQueue = "Pausar",
+        clearQueue = "Vaciar",
+        hiddenMacros = "Mostrar _macros",
+        macroParamsTitle = "Parámetros de macro",
+        runMacro = "Ejecutar macro",
+        consoleHideTemps = "Ocultar estado/temp",
+        consoleHistory = "Historial",
+        hideBackups = "Ocultar copias",
+        newFolder = "Nueva carpeta",
+        folderNameLabel = "Nombre de carpeta",
+        searchInFile = "Buscar en archivo...",
+        metadataTime = "Tiempo est.",
+        metadataLayer = "Altura de capa",
+        metadataFilament = "Filamento",
+        metadataTemps = "Temperaturas",
+        freeLabel = "libre",
+        fullUpdateStarted = "Actualización completa iniciada",
+        updatingPrefix = "Actualizando"
+    )
+    "fr" -> DesktopPrinterToolsStrings(
+        bedMeshTitle = "Bed Mesh (Maillage plateau)",
+        bedMeshActive = "Actif",
+        bedMeshEmpty = "Aucun maillage actif – lancez la calibration ou chargez un profil.",
+        bedMeshCalibrate = "Calibrer",
+        bedMeshClear = "Effacer",
+        bedMeshSaveAs = "Enregistrer profil",
+        bedMeshProfileName = "Nom du profil",
+        calibrationTitle = "Calibration & Input Shaper",
+        probeWizardBtn = "Test papier (PROBE_CALIBRATE)",
+        probeWizardTitle = "Calibration Z (Test papier)",
+        probeWizardHint = "1. Lancez PROBE_CALIBRATE.\n2. Ajustez la buse avec TESTZ.\n3. Validez ACCEPT puis SAVE_CONFIG.",
+        screwsTiltBtn = "Vis du plateau (SCREWS_TILT)",
+        inputShaperTitle = "Input Shaper",
+        shaperCalibrateBtn = "Calibrer Shaper",
+        moonrakerPowerTitle = "Alimentation Moonraker",
+        lockedPrinting = "Verrouillé pendant l'impression",
+        spoolmanTitle = "Spoolman (Bobine active)",
+        spoolmanNone = "Aucune bobine sélectionnée",
+        spoolmanPick = "Choisir bobine",
+        spoolmanClear = "Retirer",
+        announcementsTitle = "Annonces Moonraker",
+        dismissLabel = "Masquer",
+        systemAndUpdatesBtn = "Système hôte, services & mises à jour",
+        systemAndUpdatesTitle = "Système, services & Update Manager",
+        hostHealthTitle = "État de l'hôte",
+        servicesTitle = "Services",
+        updatesTitle = "Mises à jour (Update Manager)",
+        updateAllBtn = "Tout mettre à jour",
+        updateBtn = "Mettre à jour",
+        upToDate = "À jour",
+        jobQueueTitle = "File d'impression",
+        addToQueue = "À la file",
+        startQueue = "Démarrer file",
+        pauseQueue = "Pause",
+        clearQueue = "Vider",
+        hiddenMacros = "Afficher _macros",
+        macroParamsTitle = "Paramètres macro",
+        runMacro = "Lancer macro",
+        consoleHideTemps = "Masquer état/temp",
+        consoleHistory = "Historique",
+        hideBackups = "Masquer sauvegardes",
+        newFolder = "Nouveau dossier",
+        folderNameLabel = "Nom du dossier",
+        searchInFile = "Chercher dans le fichier...",
+        metadataTime = "Temps est.",
+        metadataLayer = "Hauteur couche",
+        metadataFilament = "Filament",
+        metadataTemps = "Températures",
+        freeLabel = "libre",
+        fullUpdateStarted = "Mise à jour complète lancée",
+        updatingPrefix = "Mise à jour"
+    )
+    "zh" -> DesktopPrinterToolsStrings(
+        bedMeshTitle = "热床网格 (Bed Mesh)",
+        bedMeshActive = "已激活",
+        bedMeshEmpty = "暂无激活网格 – 请运行校准或加载已保存的配置。",
+        bedMeshCalibrate = "校准",
+        bedMeshClear = "清除",
+        bedMeshSaveAs = "保存配置",
+        bedMeshProfileName = "配置名称",
+        calibrationTitle = "校准与共振补偿",
+        probeWizardBtn = "纸张测试 (PROBE_CALIBRATE)",
+        probeWizardTitle = "Z 轴校准 (纸张测试)",
+        probeWizardHint = "1. 启动 PROBE_CALIBRATE。\n2. 使用 TESTZ 微调喷嘴高度。\n3. 确认 ACCEPT 并执行 SAVE_CONFIG。",
+        screwsTiltBtn = "调平螺丝 (SCREWS_TILT)",
+        inputShaperTitle = "共振补偿 (Input Shaper)",
+        shaperCalibrateBtn = "校准 Shaper",
+        moonrakerPowerTitle = "Moonraker 电源设备",
+        lockedPrinting = "打印期间已锁定",
+        spoolmanTitle = "Spoolman (当前料盘)",
+        spoolmanNone = "未选择料盘",
+        spoolmanPick = "选择料盘",
+        spoolmanClear = "取消",
+        announcementsTitle = "Moonraker 公告",
+        dismissLabel = "隐藏",
+        systemAndUpdatesBtn = "主机系统、服务与更新",
+        systemAndUpdatesTitle = "系统、服务与 Update Manager",
+        hostHealthTitle = "主机状态",
+        servicesTitle = "服务",
+        updatesTitle = "更新 (Update Manager)",
+        updateAllBtn = "全部更新",
+        updateBtn = "更新",
+        upToDate = "已是最新",
+        jobQueueTitle = "打印队列",
+        addToQueue = "加入队列",
+        startQueue = "开始队列",
+        pauseQueue = "暂停",
+        clearQueue = "清空",
+        hiddenMacros = "显示 _宏",
+        macroParamsTitle = "宏参数",
+        runMacro = "运行宏",
+        consoleHideTemps = "隐藏状态/温度",
+        consoleHistory = "历史",
+        hideBackups = "隐藏备份",
+        newFolder = "新建文件夹",
+        folderNameLabel = "文件夹名称",
+        searchInFile = "在文件中搜索...",
+        metadataTime = "预计耗时",
+        metadataLayer = "层高",
+        metadataFilament = "耗材",
+        metadataTemps = "温度",
+        freeLabel = "可用",
+        fullUpdateStarted = "已开始全部更新",
+        updatingPrefix = "正在更新"
+    )
+    else -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
         bedMeshActive = "Active",
         bedMeshEmpty = "No active mesh – run calibration or load a saved profile.",
@@ -179,7 +462,10 @@ internal fun desktopPrinterToolsDefaultStrings(isCzech: Boolean): DesktopPrinter
         metadataTime = "Est. time",
         metadataLayer = "Layer height",
         metadataFilament = "Filament",
-        metadataTemps = "Temps"
+        metadataTemps = "Temps",
+        freeLabel = "free",
+        fullUpdateStarted = "Full update started",
+        updatingPrefix = "Updating"
     )
 }
 
@@ -233,7 +519,10 @@ internal fun desktopPrinterToolsDefaultStringsMap(isCzech: Boolean): Map<String,
         "metadataTime" to d.metadataTime,
         "metadataLayer" to d.metadataLayer,
         "metadataFilament" to d.metadataFilament,
-        "metadataTemps" to d.metadataTemps
+        "metadataTemps" to d.metadataTemps,
+        "freeLabel" to d.freeLabel,
+        "fullUpdateStarted" to d.fullUpdateStarted,
+        "updatingPrefix" to d.updatingPrefix
     )
 }
 
@@ -242,7 +531,7 @@ internal fun rememberDesktopPrinterToolsStrings(): DesktopPrinterToolsStrings {
     val s = LocalStrings.current
     val extra = LocalExtraStrings.current
     return remember(s.tabPrinter, extra) {
-        val base = desktopPrinterToolsDefaultStrings(s.tabPrinter == "Tiskárna")
+        val base = desktopPrinterToolsDefaultStringsForLang(detectDesktopPrinterToolsLang(s.tabPrinter))
         if (extra.isEmpty()) return@remember base
         fun g(k: String, fb: String): String = extra[k]?.takeIf { it.isNotEmpty() } ?: fb
         DesktopPrinterToolsStrings(
@@ -293,7 +582,10 @@ internal fun rememberDesktopPrinterToolsStrings(): DesktopPrinterToolsStrings {
             metadataTime = g("metadataTime", base.metadataTime),
             metadataLayer = g("metadataLayer", base.metadataLayer),
             metadataFilament = g("metadataFilament", base.metadataFilament),
-            metadataTemps = g("metadataTemps", base.metadataTemps)
+            metadataTemps = g("metadataTemps", base.metadataTemps),
+            freeLabel = g("freeLabel", base.freeLabel),
+            fullUpdateStarted = g("fullUpdateStarted", base.fullUpdateStarted),
+            updatingPrefix = g("updatingPrefix", base.updatingPrefix)
         )
     }
 }
@@ -754,7 +1046,7 @@ fun DesktopSystemHealthAndUpdatesDialog(
                     if (st.diskTotalGb > 0) {
                         val usedGb = (st.diskTotalGb - st.diskFreeGb).coerceAtLeast(0.0)
                         val diskRatio = (usedGb / st.diskTotalGb).toFloat().coerceIn(0f, 1f)
-                        Text(String.format(Locale.US, "Disk: %.1f / %.1f GB (free %.1f GB)", usedGb, st.diskTotalGb, st.diskFreeGb), style = MaterialTheme.typography.bodySmall)
+                        Text(String.format(Locale.US, "Disk: %.1f / %.1f GB (%s %.1f GB)", usedGb, st.diskTotalGb, f.freeLabel, st.diskFreeGb), style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(progress = { diskRatio }, modifier = Modifier.fillMaxWidth())
                     }
                     if (st.throttledFlags.isNotEmpty()) {
@@ -791,7 +1083,7 @@ fun DesktopSystemHealthAndUpdatesDialog(
                             Button(
                                 onClick = {
                                     moonraker.upgradeUpdateTarget("all") { ok, err ->
-                                        actionMsg = if (ok) "Full update started" else "${s.errorPrefix}: $err"
+                                        actionMsg = if (ok) f.fullUpdateStarted else "${s.errorPrefix}: $err"
                                     }
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -812,7 +1104,7 @@ fun DesktopSystemHealthAndUpdatesDialog(
                                 FilledTonalButton(
                                     onClick = {
                                         moonraker.upgradeUpdateTarget(u.name) { ok, err ->
-                                            actionMsg = if (ok) "Updating ${u.name}..." else "${s.errorPrefix}: $err"
+                                            actionMsg = if (ok) "${f.updatingPrefix} ${u.name}..." else "${s.errorPrefix}: $err"
                                         }
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)

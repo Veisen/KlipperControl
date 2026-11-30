@@ -15,12 +15,15 @@ object NotificationHelper {
     private const val CHANNEL_ID = "klipper_print_alerts"
 
     fun createChannel(context: Context) {
+        val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+        val langCode = prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code
+        val s = resolveStringsWithPacks(langCode, AppLanguageStore.listPacks(context)).first
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Stav tisku",
+            s.notifChannelName,
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Upozornění na dokončení, pauzu nebo chybu tisku"
+            description = s.notifChannelDesc
         }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(channel)
