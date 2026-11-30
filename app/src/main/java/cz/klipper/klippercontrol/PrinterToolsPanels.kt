@@ -1,0 +1,1012 @@
+package cz.klipper.klippercontrol
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+
+internal data class PrinterToolsStrings(
+    val bedMeshTitle: String,
+    val bedMeshActive: String,
+    val bedMeshEmpty: String,
+    val bedMeshRange: String,
+    val bedMeshCalibrate: String,
+    val bedMeshClear: String,
+    val bedMeshSaveAs: String,
+    val bedMeshProfileName: String,
+    val calibrationTitle: String,
+    val probeWizardBtn: String,
+    val probeWizardTitle: String,
+    val probeWizardHint: String,
+    val screwsTiltBtn: String,
+    val inputShaperTitle: String,
+    val shaperCalibrateBtn: String,
+    val moonrakerPowerTitle: String,
+    val lockedPrinting: String,
+    val spoolmanTitle: String,
+    val spoolmanNone: String,
+    val spoolmanPick: String,
+    val spoolmanClear: String,
+    val announcementsTitle: String,
+    val dismissLabel: String,
+    val systemAndUpdatesBtn: String,
+    val systemAndUpdatesTitle: String,
+    val hostHealthTitle: String,
+    val servicesTitle: String,
+    val updatesTitle: String,
+    val updateAllBtn: String,
+    val updateBtn: String,
+    val upToDate: String,
+    val updateAvailable: String,
+    val jobQueueTitle: String,
+    val jobQueueEmpty: String,
+    val addToQueue: String,
+    val startQueue: String,
+    val pauseQueue: String,
+    val clearQueue: String,
+    val hiddenMacros: String,
+    val macroParamsTitle: String,
+    val runMacro: String,
+    val consoleHideTemps: String,
+    val consoleHistory: String,
+    val hideBackups: String,
+    val newFolder: String,
+    val folderNameLabel: String,
+    val searchInFile: String,
+    val metadataTime: String,
+    val metadataLayer: String,
+    val metadataFilament: String,
+    val metadataTemps: String
+)
+
+@Composable
+internal fun rememberPrinterToolsStrings(): PrinterToolsStrings {
+    val s = LocalStrings.current
+    return remember(s.tabPrinter) {
+        when (s.tabPrinter) {
+            "Tiskárna" -> PrinterToolsStrings(
+                bedMeshTitle = "Bed Mesh (Mapa podložky)",
+                bedMeshActive = "Aktivní",
+                bedMeshEmpty = "Žádný aktivní mesh – spusť kalibraci nebo načti uložený profil.",
+                bedMeshRange = "Rozsah",
+                bedMeshCalibrate = "Kalibrovat",
+                bedMeshClear = "Vyčistit",
+                bedMeshSaveAs = "Uložit profil",
+                bedMeshProfileName = "Název profilu",
+                calibrationTitle = "Kalibrace & Input Shaper",
+                probeWizardBtn = "Paper Test (PROBE_CALIBRATE)",
+                probeWizardTitle = "Kalibrace Z (Paper Test)",
+                probeWizardHint = "1. Spusť PROBE_CALIBRATE.\n2. Dolaď výšku trysky pomocí TESTZ.\n3. Potvrď ACCEPT a ulož SAVE_CONFIG.",
+                screwsTiltBtn = "Šrouby podložky (SCREWS_TILT)",
+                inputShaperTitle = "Input Shaper",
+                shaperCalibrateBtn = "Kalibrovat Shaper",
+                moonrakerPowerTitle = "Moonraker napájení",
+                lockedPrinting = "Zamčeno při tisku",
+                spoolmanTitle = "Spoolman (Aktivní cívka)",
+                spoolmanNone = "Nevybrána žádná cívka",
+                spoolmanPick = "Vybrat cívku",
+                spoolmanClear = "Odebrat",
+                announcementsTitle = "Oznámení Moonrakeru",
+                dismissLabel = "Skrýt",
+                systemAndUpdatesBtn = "Systém hostitele, služby & aktualizace",
+                systemAndUpdatesTitle = "Systém, služby & Update Manager",
+                hostHealthTitle = "Stav hostitele",
+                servicesTitle = "Služby",
+                updatesTitle = "Aktualizace (Update Manager)",
+                updateAllBtn = "Aktualizovat vše",
+                updateBtn = "Aktualizovat",
+                upToDate = "Aktuální",
+                updateAvailable = "Dostupná aktualizace",
+                jobQueueTitle = "Tisková fronta",
+                jobQueueEmpty = "Fronta je prázdná",
+                addToQueue = "Do fronty",
+                startQueue = "Spustit frontu",
+                pauseQueue = "Pozastavit",
+                clearQueue = "Vyčistit",
+                hiddenMacros = "Zobrazit _makra",
+                macroParamsTitle = "Parametry makra",
+                runMacro = "Spustit makro",
+                consoleHideTemps = "Skrýt stav/teploty",
+                consoleHistory = "Historie",
+                hideBackups = "Skrýt zálohy",
+                newFolder = "Nová složka",
+                folderNameLabel = "Název složky",
+                searchInFile = "Hledat v souboru...",
+                metadataTime = "Odhad času",
+                metadataLayer = "Výška vrstvy",
+                metadataFilament = "Filament",
+                metadataTemps = "Teploty"
+            )
+            else -> PrinterToolsStrings(
+                bedMeshTitle = "Bed Mesh",
+                bedMeshActive = "Active",
+                bedMeshEmpty = "No active mesh – run calibration or load a saved profile.",
+                bedMeshRange = "Variance",
+                bedMeshCalibrate = "Calibrate",
+                bedMeshClear = "Clear",
+                bedMeshSaveAs = "Save profile",
+                bedMeshProfileName = "Profile name",
+                calibrationTitle = "Calibration & Input Shaper",
+                probeWizardBtn = "Paper Test (PROBE_CALIBRATE)",
+                probeWizardTitle = "Z Calibration (Paper Test)",
+                probeWizardHint = "1. Start PROBE_CALIBRATE.\n2. Fine-tune nozzle height using TESTZ.\n3. Confirm ACCEPT and SAVE_CONFIG.",
+                screwsTiltBtn = "Bed Screws (SCREWS_TILT)",
+                inputShaperTitle = "Input Shaper",
+                shaperCalibrateBtn = "Calibrate Shaper",
+                moonrakerPowerTitle = "Moonraker Power Devices",
+                lockedPrinting = "Locked while printing",
+                spoolmanTitle = "Spoolman (Active Spool)",
+                spoolmanNone = "No spool selected",
+                spoolmanPick = "Select spool",
+                spoolmanClear = "Unset",
+                announcementsTitle = "Moonraker Announcements",
+                dismissLabel = "Dismiss",
+                systemAndUpdatesBtn = "Host System, Services & Updates",
+                systemAndUpdatesTitle = "System, Services & Update Manager",
+                hostHealthTitle = "Host Health",
+                servicesTitle = "Services",
+                updatesTitle = "Updates (Update Manager)",
+                updateAllBtn = "Update All",
+                updateBtn = "Update",
+                upToDate = "Up to date",
+                updateAvailable = "Update available",
+                jobQueueTitle = "Job Queue",
+                jobQueueEmpty = "Queue is empty",
+                addToQueue = "Add to Queue",
+                startQueue = "Start Queue",
+                pauseQueue = "Pause",
+                clearQueue = "Clear",
+                hiddenMacros = "Show _macros",
+                macroParamsTitle = "Macro Parameters",
+                runMacro = "Run Macro",
+                consoleHideTemps = "Hide status/temps",
+                consoleHistory = "History",
+                hideBackups = "Hide backups",
+                newFolder = "New folder",
+                folderNameLabel = "Folder name",
+                searchInFile = "Search in file...",
+                metadataTime = "Est. time",
+                metadataLayer = "Layer height",
+                metadataFilament = "Filament",
+                metadataTemps = "Temps"
+            )
+        }
+    }
+}
+
+private fun meshColorForRatio(t: Float): Color {
+    val c = t.coerceIn(0f, 1f)
+    return when {
+        c < 0.25f -> {
+            val k = c / 0.25f
+            Color(red = 0.15f * (1 - k), green = 0.35f + 0.5f * k, blue = 0.95f)
+        }
+        c < 0.5f -> {
+            val k = (c - 0.25f) / 0.25f
+            Color(red = 0.1f + 0.1f * k, green = 0.85f, blue = 0.95f * (1 - k) + 0.25f * k)
+        }
+        c < 0.75f -> {
+            val k = (c - 0.5f) / 0.25f
+            Color(red = 0.2f + 0.75f * k, green = 0.85f - 0.05f * k, blue = 0.2f * (1 - k))
+        }
+        else -> {
+            val k = (c - 0.75f) / 0.25f
+            Color(red = 0.95f, green = 0.8f * (1 - k) + 0.18f * k, blue = 0.15f)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BedMeshCard(state: PrinterState, moonraker: MoonrakerClient) {
+    if (!state.hasBedMesh && state.bedMesh.probedMatrix.isEmpty() && state.bedMesh.profiles.isEmpty()) return
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+    val mesh = state.bedMesh
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var saveProfileName by remember { mutableStateOf("default") }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(f.bedMeshTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (mesh.activeProfile.isNotBlank()) {
+                        Text(
+                            "${f.bedMeshActive}: ${mesh.activeProfile}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (mesh.probedMatrix.isNotEmpty()) {
+                    Text(
+                        String.format(Locale.US, "Δ %.3f mm", mesh.variance),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            if (mesh.probedMatrix.isNotEmpty()) {
+                val rows = mesh.probedMatrix.size
+                val cols = mesh.probedMatrix.firstOrNull()?.size ?: 0
+                val minZ = mesh.minZ
+                val maxZ = mesh.maxZ
+                val span = (maxZ - minZ).takeIf { it > 0.0001f } ?: 0.001f
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF101318))
+                        .padding(6.dp)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (rows > 0 && cols > 0) {
+                            val cellW = size.width / cols.toFloat()
+                            val cellH = size.height / rows.toFloat()
+                            for (r in 0 until rows) {
+                                // Klipper matrix row 0 is front-left (min Y), draw bottom-to-top so back is top
+                                val drawRow = rows - 1 - r
+                                val rowVals = mesh.probedMatrix[r]
+                                for (c in 0 until minOf(cols, rowVals.size)) {
+                                    val z = rowVals[c]
+                                    val t = ((z - minZ) / span).coerceIn(0f, 1f)
+                                    val color = meshColorForRatio(t)
+                                    drawRect(
+                                        color = color,
+                                        topLeft = Offset(c * cellW, drawRow * cellH),
+                                        size = Size(cellW + 0.5f, cellH + 0.5f)
+                                    )
+                                    drawRect(
+                                        color = Color.Black.copy(alpha = 0.25f),
+                                        topLeft = Offset(c * cellW, drawRow * cellH),
+                                        size = Size(cellW, cellH),
+                                        style = Stroke(width = 1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        String.format(Locale.US, "Min: %+.3f mm", minZ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF60A5FA)
+                    )
+                    Text(
+                        "${cols}×${rows} (${mesh.meshMinX.toInt()}..${mesh.meshMaxX.toInt()} × ${mesh.meshMinY.toInt()}..${mesh.meshMaxY.toInt()})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        String.format(Locale.US, "Max: %+.3f mm", maxZ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFF87171)
+                    )
+                }
+            } else {
+                Text(
+                    f.bedMeshEmpty,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (mesh.profiles.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    mesh.profiles.forEach { prof ->
+                        val isActive = prof == mesh.activeProfile
+                        InputChip(
+                            selected = isActive,
+                            onClick = { moonraker.loadBedMeshProfile(prof) },
+                            label = { Text(prof, maxLines = 1) },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = s.deleteAction,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { moonraker.removeBedMeshProfile(prof) }
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = { moonraker.bedMeshCalibrate() },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(f.bedMeshCalibrate, style = MaterialTheme.typography.labelMedium)
+                }
+                if (mesh.probedMatrix.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = {
+                            saveProfileName = mesh.activeProfile.ifBlank { "default" }
+                            showSaveDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(f.bedMeshSaveAs, style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { moonraker.clearBedMesh() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(f.bedMeshClear, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSaveDialog) {
+        AppAlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text(f.bedMeshSaveAs) },
+            text = {
+                OutlinedTextField(
+                    value = saveProfileName,
+                    onValueChange = { saveProfileName = it },
+                    label = { Text(f.bedMeshProfileName) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val name = saveProfileName.trim().ifBlank { "default" }
+                    moonraker.saveBedMeshProfile(name)
+                    showSaveDialog = false
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CalibrationAndShaperCard(state: PrinterState, moonraker: MoonrakerClient) {
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+    var showProbeWizard by remember { mutableStateOf(false) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(f.calibrationTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (state.hasProbe) {
+                    FilledTonalButton(onClick = { showProbeWizard = true }) {
+                        Text(f.probeWizardBtn, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                OutlinedButton(onClick = { moonraker.screwsTiltCalculate() }) {
+                    Text(f.screwsTiltBtn, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(onClick = { moonraker.motorsOff() }) {
+                    Text(s.motorsOffAction, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            if (state.hasInputShaper) {
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(f.inputShaperTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            String.format(
+                                Locale.US,
+                                "X: %s @ %.1f Hz   •   Y: %s @ %.1f Hz",
+                                state.shaperTypeX.uppercase().ifBlank { "—" },
+                                state.shaperFreqX,
+                                state.shaperTypeY.uppercase().ifBlank { "—" },
+                                state.shaperFreqY
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { moonraker.shaperCalibrate() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(f.shaperCalibrateBtn, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showProbeWizard) {
+        AppAlertDialog(
+            onDismissRequest = { showProbeWizard = false },
+            title = { Text(f.probeWizardTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(f.probeWizardHint, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = { moonraker.probeCalibrate() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("PROBE_CALIBRATE") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(-0.5, -0.1, -0.05, -0.01).forEach { step ->
+                            OutlinedButton(
+                                onClick = { moonraker.testZ(step) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(String.format(Locale.US, "%.2f", step), fontSize = 11.sp) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(0.01, 0.05, 0.1, 0.5).forEach { step ->
+                            OutlinedButton(
+                                onClick = { moonraker.testZ(step) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(String.format(Locale.US, "+%.2f", step), fontSize = 11.sp) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                moonraker.probeAbort()
+                                showProbeWizard = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("ABORT") }
+                        Button(
+                            onClick = {
+                                moonraker.probeAccept()
+                                showProbeWizard = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("ACCEPT") }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            moonraker.saveConfig()
+                            showProbeWizard = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("SAVE_CONFIG") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProbeWizard = false }) { Text(s.close) }
+            }
+        )
+    }
+}
+
+@Composable
+fun MoonrakerPowerDevicesCard(state: PrinterState, moonraker: MoonrakerClient) {
+    if (state.moonrakerPowerDevices.isEmpty()) return
+    val f = rememberPrinterToolsStrings()
+    val isPrinting = state.printState == "printing" || state.printState == "paused"
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(f.moonrakerPowerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            state.moonrakerPowerDevices.forEach { dev ->
+                val locked = dev.lockedWhilePrinting && isPrinting
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(dev.device, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        val sub = listOfNotNull(
+                            dev.type.takeIf { it.isNotBlank() },
+                            if (locked) f.lockedPrinting else null
+                        ).joinToString(" • ")
+                        if (sub.isNotBlank()) {
+                            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(
+                        checked = dev.isOn,
+                        enabled = !locked,
+                        onCheckedChange = { on ->
+                            moonraker.setDevicePower(dev.device, if (on) "on" else "off")
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SpoolmanCard(state: PrinterState, moonraker: MoonrakerClient) {
+    if (!state.spoolmanConnected) return
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+    var showPicker by remember { mutableStateOf(false) }
+    val active = state.spoolmanSpools.firstOrNull { it.id == state.spoolmanActiveId }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                val dotColor = parseSpoolColor(active?.colorHex)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(dotColor ?: MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Column {
+                    Text(f.spoolmanTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    if (active != null) {
+                        Text(
+                            "${active.vendor} ${active.name} (${active.material})".trim(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            String.format(Locale.US, "#%d • %.0f / %.0f g", active.id, active.remainingWeightG, active.initialWeightG),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(f.spoolmanNone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    moonraker.fetchSpoolman()
+                    showPicker = true
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) { Text(f.spoolmanPick, style = MaterialTheme.typography.labelMedium) }
+        }
+    }
+
+    if (showPicker) {
+        AppAlertDialog(
+            onDismissRequest = { showPicker = false },
+            title = { Text(f.spoolmanTitle) },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.spoolmanSpools.isEmpty()) {
+                        Text(f.spoolmanNone, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        state.spoolmanSpools.forEach { sp ->
+                            val selected = sp.id == state.spoolmanActiveId
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                tonalElevation = if (selected) 4.dp else 1.dp,
+                                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    moonraker.setActiveSpool(sp.id)
+                                    showPicker = false
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(parseSpoolColor(sp.colorHex) ?: Color.Gray)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${sp.vendor} ${sp.name}".trim(), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            String.format(Locale.US, "#%d • %s • %.0f g", sp.id, sp.material, sp.remainingWeightG),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (state.spoolmanActiveId != null) {
+                    TextButton(onClick = {
+                        moonraker.setActiveSpool(null)
+                        showPicker = false
+                    }) { Text(f.spoolmanClear) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPicker = false }) { Text(s.close) }
+            }
+        )
+    }
+}
+
+private fun parseSpoolColor(hex: String?): Color? {
+    if (hex.isNullOrBlank()) return null
+    val clean = hex.trim().removePrefix("#")
+    if (clean.length < 6) return null
+    val rgb = clean.take(6).toLongOrNull(16) ?: return null
+    return Color(0xFF000000L or rgb)
+}
+
+@Composable
+fun AnnouncementsBanner(state: PrinterState, moonraker: MoonrakerClient) {
+    if (state.announcements.isEmpty()) return
+    val f = rememberPrinterToolsStrings()
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        state.announcements.take(3).forEach { ann ->
+            val isHigh = ann.priority.equals("high", true) || ann.priority.equals("critical", true)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isHigh) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "${f.announcementsTitle}: ${ann.title}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (ann.description.isNotBlank()) {
+                            Text(ann.description, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    TextButton(onClick = { moonraker.dismissAnnouncement(ann.entryId) }) {
+                        Text(f.dismissLabel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SystemHealthAndUpdatesDialog(
+    moonraker: MoonrakerClient,
+    onDismiss: () -> Unit
+) {
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+    var stats by remember { mutableStateOf<SystemStatsInfo?>(null) }
+    var updates by remember { mutableStateOf<List<UpdateRepoInfo>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var actionMsg by remember { mutableStateOf<String?>(null) }
+
+    fun reloadAll() {
+        loading = true
+        moonraker.fetchSystemStats { st ->
+            stats = st
+            loading = false
+        }
+        moonraker.fetchUpdateStatus { list, _ ->
+            updates = list
+        }
+    }
+
+    LaunchedEffect(Unit) { reloadAll() }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(f.systemAndUpdatesTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = { reloadAll() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = s.refresh)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (loading && stats == null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                actionMsg?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+
+                stats?.let { st ->
+                    Text(f.hostHealthTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (st.osDistro.isNotBlank()) {
+                        Text(st.osDistro, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val cpuRatio = (st.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f)
+                    Text(String.format(Locale.US, "CPU: %.1f%% %s", st.cpuPercent, st.hostTempC?.let { String.format(Locale.US, "(%.1f °C)", it) }.orEmpty()), style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(progress = { cpuRatio }, modifier = Modifier.fillMaxWidth())
+
+                    if (st.memTotalMb > 0) {
+                        val memRatio = (st.memUsedMb / st.memTotalMb).toFloat().coerceIn(0f, 1f)
+                        Text(String.format(Locale.US, "RAM: %.0f / %.0f MB", st.memUsedMb, st.memTotalMb), style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(progress = { memRatio }, modifier = Modifier.fillMaxWidth())
+                    }
+
+                    if (st.diskTotalGb > 0) {
+                        val usedGb = (st.diskTotalGb - st.diskFreeGb).coerceAtLeast(0.0)
+                        val diskRatio = (usedGb / st.diskTotalGb).toFloat().coerceIn(0f, 1f)
+                        Text(String.format(Locale.US, "Disk: %.1f / %.1f GB (free %.1f GB)", usedGb, st.diskTotalGb, st.diskFreeGb), style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(progress = { diskRatio }, modifier = Modifier.fillMaxWidth())
+                    }
+
+                    if (st.throttledFlags.isNotEmpty()) {
+                        Text(
+                            "⚠ ${st.throttledFlags.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (st.services.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(f.servicesTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            st.services.forEach { svc ->
+                                OutlinedButton(
+                                    onClick = {
+                                        moonraker.controlService(svc, "restart") { ok, err ->
+                                            actionMsg = if (ok) "Restart: $svc OK" else "${s.errorPrefix}: $err"
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(svc, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (updates.isNotEmpty()) {
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(f.updatesTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (updates.any { it.hasUpdate }) {
+                            Button(
+                                onClick = {
+                                    moonraker.upgradeUpdateTarget("all") { ok, err ->
+                                        actionMsg = if (ok) "Full update started" else "${s.errorPrefix}: $err"
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text(f.updateAllBtn, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                    updates.forEach { u ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(u.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (u.hasUpdate) "${u.currentVersion} → ${u.remoteVersion}" else "${u.currentVersion} (${f.upToDate})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (u.hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (u.hasUpdate) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        moonraker.upgradeUpdateTarget(u.name) { ok, err ->
+                                            actionMsg = if (ok) "Updating ${u.name}..." else "${s.errorPrefix}: $err"
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text(f.updateBtn, style = MaterialTheme.typography.labelSmall) }
+                            } else {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        }
+    )
+}
+
+@Composable
+fun JobQueueCard(state: PrinterState, moonraker: MoonrakerClient) {
+    if (state.jobQueue.isEmpty()) return
+    val f = rememberPrinterToolsStrings()
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${f.jobQueueTitle} (${state.jobQueue.size}) • ${state.jobQueueState}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (state.jobQueueState != "playing") {
+                        TextButton(
+                            onClick = { moonraker.startJobQueue() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text(f.startQueue, style = MaterialTheme.typography.labelSmall) }
+                    } else {
+                        TextButton(
+                            onClick = { moonraker.pauseJobQueue() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) { Text(f.pauseQueue, style = MaterialTheme.typography.labelSmall) }
+                    }
+                    TextButton(
+                        onClick = { moonraker.clearJobQueue() },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) { Text(f.clearQueue, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            state.jobQueue.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        item.filename.substringAfterLast("/"),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { moonraker.removeJobQueue(listOf(item.jobId)) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MacroParamsDialog(
+    macro: MacroInfo,
+    onDismiss: () -> Unit,
+    onExecute: (String) -> Unit
+) {
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+    val values = remember(macro.name) {
+        mutableStateMapOf<String, String>().apply {
+            macro.params.forEach { p -> put(p.name, p.defaultValue) }
+        }
+    }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${macro.name} — ${f.macroParamsTitle}", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                macro.params.forEach { p ->
+                    OutlinedTextField(
+                        value = values[p.name].orEmpty(),
+                        onValueChange = { values[p.name] = it },
+                        label = { Text(p.name) },
+                        placeholder = { if (p.defaultValue.isNotBlank()) Text(p.defaultValue) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val args = macro.params.mapNotNull { p ->
+                    val v = values[p.name]?.trim().orEmpty()
+                    if (v.isBlank()) null
+                    else if (v.contains(" ")) "${p.name}=\"$v\"" else "${p.name}=$v"
+                }
+                val cmd = if (args.isEmpty()) macro.name else "${macro.name} ${args.joinToString(" ")}"
+                onExecute(cmd)
+            }) { Text(f.runMacro) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
+        }
+    )
+}

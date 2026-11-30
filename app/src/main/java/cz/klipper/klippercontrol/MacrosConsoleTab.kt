@@ -1,6 +1,7 @@
 package cz.klipper.klippercontrol
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -26,18 +28,65 @@ fun MacrosConsoleTab(
     isWide: Boolean
 ) {
     val s = LocalStrings.current
+    val f = rememberPrinterToolsStrings()
     var macroFilter by remember { mutableStateOf("") }
+    var showHiddenMacros by remember { mutableStateOf(false) }
+    var selectedMacroForParams by remember { mutableStateOf<MacroInfo?>(null) }
+
     var gcodeInput by remember { mutableStateOf("") }
+    var hideTempStatus by remember { mutableStateOf(true) }
+    val commandHistory = remember { mutableStateListOf<String>() }
     val listState = rememberLazyListState()
 
-    val filteredMacros = remember(state.macros, macroFilter) {
-        if (macroFilter.isBlank()) state.macros
-        else state.macros.filter { it.contains(macroFilter.trim(), ignoreCase = true) }
+    val allMacroInfos = remember(state.macroInfos, state.macros) {
+        if (state.macroInfos.isNotEmpty()) state.macroInfos
+        else state.macros.map { MacroInfo(name = it, isHidden = it.startsWith("_")) }
     }
 
-    LaunchedEffect(state.consoleLog.size) {
-        if (state.consoleLog.isNotEmpty()) {
-            listState.animateScrollToItem(state.consoleLog.lastIndex)
+    val filteredMacros = remember(allMacroInfos, macroFilter, showHiddenMacros) {
+        allMacroInfos.filter { m ->
+            (showHiddenMacros || !m.isHidden) &&
+                (macroFilter.isBlank() || m.name.contains(macroFilter.trim(), ignoreCase = true))
+        }
+    }
+
+    val visibleConsole = remember(state.consoleLog, hideTempStatus) {
+        if (!hideTempStatus) state.consoleLog
+        else state.consoleLog.filterNot { entry ->
+            !entry.isCommand && (entry.text == "ok" || entry.text.startsWith("B:") || entry.text.startsWith("T:"))
+        }
+    }
+
+    val autocompleteSuggestions = remember(gcodeInput, state.gcodeHelp, allMacroInfos) {
+        val token = gcodeInput.trim().substringBefore(" ")
+        if (token.isBlank()) emptyList()
+        else {
+            val pool = (state.gcodeHelp.keys + allMacroInfos.filter { !it.isHidden }.map { it.name })
+                .distinct()
+                .sorted()
+            pool.filter { it.startsWith(token, ignoreCase = true) || it.contains(token, ignoreCase = true) }
+                .take(8)
+        }
+    }
+
+    val activeHelpHint = remember(gcodeInput, state.gcodeHelp) {
+        val cmdKey = gcodeInput.trim().substringBefore(" ").uppercase()
+        if (cmdKey.isBlank()) null else state.gcodeHelp[cmdKey]
+    }
+
+    fun submitGcode(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        moonraker.sendGcode(cmd)
+        commandHistory.remove(cmd)
+        commandHistory.add(0, cmd)
+        if (commandHistory.size > 15) commandHistory.removeAt(commandHistory.lastIndex)
+        gcodeInput = ""
+    }
+
+    LaunchedEffect(visibleConsole.size) {
+        if (visibleConsole.isNotEmpty()) {
+            listState.animateScrollToItem(visibleConsole.lastIndex)
         }
     }
 
@@ -47,13 +96,25 @@ fun MacrosConsoleTab(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    s.gcodeAndMacros,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        s.gcodeAndMacros,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FilterChip(
+                        selected = showHiddenMacros,
+                        onClick = { showHiddenMacros = !showHiddenMacros },
+                        label = { Text(f.hiddenMacros, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.height(30.dp)
+                    )
+                }
                 OutlinedTextField(
                     value = macroFilter,
                     onValueChange = { macroFilter = it },
@@ -90,13 +151,21 @@ fun MacrosConsoleTab(
                             ) {
                                 row.forEach { macro ->
                                     FilledTonalButton(
-                                        onClick = { moonraker.sendGcode(macro) },
+                                        onClick = {
+                                            if (macro.params.isNotEmpty()) {
+                                                selectedMacroForParams = macro
+                                            } else {
+                                                moonraker.sendGcode(macro.name)
+                                            }
+                                        },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
+                                        val label = if (macro.params.isNotEmpty()) "${macro.name} (${macro.params.size})" else macro.name
                                         Text(
-                                            text = macro,
+                                            text = label,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
@@ -128,8 +197,16 @@ fun MacrosConsoleTab(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    TextButton(onClick = { moonraker.clearConsole() }) {
-                        Text(s.clearConsole)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = hideTempStatus,
+                            onClick = { hideTempStatus = !hideTempStatus },
+                            label = { Text(f.consoleHideTemps, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(30.dp)
+                        )
+                        TextButton(onClick = { moonraker.clearConsole() }) {
+                            Text(s.clearConsole)
+                        }
                     }
                 }
 
@@ -146,7 +223,7 @@ fun MacrosConsoleTab(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        items(state.consoleLog) { entry ->
+                        items(visibleConsole) { entry ->
                             Text(
                                 text = entry.text,
                                 fontFamily = FontFamily.Monospace,
@@ -162,6 +239,54 @@ fun MacrosConsoleTab(
                     }
                 }
 
+                if (autocompleteSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        autocompleteSuggestions.forEach { sugg ->
+                            AssistChip(
+                                onClick = { gcodeInput = "$sugg " },
+                                label = { Text(sugg, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
+                } else if (commandHistory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${f.consoleHistory}:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        commandHistory.take(8).forEach { hist ->
+                            AssistChip(
+                                onClick = { gcodeInput = hist },
+                                label = { Text(hist, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
+                }
+
+                activeHelpHint?.takeIf { it.isNotBlank() }?.let { hint ->
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,15 +299,7 @@ fun MacrosConsoleTab(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
-                        onClick = {
-                            val cmd = gcodeInput.trim()
-                            if (cmd.isNotEmpty()) {
-                                moonraker.sendGcode(cmd)
-                                gcodeInput = ""
-                            }
-                        }
-                    ) {
+                    Button(onClick = { submitGcode(gcodeInput) }) {
                         Text(s.send)
                     }
                 }
@@ -210,5 +327,16 @@ fun MacrosConsoleTab(
             consoleCard(Modifier.fillMaxWidth().weight(1.05f))
             macrosCard(Modifier.fillMaxWidth().weight(1f))
         }
+    }
+
+    selectedMacroForParams?.let { macro ->
+        MacroParamsDialog(
+            macro = macro,
+            onDismiss = { selectedMacroForParams = null },
+            onExecute = { cmd ->
+                submitGcode(cmd)
+                selectedMacroForParams = null
+            }
+        )
     }
 }

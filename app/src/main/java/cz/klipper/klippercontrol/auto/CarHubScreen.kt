@@ -93,7 +93,7 @@ class CarHubScreen(carContext: CarContext) : Screen(carContext) {
         )
 
         return ListTemplate.Builder()
-            .setTitle("${profile.name} • Menu")
+            .setTitle("${profile?.name?.ifBlank { "Klipper" } ?: "KlipperControl"} • Menu")
             .setHeaderAction(Action.BACK)
             .setSingleList(
                 CarPrinterHelper.buildPagedList(

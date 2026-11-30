@@ -55,7 +55,19 @@ object PrinterSession {
     var currentToken: String = ""
         private set
 
-    fun applyProfile(profile: PrinterProfile, mqttConfig: MqttConfig) {
+    fun applyProfile(profile: PrinterProfile?, mqttConfig: MqttConfig) {
+        if (profile == null) {
+            currentProfileId = ""
+            currentProfileName = "Klipper"
+            currentHostPort = ""
+            currentToken = ""
+            _autoPowerOff.value = false
+            moonraker.setRemoteToken("")
+            moonraker.reset()
+            powerController.stop()
+            return
+        }
+
         val hostPort = profile.effectiveEndpoint()
         val token = if (profile.useRemote) profile.remoteToken.trim() else ""
         val profileChanged = profile.id != currentProfileId
@@ -75,6 +87,10 @@ object PrinterSession {
             currentHostPort = hostPort
             currentToken = token
             moonraker.connect(hostPort)
+        } else if (hostPort.isBlank()) {
+            currentHostPort = ""
+            currentToken = ""
+            moonraker.reset()
         }
 
         powerController.configure(profile, mqttConfig)

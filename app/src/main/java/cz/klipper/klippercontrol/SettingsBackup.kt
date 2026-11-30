@@ -266,12 +266,9 @@ object SettingsBackup {
                     )
                 )
             }
-            if (profiles.isEmpty()) {
-                return Result.failure(IllegalArgumentException("Záloha neobsahuje žádné tiskárny"))
-            }
-
             val savedActive = root.optString("active_profile_id", "")
-            val activeId = profiles.firstOrNull { it.id == savedActive }?.id ?: profiles.first().id
+            val activeId = profiles.firstOrNull { it.id == savedActive }?.id
+                ?: profiles.firstOrNull()?.id.orEmpty()
 
             val mqttObj = root.optJSONObject("mqtt")
             val mqtt = MqttConfig(

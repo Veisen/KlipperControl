@@ -48,6 +48,8 @@ fun DesktopFilamentTab(
             }
         }
 
+        DesktopSpoolmanCard(state, moonraker)
+
         state.toolheads.withIndex().toList().chunked(2).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),

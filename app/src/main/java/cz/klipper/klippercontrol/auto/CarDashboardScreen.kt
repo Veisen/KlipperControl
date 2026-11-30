@@ -77,8 +77,8 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
         val power = PrinterSession.powerController.state.value
         val autoOff = PrinterSession.autoPowerOff.value
         val profile = CarPrinterHelper.activeProfile(carContext)
-        val profileName = profile.name.ifBlank { "Klipper" }
-        val modeTag = if (profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
+        val profileName = profile?.name?.ifBlank { "Klipper" } ?: "KlipperControl"
+        val modeTag = if (profile != null && profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
         val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
         val fileShort = st.filename.substringAfterLast("/").ifBlank { "—" }
 

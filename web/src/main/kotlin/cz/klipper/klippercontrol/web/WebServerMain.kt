@@ -799,6 +799,16 @@ fun main(args: Array<String>) {
                         )
                         "exclude_object" -> m.excludeObject(o.optString("name", ""))
                         "pid_calibrate" -> m.pidCalibrate(o.optString("heater", "extruder"), o.optInt("target", 200))
+                        "bed_mesh_load" -> m.loadBedMeshProfile(o.optString("name", ""))
+                        "bed_mesh_save" -> m.saveBedMeshProfile(o.optString("name", "default"))
+                        "bed_mesh_remove" -> m.removeBedMeshProfile(o.optString("name", ""))
+                        "bed_mesh_clear" -> m.clearBedMesh()
+                        "probe_calibrate" -> m.probeCalibrate()
+                        "testz" -> m.testZ(o.optDouble("delta", 0.0))
+                        "probe_accept" -> m.probeAccept()
+                        "probe_abort" -> m.probeAbort()
+                        "screws_tilt" -> m.screwsTiltCalculate()
+                        "shaper_calibrate" -> m.shaperCalibrate(o.optString("axis", "").ifBlank { null })
                         else -> {
                             call.respondJson(JSONObject().put("error", "Neznámá akce: $action"), HttpStatusCode.BadRequest)
                             return@post
@@ -820,6 +830,153 @@ fun main(args: Array<String>) {
                     backend.autoPowerOffFlow.value = enabled
                     backend.stateChangeTick.tryEmit(Unit)
                     call.respondJson(JSONObject().put("autoPowerOff", enabled))
+                }
+
+                post("/power/device") {
+                    val o = JSONObject(call.receiveText())
+                    val device = o.optString("device", "")
+                    val action = o.optString("action", "toggle")
+                    val (ok, err) = backend.moonraker.setDevicePower(device, action)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Chyba napájení"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/power/device/refresh") {
+                    backend.moonraker.fetchDevicePower()
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                get("/system/stats") {
+                    val stats = backend.moonraker.fetchSystemStatsJson()
+                    if (stats == null) {
+                        call.respondJson(JSONObject().put("error", "Statistiky nejsou dostupné"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(stats)
+                    }
+                }
+
+                post("/system/service") {
+                    val o = JSONObject(call.receiveText())
+                    val service = o.optString("service", "")
+                    val action = o.optString("action", "restart")
+                    if (service.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí název služby"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val (ok, err) = backend.moonraker.controlService(service, action)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Chyba služby"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                get("/system/updates") {
+                    val updates = backend.moonraker.fetchUpdateStatusJson()
+                    call.respondJson(updates)
+                }
+
+                post("/system/upgrade") {
+                    val o = JSONObject(call.receiveText())
+                    val target = o.optString("target", "all").ifBlank { "all" }
+                    val (ok, err) = backend.moonraker.upgradeUpdateTarget(target)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Aktualizace selhala"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/job-queue/enqueue") {
+                    val o = JSONObject(call.receiveText())
+                    val list = mutableListOf<String>()
+                    o.optJSONArray("filenames")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val fn = arr.optString(i, "").trim()
+                            if (fn.isNotBlank()) list.add(fn)
+                        }
+                    }
+                    if (list.isEmpty()) {
+                        val single = o.optString("filename", "").trim()
+                        if (single.isNotBlank()) list.add(single)
+                    }
+                    val reset = o.optBoolean("reset", false)
+                    val (ok, err) = backend.moonraker.enqueueJobs(list, reset)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Přidání do fronty selhalo"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/job-queue/start") {
+                    val (ok, err) = backend.moonraker.startJobQueue()
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba fronty"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/job-queue/pause") {
+                    val (ok, err) = backend.moonraker.pauseJobQueue()
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba fronty"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/job-queue/remove") {
+                    val o = JSONObject(call.receiveText())
+                    val ids = mutableListOf<String>()
+                    o.optJSONArray("jobIds")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val id = arr.optString(i, "").trim()
+                            if (id.isNotBlank()) ids.add(id)
+                        }
+                    }
+                    if (ids.isEmpty()) {
+                        val single = o.optString("jobId", "").trim()
+                        if (single.isNotBlank()) ids.add(single)
+                    }
+                    val (ok, err) = backend.moonraker.removeJobQueue(ids)
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba odebrání"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/job-queue/clear") {
+                    val (ok, err) = backend.moonraker.clearJobQueue()
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba vymazání"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/job-queue/refresh") {
+                    backend.moonraker.fetchJobQueue()
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/spoolman/select") {
+                    val o = JSONObject(call.receiveText())
+                    val spoolId = if (o.isNull("spoolId") || !o.has("spoolId")) null else o.optInt("spoolId", -1).takeIf { it > 0 }
+                    val (ok, err) = backend.moonraker.setActiveSpool(spoolId)
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba Spoolmanu"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/spoolman/refresh") {
+                    backend.moonraker.fetchSpoolman()
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/announcements/dismiss") {
+                    val o = JSONObject(call.receiveText())
+                    val entryId = o.optString("entryId", "")
+                    val (ok, err) = backend.moonraker.dismissAnnouncement(entryId)
+                    if (!ok) call.respondJson(JSONObject().put("error", err ?: "Chyba oznámení"), HttpStatusCode.BadGateway)
+                    else call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/announcements/refresh") {
+                    backend.moonraker.fetchAnnouncements()
+                    call.respondJson(JSONObject().put("ok", true))
                 }
 
                 post("/filaments") {
@@ -1021,6 +1178,18 @@ fun main(args: Array<String>) {
                         backend.moonraker.firmwareRestart()
                     }
                     call.respondJson(JSONObject().put("ok", true))
+                }
+
+                post("/files/mkdir") {
+                    val o = JSONObject(call.receiveText())
+                    val root = o.optString("root", "gcodes").ifBlank { "gcodes" }
+                    val path = o.optString("path", "").trim().trim('/')
+                    val (ok, err) = backend.moonraker.createDirectory(root, path)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Vytvoření složky selhalo"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
                 }
 
                 get("/history") {

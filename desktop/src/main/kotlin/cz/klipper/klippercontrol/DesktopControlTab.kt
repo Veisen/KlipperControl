@@ -158,11 +158,14 @@ fun DesktopControlTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             motionAndExtruder()
+            DesktopBedMeshCard(state, moonraker)
         }
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            DesktopCalibrationAndShaperCard(state, moonraker)
+            DesktopMoonrakerPowerDevicesCard(state, moonraker)
             DesktopLightsAndFansSection(state, moonraker)
         }
     }

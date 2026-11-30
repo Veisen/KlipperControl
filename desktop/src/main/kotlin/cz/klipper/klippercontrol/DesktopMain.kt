@@ -312,7 +312,7 @@ private fun DesktopAppRoot(
     onUpdateConfig: (DesktopConfig) -> Unit
 ) {
     val s = LocalStrings.current
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableStateOf(if (config.profiles.isEmpty()) 6 else 0) }
     val cameraState = remember { DesktopCameraState() }
     val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
 
@@ -842,6 +842,8 @@ private fun DesktopPrinterTab(
                     }
                 }
             }
+
+            DesktopAnnouncementsBanner(state, moonraker)
         }
 
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {

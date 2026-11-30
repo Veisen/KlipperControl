@@ -101,7 +101,7 @@ class CarCameraScreen(carContext: CarContext) : Screen(carContext) {
         val st = PrinterSession.moonraker.state.value
         val profile = CarPrinterHelper.activeProfile(carContext)
         val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
-        val modeLabel = if (profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
+        val modeLabel = if (profile != null && profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
 
         val paneBuilder = Pane.Builder()
         val bmp = latestBitmap
@@ -175,7 +175,7 @@ class CarCameraScreen(carContext: CarContext) : Screen(carContext) {
         )
 
         return PaneTemplate.Builder(paneBuilder.build())
-            .setTitle("${profile.name} • Kamera")
+            .setTitle("${profile?.name?.ifBlank { "Klipper" } ?: "KlipperControl"} • Kamera")
             .setHeaderAction(Action.BACK)
             .setActionStrip(stripBuilder.build())
             .build()

@@ -323,11 +323,18 @@ fun VisualControlTab(
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) { motionAndExtruder() }
+                    ) {
+                        motionAndExtruder()
+                        CalibrationAndShaperCard(state, moonraker)
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) { LightsAndFansSection(state, moonraker) }
+                    ) {
+                        BedMeshCard(state, moonraker)
+                        MoonrakerPowerDevicesCard(state, moonraker)
+                        LightsAndFansSection(state, moonraker)
+                    }
                 }
             }
         } else {
@@ -338,11 +345,18 @@ fun VisualControlTab(
                 Column(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) { motionAndExtruder() }
+                ) {
+                    motionAndExtruder()
+                    CalibrationAndShaperCard(state, moonraker)
+                }
                 Column(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) { LightsAndFansSection(state, moonraker) }
+                ) {
+                    BedMeshCard(state, moonraker)
+                    MoonrakerPowerDevicesCard(state, moonraker)
+                    LightsAndFansSection(state, moonraker)
+                }
             }
         }
     } else {
@@ -354,6 +368,9 @@ fun VisualControlTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             motionAndExtruder()
+            BedMeshCard(state, moonraker)
+            CalibrationAndShaperCard(state, moonraker)
+            MoonrakerPowerDevicesCard(state, moonraker)
             LightsAndFansSection(state, moonraker)
         }
     }
@@ -543,6 +560,8 @@ fun FilamentHeadsTab(
                 Text(s.headsAndFilaments, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         }
+
+        SpoolmanCard(state, moonraker)
 
         // Karty pro hlavy (na šířku v mřížce 2x2, na výšku pod sebou)
         state.toolheads.withIndex().toList().chunked(if (isWide) 2 else 1).forEach { rowItems ->

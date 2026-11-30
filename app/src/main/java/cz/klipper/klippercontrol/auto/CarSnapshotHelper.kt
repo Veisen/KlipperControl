@@ -80,7 +80,8 @@ object CarSnapshotHelper {
         return emptyList()
     }
 
-    private fun buildSnapshotUrl(cam: WebcamInfo?, profile: PrinterProfile): String {
+    private fun buildSnapshotUrl(cam: WebcamInfo?, profile: PrinterProfile?): String {
+        if (profile == null) return ""
         val baseUrl = profile.effectiveEndpoint()
         if (baseUrl.isBlank()) return ""
         val cleanHost = profile.host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
@@ -130,7 +131,7 @@ object CarSnapshotHelper {
         val sep = if (url.contains("?")) "&" else "?"
         val finalUrl = "$url${sep}_t=${System.currentTimeMillis()}"
         val reqBuilder = Request.Builder().url(finalUrl).get()
-        if (profile.useRemote && profile.remoteToken.isNotBlank()) {
+        if (profile != null && profile.useRemote && profile.remoteToken.isNotBlank()) {
             val tok = profile.remoteToken.trim()
             val authVal = if (tok.startsWith("Bearer ", true) || tok.startsWith("Basic ", true)) tok else "Bearer $tok"
             reqBuilder.header("Authorization", authVal)

@@ -163,7 +163,121 @@ data class PrinterState(
     val unretractSpeed: Double = 0.0,
     val klippyState: String = "ready",
     val klippyMessage: String = "",
-    val supportsPrinterFilamentConfig: Boolean = false
+    val supportsPrinterFilamentConfig: Boolean = false,
+    val macroInfos: List<MacroInfo> = emptyList(),
+    val gcodeHelp: Map<String, String> = emptyMap(),
+    val bedMesh: BedMeshState = BedMeshState(),
+    val hasBedMesh: Boolean = false,
+    val hasProbe: Boolean = false,
+    val hasInputShaper: Boolean = false,
+    val shaperTypeX: String = "",
+    val shaperFreqX: Double = 0.0,
+    val shaperTypeY: String = "",
+    val shaperFreqY: Double = 0.0,
+    val moonrakerPowerDevices: List<MoonrakerPowerDevice> = emptyList(),
+    val jobQueueState: String = "ready",
+    val jobQueue: List<JobQueueItem> = emptyList(),
+    val spoolmanConnected: Boolean = false,
+    val spoolmanActiveId: Int? = null,
+    val spoolmanSpools: List<SpoolmanSpool> = emptyList(),
+    val announcements: List<AnnouncementItem> = emptyList()
+)
+
+data class MacroParam(
+    val name: String,
+    val defaultValue: String = ""
+)
+
+data class MacroInfo(
+    val name: String,
+    val isHidden: Boolean = false,
+    val params: List<MacroParam> = emptyList()
+)
+
+data class BedMeshState(
+    val activeProfile: String = "",
+    val meshMinX: Float = 0f,
+    val meshMinY: Float = 0f,
+    val meshMaxX: Float = 270f,
+    val meshMaxY: Float = 270f,
+    val probedMatrix: List<List<Float>> = emptyList(),
+    val profiles: List<String> = emptyList()
+) {
+    val minZ: Float get() = probedMatrix.flatten().minOrNull() ?: 0f
+    val maxZ: Float get() = probedMatrix.flatten().maxOrNull() ?: 0f
+    val variance: Float get() = if (probedMatrix.isEmpty()) 0f else (maxZ - minZ)
+}
+
+data class MoonrakerPowerDevice(
+    val device: String,
+    val status: String = "off",
+    val lockedWhilePrinting: Boolean = false,
+    val type: String = ""
+) {
+    val isOn: Boolean get() = status.equals("on", ignoreCase = true)
+}
+
+data class SystemStatsInfo(
+    val cpuPercent: Double = 0.0,
+    val memUsedMb: Double = 0.0,
+    val memTotalMb: Double = 0.0,
+    val hostTempC: Double? = null,
+    val diskFreeGb: Double = 0.0,
+    val diskTotalGb: Double = 0.0,
+    val throttledFlags: List<String> = emptyList(),
+    val klipperVersion: String = "",
+    val moonrakerVersion: String = "",
+    val osDistro: String = "",
+    val services: List<String> = emptyList()
+)
+
+data class UpdateRepoInfo(
+    val name: String,
+    val currentVersion: String = "",
+    val remoteVersion: String = "",
+    val hasUpdate: Boolean = false,
+    val isDirty: Boolean = false
+)
+
+data class JobQueueItem(
+    val jobId: String,
+    val filename: String,
+    val timeAdded: Long = 0L,
+    val timeInQueue: Double = 0.0
+)
+
+data class SpoolmanSpool(
+    val id: Int,
+    val name: String,
+    val vendor: String = "",
+    val material: String = "",
+    val colorHex: String = "",
+    val remainingWeightG: Double = 0.0,
+    val initialWeightG: Double = 0.0
+)
+
+data class AnnouncementItem(
+    val entryId: String,
+    val title: String,
+    val description: String = "",
+    val url: String = "",
+    val priority: String = "normal",
+    val dismissed: Boolean = false
+)
+
+data class GcodeFileMetadata(
+    val filename: String,
+    val estimatedTimeSec: Double = 0.0,
+    val filamentTotalMm: Double = 0.0,
+    val filamentWeightTotalG: Double = 0.0,
+    val layerHeight: Double = 0.0,
+    val firstLayerHeight: Double = 0.0,
+    val nozzleTemp: Double = 0.0,
+    val bedTemp: Double = 0.0,
+    val filamentTypes: List<String> = emptyList(),
+    val filamentWeightsG: List<Double> = emptyList(),
+    val filamentColors: List<String> = emptyList(),
+    val slicer: String = ""
 )
 
 data class LightState(
@@ -234,9 +348,12 @@ class MoonrakerClient {
     private var tempStoreReqId = -1
     private var webcamsReqId = -1
     private var laneDataReqId = -1
+    private var gcodeHelpReqId = -1
+    private var configQueryReqId = -1
     private var lastSampleTimeMs = 0L
     private var afcLaneNames: List<String> = emptyList()
     private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
+    private val macroParamRegex = Regex("""params\.([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*default\(([^)]*)\))?""")
 
     private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor()
     private var reconnectFuture: ScheduledFuture<*>? = null
@@ -703,6 +820,15 @@ class MoonrakerClient {
                 listObjectsReqId = sendRpc("printer.objects.list")
                 webcamsReqId = sendRpc("server.webcams.list")
                 laneDataReqId = sendRpc("server.database.get_item", JSONObject().put("namespace", "lane_data"))
+                gcodeHelpReqId = sendRpc("printer.gcode.help")
+                configQueryReqId = sendRpc(
+                    "printer.objects.query",
+                    JSONObject().put("objects", JSONObject().put("configfile", JSONArray(listOf("settings"))))
+                )
+                fetchDevicePower()
+                fetchJobQueue()
+                fetchSpoolman()
+                fetchAnnouncements()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -853,6 +979,16 @@ class MoonrakerClient {
     fun rebootHost() = sendRpc("machine.reboot")
 
     fun bedMeshCalibrate() = sendGcode("BED_MESH_CALIBRATE")
+    fun loadBedMeshProfile(name: String) = sendGcode("BED_MESH_PROFILE LOAD=\"${name.replace("\"", "")}\"")
+    fun saveBedMeshProfile(name: String) = sendGcode("BED_MESH_PROFILE SAVE=\"${name.replace("\"", "")}\"")
+    fun removeBedMeshProfile(name: String) = sendGcode("BED_MESH_PROFILE REMOVE=\"${name.replace("\"", "")}\"")
+    fun clearBedMesh() = sendGcode("BED_MESH_CLEAR")
+    fun probeCalibrate() = sendGcode("PROBE_CALIBRATE")
+    fun testZ(deltaMm: Double) = sendGcode(String.format(Locale.US, "TESTZ Z=%+.3f", deltaMm))
+    fun probeAccept() = sendGcode("ACCEPT")
+    fun probeAbort() = sendGcode("ABORT")
+    fun screwsTiltCalculate() = sendGcode("SCREWS_TILT_CALCULATE")
+    fun shaperCalibrate(axis: String? = null) = sendGcode(if (axis.isNullOrBlank()) "SHAPER_CALIBRATE" else "SHAPER_CALIBRATE AXIS=$axis")
     fun motorsOff() = sendGcode("M84")
     fun saveConfig() = sendGcode("SAVE_CONFIG")
     fun pidCalibrate(heater: String, target: Int) =
@@ -868,7 +1004,8 @@ class MoonrakerClient {
         hasPrintTaskConfig: Boolean,
         hasFilamentDetect: Boolean,
         hasMotionReport: Boolean,
-        hasFirmwareRetraction: Boolean
+        hasFirmwareRetraction: Boolean,
+        hasBedMesh: Boolean
     ) {
         val objects = JSONObject().apply {
             put(
@@ -934,6 +1071,9 @@ class MoonrakerClient {
             lightObjects.forEach { light ->
                 val field = if (light.startsWith("output_pin ")) "value" else "color_data"
                 put(light, JSONArray(listOf(field)))
+            }
+            if (hasBedMesh) {
+                put("bed_mesh", JSONArray(listOf("profile_name", "mesh_min", "mesh_max", "probed_matrix", "mesh_matrix", "profiles")))
             }
         }
         sendRpc("printer.objects.subscribe", JSONObject().put("objects", objects))
@@ -1026,12 +1166,79 @@ class MoonrakerClient {
                 return
             }
 
+            // 1c. Nápověda G-code příkazů
+            if (id == gcodeHelpReqId && json.has("result")) {
+                val helpObj = json.optJSONObject("result")
+                if (helpObj != null) {
+                    val map = linkedMapOf<String, String>()
+                    val keys = helpObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        map[k] = helpObj.optString(k, "")
+                    }
+                    _state.update { it.copy(gcodeHelp = map) }
+                }
+                return
+            }
+
+            // 1d. Konfigurace maker, Input Shaper a Probe
+            if (id == configQueryReqId && json.has("result")) {
+                val settings = json.optJSONObject("result")
+                    ?.optJSONObject("status")
+                    ?.optJSONObject("configfile")
+                    ?.optJSONObject("settings")
+                if (settings != null) {
+                    val hasProbeCfg = settings.has("probe") || settings.has("bltouch") ||
+                        settings.has("beacon") || settings.has("scanner") || settings.has("eddy")
+                    val shaperObj = settings.optJSONObject("input_shaper")
+                    val hasShaper = shaperObj != null
+                    val sxType = shaperObj?.optString("shaper_type_x", shaperObj.optString("shaper_type", "")).orEmpty()
+                    val sxFreq = shaperObj?.optDouble("shaper_freq_x", 0.0) ?: 0.0
+                    val syType = shaperObj?.optString("shaper_type_y", shaperObj.optString("shaper_type", "")).orEmpty()
+                    val syFreq = shaperObj?.optDouble("shaper_freq_y", 0.0) ?: 0.0
+
+                    _state.update { cur ->
+                        val updatedMacros = cur.macroInfos.map { info ->
+                            val macroCfg = settings.optJSONObject("gcode_macro ${info.name.lowercase()}")
+                            val gcodeBody = macroCfg?.optString("gcode", "").orEmpty()
+                            if (gcodeBody.isBlank()) info
+                            else {
+                                val parsedParams = linkedMapOf<String, String>()
+                                macroParamRegex.findAll(gcodeBody).forEach { m ->
+                                    val pName = m.groupValues[1].trim()
+                                    val rawDef = m.groupValues.getOrNull(2)?.trim().orEmpty()
+                                        .removeSurrounding("'")
+                                        .removeSurrounding("\"")
+                                    if (pName.isNotBlank() && !parsedParams.containsKey(pName)) {
+                                        parsedParams[pName] = rawDef
+                                    } else if (pName.isNotBlank() && parsedParams[pName].isNullOrEmpty() && rawDef.isNotEmpty()) {
+                                        parsedParams[pName] = rawDef
+                                    }
+                                }
+                                info.copy(params = parsedParams.map { (k, v) -> MacroParam(k, v) })
+                            }
+                        }
+                        cur.copy(
+                            macroInfos = updatedMacros,
+                            hasProbe = cur.hasProbe || hasProbeCfg,
+                            hasInputShaper = hasShaper,
+                            shaperTypeX = sxType,
+                            shaperFreqX = sxFreq,
+                            shaperTypeY = syType,
+                            shaperFreqY = syFreq
+                        )
+                    }
+                }
+                return
+            }
+
             // 2. Seznam objektů Klipperu
             if (id == listObjectsReqId && json.has("result")) {
                 val arr = json.getJSONObject("result").optJSONArray("objects") ?: return
                 val foundExtruders = mutableListOf<String>()
                 val foundAce = mutableListOf<String>()
                 val foundMacros = mutableListOf<String>()
+                val foundAllMacroNames = mutableListOf<String>()
                 val foundSensors = mutableListOf<String>()
                 val foundFans = mutableListOf<String>()
                 val foundAfcLanes = mutableListOf<String>()
@@ -1039,6 +1246,8 @@ class MoonrakerClient {
                 var hasFirmwareRetraction = false
                 var hasPrintTaskConfig = false
                 var hasFilamentDetect = false
+                var hasBedMesh = false
+                var hasProbeObj = false
                 var hasSetMaterialMacro = false
                 var hasSetColorMacro = false
 
@@ -1049,6 +1258,8 @@ class MoonrakerClient {
                         name == "firmware_retraction" -> hasFirmwareRetraction = true
                         name == "print_task_config" -> hasPrintTaskConfig = true
                         name == "filament_detect" -> hasFilamentDetect = true
+                        name == "bed_mesh" -> hasBedMesh = true
+                        name == "probe" || name == "bltouch" || name.startsWith("probe ") -> hasProbeObj = true
                         name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
                         name == "extruder" || name.matches(Regex("^extruder\\d+$")) -> foundExtruders.add(name)
                         name.startsWith("ace") -> foundAce.add(name)
@@ -1056,6 +1267,7 @@ class MoonrakerClient {
                             val m = name.removePrefix("gcode_macro ")
                             if (m.equals("SET_MATERIAL", ignoreCase = true)) hasSetMaterialMacro = true
                             if (m.equals("SET_COLOR", ignoreCase = true)) hasSetColorMacro = true
+                            foundAllMacroNames.add(m)
                             if (!m.startsWith("_")) foundMacros.add(m)
                         }
                         name.startsWith("temperature_sensor ") -> foundSensors.add(name)
@@ -1119,14 +1331,25 @@ class MoonrakerClient {
                         controllable = controllable
                     )
                 }
-                _state.update {
-                    it.copy(
+                _state.update { cur ->
+                    val existingParamMap = cur.macroInfos.associateBy({ it.name }, { it.params })
+                    val builtMacros = foundAllMacroNames.sorted().map { mName ->
+                        MacroInfo(
+                            name = mName,
+                            isHidden = mName.startsWith("_"),
+                            params = existingParamMap[mName] ?: emptyList()
+                        )
+                    }
+                    cur.copy(
                         toolheads = toolheads.ifEmpty { listOf(ToolheadState(0, "extruder", "T0")) },
                         aceUnits = foundAce,
                         sensors = sensors,
                         fans = fans,
                         lights = lights,
                         macros = foundMacros.sorted(),
+                        macroInfos = builtMacros,
+                        hasBedMesh = hasBedMesh,
+                        hasProbe = cur.hasProbe || hasProbeObj,
                         hasFirmwareRetraction = hasFirmwareRetraction,
                         supportsPrinterFilamentConfig = hasSetMaterialMacro && hasSetColorMacro
                     )
@@ -1141,7 +1364,8 @@ class MoonrakerClient {
                     hasPrintTaskConfig = hasPrintTaskConfig,
                     hasFilamentDetect = hasFilamentDetect,
                     hasMotionReport = hasMotionReport,
-                    hasFirmwareRetraction = hasFirmwareRetraction
+                    hasFirmwareRetraction = hasFirmwareRetraction,
+                    hasBedMesh = hasBedMesh
                 )
                 return
             }
@@ -1558,6 +1782,49 @@ class MoonrakerClient {
             }
         }
 
+        status.optJSONObject("bed_mesh")?.let { bm ->
+            var mesh = current.bedMesh
+            if (bm.has("profile_name")) {
+                mesh = mesh.copy(activeProfile = if (bm.isNull("profile_name")) "" else bm.optString("profile_name", ""))
+            }
+            bm.optJSONArray("mesh_min")?.let { arr ->
+                if (arr.length() >= 2) {
+                    mesh = mesh.copy(
+                        meshMinX = arr.optDouble(0, mesh.meshMinX.toDouble()).toFloat(),
+                        meshMinY = arr.optDouble(1, mesh.meshMinY.toDouble()).toFloat()
+                    )
+                }
+            }
+            bm.optJSONArray("mesh_max")?.let { arr ->
+                if (arr.length() >= 2) {
+                    mesh = mesh.copy(
+                        meshMaxX = arr.optDouble(0, mesh.meshMaxX.toDouble()).toFloat(),
+                        meshMaxY = arr.optDouble(1, mesh.meshMaxY.toDouble()).toFloat()
+                    )
+                }
+            }
+            val matrixArr = bm.optJSONArray("probed_matrix") ?: bm.optJSONArray("mesh_matrix")
+            if (matrixArr != null) {
+                val rows = mutableListOf<List<Float>>()
+                for (r in 0 until matrixArr.length()) {
+                    val rowArr = matrixArr.optJSONArray(r) ?: continue
+                    val rowVals = mutableListOf<Float>()
+                    for (c in 0 until rowArr.length()) {
+                        rowVals.add(rowArr.optDouble(c, 0.0).toFloat())
+                    }
+                    if (rowVals.isNotEmpty()) rows.add(rowVals)
+                }
+                mesh = mesh.copy(probedMatrix = rows)
+            }
+            bm.optJSONObject("profiles")?.let { pObj ->
+                val pNames = mutableListOf<String>()
+                val keys = pObj.keys()
+                while (keys.hasNext()) pNames.add(keys.next())
+                mesh = mesh.copy(profiles = pNames.sorted())
+            }
+            current = current.copy(bedMesh = mesh, hasBedMesh = true)
+        }
+
         val now = System.currentTimeMillis()
         if (now - lastSampleTimeMs >= 2000L) {
             lastSampleTimeMs = now
@@ -1681,5 +1948,512 @@ class MoonrakerClient {
             m.contains("PLA+") -> 215
             else -> 210
         }
+    }
+
+    fun fetchDetailedMetadata(filename: String, onResult: (GcodeFileMetadata?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onResult(null) }
+            return
+        }
+        val encoded = URLEncoder.encode(filename, "UTF-8")
+        val req = Request.Builder().url("$base/server/files/metadata?filename=$encoded").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { runOnMain { onResult(null) } }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        runOnMain { onResult(null) }
+                        return
+                    }
+                    try {
+                        val r = JSONObject(res.body?.string().orEmpty()).optJSONObject("result")
+                        if (r == null) {
+                            runOnMain { onResult(null) }
+                            return
+                        }
+                        val types = r.optString("filament_type", "").split(";").map { it.trim() }.filter { it.isNotEmpty() }
+                        val weights = r.optJSONArray("filament_weights")?.let { arr ->
+                            (0 until arr.length()).map { arr.optDouble(it, 0.0) }
+                        } ?: emptyList()
+                        val colors = r.optJSONArray("filament_colors")?.let { arr ->
+                            (0 until arr.length()).map { arr.optString(it, "") }
+                        } ?: emptyList()
+                        val meta = GcodeFileMetadata(
+                            filename = filename,
+                            estimatedTimeSec = r.optDouble("estimated_time", 0.0),
+                            filamentTotalMm = r.optDouble("filament_total", 0.0),
+                            filamentWeightTotalG = r.optDouble("filament_weight_total", 0.0),
+                            layerHeight = r.optDouble("layer_height", 0.0),
+                            firstLayerHeight = r.optDouble("first_layer_height", 0.0),
+                            nozzleTemp = r.optDouble("first_layer_extr_temp", r.optDouble("nozzle_temp", 0.0)),
+                            bedTemp = r.optDouble("first_layer_bed_temp", r.optDouble("bed_temp", 0.0)),
+                            filamentTypes = types,
+                            filamentWeightsG = weights,
+                            filamentColors = colors,
+                            slicer = r.optString("slicer", "")
+                        )
+                        runOnMain { onResult(meta) }
+                    } catch (_: Exception) {
+                        runOnMain { onResult(null) }
+                    }
+                }
+            }
+        })
+    }
+
+    fun createDirectory(root: String, path: String, onResult: (Boolean, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onResult(false, "Neplatná adresa") }
+            return
+        }
+        val cleanPath = path.trim().trim('/')
+        if (cleanPath.isBlank()) {
+            runOnMain { onResult(false, "Prázdný název") }
+            return
+        }
+        val bodyJson = JSONObject().put("path", "$root/$cleanPath")
+        val req = Request.Builder()
+            .url("$base/server/files/directory")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnMain { onResult(false, e.localizedMessage) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    runOnMain {
+                        if (res.isSuccessful) onResult(true, null) else onResult(false, "HTTP ${res.code}")
+                    }
+                }
+            }
+        })
+    }
+
+    fun fetchDevicePower() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base/machine/device_power/devices").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    try {
+                        val arr = JSONObject(res.body?.string().orEmpty())
+                            .optJSONObject("result")?.optJSONArray("devices") ?: return
+                        val list = (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            MoonrakerPowerDevice(
+                                device = o.optString("device", ""),
+                                status = o.optString("status", "off"),
+                                lockedWhilePrinting = o.optBoolean("locked_while_printing", false),
+                                type = o.optString("type", "")
+                            )
+                        }.filter { it.device.isNotBlank() }
+                        _state.update { it.copy(moonrakerPowerDevices = list) }
+                    } catch (_: Exception) { }
+                }
+            }
+        })
+    }
+
+    fun setDevicePower(device: String, action: String) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val encDev = URLEncoder.encode(device, "UTF-8")
+        val req = Request.Builder()
+            .url("$base/machine/device_power/device?device=$encDev&action=$action")
+            .post("".toRequestBody(null))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                fetchDevicePower()
+            }
+        })
+    }
+
+    fun fetchJobQueue() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base/server/job_queue/status").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    try {
+                        val result = JSONObject(res.body?.string().orEmpty()).optJSONObject("result") ?: return
+                        val qState = result.optString("queue_state", "ready")
+                        val arr = result.optJSONArray("queued_jobs")
+                        val items = if (arr != null) {
+                            (0 until arr.length()).mapNotNull { i ->
+                                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                                JobQueueItem(
+                                    jobId = o.optString("job_id", ""),
+                                    filename = o.optString("filename", ""),
+                                    timeAdded = o.optLong("time_added", 0L),
+                                    timeInQueue = o.optDouble("time_in_queue", 0.0)
+                                )
+                            }.filter { it.jobId.isNotBlank() }
+                        } else emptyList()
+                        _state.update { it.copy(jobQueueState = qState, jobQueue = items) }
+                    } catch (_: Exception) { }
+                }
+            }
+        })
+    }
+
+    fun enqueueJobs(filenames: List<String>, reset: Boolean = false, onDone: ((Boolean, String?) -> Unit)? = null) {
+        val base = baseHttpUrl()
+        if (base.isBlank() || filenames.isEmpty()) return
+        val body = JSONObject().put("filenames", JSONArray(filenames)).put("reset", reset)
+        val req = Request.Builder()
+            .url("$base/server/job_queue/job")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                onDone?.let { cb -> runOnMain { cb(false, e.localizedMessage) } }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    fetchJobQueue()
+                    onDone?.let { cb -> runOnMain { cb(res.isSuccessful, if (res.isSuccessful) null else "HTTP ${res.code}") } }
+                }
+            }
+        })
+    }
+
+    fun startJobQueue() = postSimple("/server/job_queue/start") { fetchJobQueue() }
+    fun pauseJobQueue() = postSimple("/server/job_queue/pause") { fetchJobQueue() }
+
+    fun removeJobQueue(jobIds: List<String>) {
+        val base = baseHttpUrl()
+        if (base.isBlank() || jobIds.isEmpty()) return
+        val q = jobIds.joinToString("&") { "job_ids=${URLEncoder.encode(it, "UTF-8")}" }
+        val req = Request.Builder().url("$base/server/job_queue/job?$q").delete().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                fetchJobQueue()
+            }
+        })
+    }
+
+    fun clearJobQueue() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base/server/job_queue/job?all=true").delete().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                fetchJobQueue()
+            }
+        })
+    }
+
+    fun fetchSpoolman() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val statusReq = Request.Builder().url("$base/server/spoolman/status").get().build()
+        httpClient.newCall(statusReq).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        _state.update { it.copy(spoolmanConnected = false) }
+                        return
+                    }
+                    try {
+                        val result = JSONObject(res.body?.string().orEmpty()).optJSONObject("result") ?: return
+                        val connected = result.optBoolean("spoolman_connected", false)
+                        val activeId = if (result.isNull("spool_id")) null else result.optInt("spool_id", -1).takeIf { it > 0 }
+                        _state.update { it.copy(spoolmanConnected = connected, spoolmanActiveId = activeId) }
+                        if (!connected) return
+                        val proxyBody = JSONObject()
+                            .put("request_method", "GET")
+                            .put("path", "/v1/spool")
+                            .put("use_v2_response", true)
+                        val proxyReq = Request.Builder()
+                            .url("$base/server/spoolman/proxy")
+                            .post(proxyBody.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
+                        httpClient.newCall(proxyReq).enqueue(object : Callback {
+                            override fun onFailure(call: Call, e: IOException) {}
+                            override fun onResponse(call: Call, pRes: Response) {
+                                pRes.use { pr ->
+                                    if (!pr.isSuccessful) return
+                                    try {
+                                        val arr = JSONObject(pr.body?.string().orEmpty()).optJSONArray("result") ?: return
+                                        val spools = (0 until arr.length()).mapNotNull { i ->
+                                            val sp = arr.optJSONObject(i) ?: return@mapNotNull null
+                                            if (sp.optBoolean("archived", false)) return@mapNotNull null
+                                            val fil = sp.optJSONObject("filament")
+                                            val vend = fil?.optJSONObject("vendor")?.optString("name", "").orEmpty()
+                                            SpoolmanSpool(
+                                                id = sp.optInt("id", 0),
+                                                name = fil?.optString("name", "Spool #${sp.optInt("id")}").orEmpty(),
+                                                vendor = vend,
+                                                material = fil?.optString("material", "").orEmpty(),
+                                                colorHex = fil?.optString("color_hex", "").orEmpty(),
+                                                remainingWeightG = sp.optDouble("remaining_weight", 0.0),
+                                                initialWeightG = sp.optDouble("initial_weight", fil?.optDouble("weight", 1000.0) ?: 1000.0)
+                                            )
+                                        }.filter { it.id > 0 }
+                                        _state.update { it.copy(spoolmanSpools = spools) }
+                                    } catch (_: Exception) { }
+                                }
+                            }
+                        })
+                    } catch (_: Exception) { }
+                }
+            }
+        })
+    }
+
+    fun setActiveSpool(spoolId: Int?) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val body = JSONObject().put("spool_id", spoolId ?: JSONObject.NULL)
+        val req = Request.Builder()
+            .url("$base/server/spoolman/spool_id")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                fetchSpoolman()
+            }
+        })
+    }
+
+    fun fetchAnnouncements() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base/server/announcements/list").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    try {
+                        val entries = JSONObject(res.body?.string().orEmpty())
+                            .optJSONObject("result")?.optJSONArray("entries") ?: return
+                        val items = (0 until entries.length()).mapNotNull { i ->
+                            val o = entries.optJSONObject(i) ?: return@mapNotNull null
+                            AnnouncementItem(
+                                entryId = o.optString("entry_id", ""),
+                                title = o.optString("title", ""),
+                                description = o.optString("description", ""),
+                                url = o.optString("url", ""),
+                                priority = o.optString("priority", "normal"),
+                                dismissed = o.optBoolean("dismissed", false)
+                            )
+                        }.filter { it.entryId.isNotBlank() && !it.dismissed }
+                        _state.update { it.copy(announcements = items) }
+                    } catch (_: Exception) { }
+                }
+            }
+        })
+    }
+
+    fun dismissAnnouncement(entryId: String) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val body = JSONObject().put("entry_id", entryId)
+        val req = Request.Builder()
+            .url("$base/server/announcements/dismiss")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                fetchAnnouncements()
+            }
+        })
+    }
+
+    fun fetchSystemStats(onResult: (SystemStatsInfo?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onResult(null) }
+            return
+        }
+        val sysReq = Request.Builder().url("$base/machine/system_info").get().build()
+        val procReq = Request.Builder().url("$base/machine/proc_stats").get().build()
+        httpClient.newCall(sysReq).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { runOnMain { onResult(null) } }
+            override fun onResponse(call: Call, sysRes: Response) {
+                val sysJson = sysRes.use { if (it.isSuccessful) runCatching { JSONObject(it.body?.string().orEmpty()).optJSONObject("result")?.optJSONObject("system_info") }.getOrNull() else null }
+                httpClient.newCall(procReq).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) { runOnMain { onResult(null) } }
+                    override fun onResponse(call: Call, procRes: Response) {
+                        val procJson = procRes.use { if (it.isSuccessful) runCatching { JSONObject(it.body?.string().orEmpty()).optJSONObject("result") }.getOrNull() else null }
+                        if (sysJson == null && procJson == null) {
+                            runOnMain { onResult(null) }
+                            return
+                        }
+                        val cpuInfo = sysJson?.optJSONObject("cpu_info")
+                        val memUnits = cpuInfo?.optString("memory_units", "kB").orEmpty()
+                        val totalMemKb = cpuInfo?.optDouble("total_memory", 0.0) ?: 0.0
+                        val totalMemMb = if (memUnits.equals("kB", true)) totalMemKb / 1024.0 else totalMemKb
+                        val sysUsage = procJson?.optJSONObject("system_cpu_usage")
+                        val cpuPct = sysUsage?.optDouble("cpu", 0.0) ?: 0.0
+                        val memPct = procJson?.optJSONObject("system_memory")?.let { sm ->
+                            val tot = sm.optDouble("total", 0.0)
+                            val avail = sm.optDouble("available", 0.0)
+                            if (tot > 0) (tot - avail) / 1024.0 else 0.0
+                        } ?: 0.0
+                        val memTotFromProc = procJson?.optJSONObject("system_memory")?.optDouble("total", 0.0)?.let { it / 1024.0 } ?: 0.0
+                        val finalMemTot = if (memTotFromProc > 0) memTotFromProc else totalMemMb
+                        val hostTemp = procJson?.optDouble("cpu_temp")?.takeIf { !it.isNaN() && it > 0 }
+                        val sdInfo = sysJson?.optJSONObject("sd_info")
+                        val availServices = sysJson?.optJSONObject("available_services")?.let { svcs ->
+                            svcs.keys().asSequence().toList().sorted()
+                        } ?: (sysJson?.optJSONArray("available_services")?.let { arr ->
+                            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.sorted()
+                        } ?: emptyList())
+                        val throttled = procJson?.optJSONObject("throttled_state")?.optJSONArray("flags")?.let { arr ->
+                            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+                        } ?: emptyList()
+                        val distInfo = sysJson?.optJSONObject("distribution")
+                        val osName = distInfo?.optString("name", "").orEmpty()
+                        val diskFs = sysJson?.optJSONObject("virtualization")
+                        val diskTotalGb = (sdInfo?.optDouble("total_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+                        val diskFreeGb = (sdInfo?.optDouble("available_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+                        val info = SystemStatsInfo(
+                            cpuPercent = cpuPct,
+                            memUsedMb = memPct,
+                            memTotalMb = finalMemTot,
+                            hostTempC = hostTemp,
+                            diskFreeGb = diskFreeGb,
+                            diskTotalGb = diskTotalGb,
+                            throttledFlags = throttled,
+                            klipperVersion = sysJson?.optString("python_version", "").orEmpty(),
+                            moonrakerVersion = diskFs?.optString("virt_type", "").orEmpty(),
+                            osDistro = osName,
+                            services = availServices
+                        )
+                        runOnMain { onResult(info) }
+                    }
+                })
+            }
+        })
+    }
+
+    fun controlService(service: String, action: String, onDone: (Boolean, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onDone(false, "Offline") }
+            return
+        }
+        val enc = URLEncoder.encode(service, "UTF-8")
+        val req = Request.Builder()
+            .url("$base/machine/services/$action?service=$enc")
+            .post("".toRequestBody(null))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { runOnMain { onDone(false, e.localizedMessage) } }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    runOnMain {
+                        if (res.isSuccessful) onDone(true, null) else onDone(false, "HTTP ${res.code}")
+                    }
+                }
+            }
+        })
+    }
+
+    fun fetchUpdateStatus(onResult: (List<UpdateRepoInfo>, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onResult(emptyList(), "Offline") }
+            return
+        }
+        val req = Request.Builder().url("$base/machine/update/status").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { runOnMain { onResult(emptyList(), e.localizedMessage) } }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        runOnMain { onResult(emptyList(), "HTTP ${res.code}") }
+                        return
+                    }
+                    try {
+                        val vInfo = JSONObject(res.body?.string().orEmpty())
+                            .optJSONObject("result")?.optJSONObject("version_info")
+                        if (vInfo == null) {
+                            runOnMain { onResult(emptyList(), null) }
+                            return
+                        }
+                        val list = mutableListOf<UpdateRepoInfo>()
+                        val keys = vInfo.keys()
+                        while (keys.hasNext()) {
+                            val name = keys.next()
+                            val o = vInfo.optJSONObject(name) ?: continue
+                            val curVer = o.optString("version", o.optString("package_count", ""))
+                            val remVer = o.optString("remote_version", curVer)
+                            val commitsBehind = o.optInt("commits_behind_count", 0)
+                            val pkgs = o.optJSONArray("package_list")?.length() ?: 0
+                            val hasUpdate = commitsBehind > 0 || pkgs > 0 || (remVer.isNotBlank() && remVer != curVer)
+                            list.add(
+                                UpdateRepoInfo(
+                                    name = name,
+                                    currentVersion = curVer,
+                                    remoteVersion = remVer,
+                                    hasUpdate = hasUpdate,
+                                    isDirty = o.optBoolean("is_dirty", false)
+                                )
+                            )
+                        }
+                        runOnMain { onResult(list.sortedBy { it.name }, null) }
+                    } catch (e: Exception) {
+                        runOnMain { onResult(emptyList(), e.localizedMessage) }
+                    }
+                }
+            }
+        })
+    }
+
+    fun upgradeUpdateTarget(nameOrAll: String, onDone: (Boolean, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onDone(false, "Offline") }
+            return
+        }
+        val url = if (nameOrAll == "all") "$base/machine/update/full"
+        else "$base/machine/update/upgrade?name=${URLEncoder.encode(nameOrAll, "UTF-8")}"
+        val req = Request.Builder().url(url).post("".toRequestBody(null)).build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { runOnMain { onDone(false, e.localizedMessage) } }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    runOnMain {
+                        if (res.isSuccessful) onDone(true, null) else onDone(false, "HTTP ${res.code}")
+                    }
+                }
+            }
+        })
+    }
+
+    private fun postSimple(path: String, onSuccess: () -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base$path").post("".toRequestBody(null)).build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { if (it.isSuccessful) onSuccess() }
+            }
+        })
     }
 }

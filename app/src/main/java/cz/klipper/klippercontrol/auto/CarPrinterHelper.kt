@@ -22,16 +22,16 @@ import kotlin.math.roundToInt
 
 object CarPrinterHelper {
 
-    fun activeProfile(context: Context): PrinterProfile {
+    fun activeProfile(context: Context): PrinterProfile? {
         val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
         val profiles = loadProfiles(context)
         val activeId = PrinterSession.currentProfileId.ifBlank {
             prefs.getString("active_profile_id", null).orEmpty()
         }
-        return profiles.firstOrNull { it.id == activeId } ?: profiles.first()
+        return profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
     }
 
-    fun ensureSessionInitialized(context: Context): PrinterProfile {
+    fun ensureSessionInitialized(context: Context): PrinterProfile? {
         val active = activeProfile(context)
         val mqtt = loadMqttConfig(context)
         PrinterSession.applyProfile(active, mqtt)

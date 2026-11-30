@@ -43,9 +43,11 @@ fun DesktopSettingsTab(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
+    val f = rememberDesktopPrinterToolsStrings()
     var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
     var energySettings by remember(config.language) { mutableStateOf(DesktopEnergyTracker.loadSettings(config.language)) }
     var showEnergyDialog by remember { mutableStateOf(false) }
+    var showSystemUpdatesDialog by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     val printersCard: @Composable () -> Unit = {
@@ -61,7 +63,7 @@ fun DesktopSettingsTab(
                         editingProfile = PrinterProfile(
                             id = "p_${System.currentTimeMillis()}",
                             name = "",
-                            host = "192.168.1.",
+                            host = "",
                             port = "7125"
                         )
                     }) {
@@ -110,14 +112,16 @@ fun DesktopSettingsTab(
                                     IconButton(onClick = { editingProfile = p }) {
                                         Icon(Icons.Default.Edit, contentDescription = null)
                                     }
-                                    if (config.profiles.size > 1) {
-                                        IconButton(onClick = {
-                                            val newProfiles = config.profiles.filterNot { it.id == p.id }
-                                            val newActive = if (p.id == config.activeProfileId) newProfiles.first().id else config.activeProfileId
-                                            onUpdateConfig(config.copy(profiles = newProfiles, activeProfileId = newActive))
-                                        }) {
-                                            Icon(Icons.Default.Delete, contentDescription = null)
+                                    IconButton(onClick = {
+                                        val newProfiles = config.profiles.filterNot { it.id == p.id }
+                                        val newActive = if (p.id == config.activeProfileId) {
+                                            newProfiles.firstOrNull()?.id.orEmpty()
+                                        } else {
+                                            config.activeProfileId
                                         }
+                                        onUpdateConfig(config.copy(profiles = newProfiles, activeProfileId = newActive))
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = null)
                                     }
                                 }
                             }
@@ -160,6 +164,15 @@ fun DesktopSettingsTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { moonraker.restartKlipper() }, modifier = Modifier.weight(1f)) { Text(s.restartKlipper) }
                     OutlinedButton(onClick = { moonraker.firmwareRestart() }, modifier = Modifier.weight(1f)) { Text(s.fwRestart) }
+                }
+                FilledTonalButton(
+                    onClick = { showSystemUpdatesDialog = true },
+                    enabled = connected,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(f.systemAndUpdatesBtn)
                 }
                 Button(
                     onClick = { moonraker.rebootHost() },
@@ -531,6 +544,13 @@ fun DesktopSettingsTab(
             dismissButton = {
                 TextButton(onClick = { showEnergyDialog = false }) { Text(s.cancel) }
             }
+        )
+    }
+
+    if (showSystemUpdatesDialog) {
+        DesktopSystemHealthAndUpdatesDialog(
+            moonraker = moonraker,
+            onDismiss = { showSystemUpdatesDialog = false }
         )
     }
 }

@@ -124,9 +124,10 @@ data class PrinterProfile(
 
 internal fun loadProfiles(context: Context): List<PrinterProfile> {
     val prefs = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
-    val raw = prefs.getString("profiles_json", null)
-    if (!raw.isNullOrBlank()) {
-        try {
+    if (prefs.contains("profiles_json")) {
+        val raw = prefs.getString("profiles_json", null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
             val arr = JSONArray(raw)
             val list = mutableListOf<PrinterProfile>()
             for (i in 0 until arr.length()) {
@@ -135,7 +136,7 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
                     PrinterProfile(
                         id = o.optString("id", "p_$i"),
                         name = o.optString("name", "Klipper"),
-                        host = o.optString("host", "192.168.1.100"),
+                        host = o.optString("host", ""),
                         port = o.optString("port", "7125"),
                         fallbackCamUrl = o.optString("cam_url", ""),
                         fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
@@ -149,23 +150,30 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
                     )
                 )
             }
-            if (list.isNotEmpty()) return list
-        } catch (_: Exception) { }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
-    val oldHost = prefs.getString("host", "192.168.1.100") ?: "192.168.1.100"
-    val oldPort = prefs.getString("port", "7125") ?: "7125"
-    val oldCam = prefs.getString("cam_url", "") ?: ""
-    val oldMode = if (prefs.getString("cam_mode", "CAMERA_STREAMER") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER
-    return listOf(
-        PrinterProfile(
-            id = "default",
-            name = "Snapmaker U1",
-            host = oldHost,
-            port = oldPort,
-            fallbackCamUrl = oldCam,
-            fallbackCamMode = oldMode
-        )
-    )
+    if (prefs.contains("host")) {
+        val oldHost = prefs.getString("host", "").orEmpty().trim()
+        if (oldHost.isNotBlank()) {
+            val oldPort = prefs.getString("port", "7125") ?: "7125"
+            val oldCam = prefs.getString("cam_url", "") ?: ""
+            val oldMode = if (prefs.getString("cam_mode", "CAMERA_STREAMER") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER
+            return listOf(
+                PrinterProfile(
+                    id = "default",
+                    name = "Klipper",
+                    host = oldHost,
+                    port = oldPort,
+                    fallbackCamUrl = oldCam,
+                    fallbackCamMode = oldMode
+                )
+            )
+        }
+    }
+    return emptyList()
 }
 
 internal fun saveProfiles(context: Context, profiles: List<PrinterProfile>, activeId: String) {
@@ -313,9 +321,9 @@ fun U1ControlApp(
 
     var profiles by remember { mutableStateOf(loadProfiles(context)) }
     var activeProfileId by remember {
-        mutableStateOf(prefs.getString("active_profile_id", null) ?: profiles.first().id)
+        mutableStateOf(prefs.getString("active_profile_id", null) ?: profiles.firstOrNull()?.id.orEmpty())
     }
-    val activeProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
+    val activeProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 
     var selectedLang by remember {
         val saved = prefs.getString("lang", AppLanguage.AUTO.code)
@@ -326,7 +334,9 @@ fun U1ControlApp(
         mutableStateOf(SettingsBackup.loadDashboardCards(context))
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable {
+        mutableIntStateOf(if (profiles.isEmpty() && externalTabRequest == null) 4 else 0)
+    }
     LaunchedEffect(externalTabRequest) {
         if (externalTabRequest != null) {
             selectedTab = externalTabRequest
@@ -361,18 +371,19 @@ fun U1ControlApp(
         }
     }
 
-    LaunchedEffect(activeProfile.id, state.printState, state.filename, powerState.totalKwh, powerState.online) {
+    LaunchedEffect(activeProfile?.id, state.printState, state.filename, powerState.totalKwh, powerState.online) {
+        val pid = activeProfile?.id ?: return@LaunchedEffect
         PrintEnergyTracker.onPrintStateUpdate(
             context = context,
-            profileId = activeProfile.id,
+            profileId = pid,
             printState = state.printState,
             filename = state.filename,
             powerState = powerState
         )
     }
 
-    LaunchedEffect(activeProfile.id, autoSwitchLanCf, networkChangeTick) {
-        if (autoSwitchLanCf && activeProfile.remoteUrl.isNotBlank() && activeProfile.host.isNotBlank()) {
+    LaunchedEffect(activeProfile?.id, autoSwitchLanCf, networkChangeTick) {
+        if (autoSwitchLanCf && activeProfile != null && activeProfile.remoteUrl.isNotBlank() && activeProfile.host.isNotBlank()) {
             // Chvíli počkej, než Android dokončí přepnutí routovací tabulky na Wi-Fi
             kotlinx.coroutines.delay(800)
             var lanOk = withContext(Dispatchers.IO) {
@@ -407,7 +418,7 @@ fun U1ControlApp(
         cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
     }
 
-    LaunchedEffect(state.connected, state.printState, state.progress, state.bedTemp, activeProfile.id) {
+    LaunchedEffect(state.connected, state.printState, state.progress, state.bedTemp, activeProfile?.id) {
         cz.klipper.klippercontrol.wear.PhoneWearSyncManager.pushStateToWatches(context)
     }
 
@@ -432,21 +443,22 @@ fun U1ControlApp(
             val file = state.filename.ifBlank { strings.notifUnknownFile }
             val pct = "${(state.progress * 100).toInt()}% ${strings.notifProgressSuffix}"
             val reason = state.printMessage.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+            val pName = activeProfile?.name?.ifBlank { "Klipper" } ?: "Klipper"
 
             when (state.printState) {
                 "complete" -> NotificationHelper.sendPrintAlert(
                     context,
-                    "${activeProfile.name}: ${strings.notifPrintComplete}",
+                    "$pName: ${strings.notifPrintComplete}",
                     "$file ($pct)"
                 )
                 "paused" -> NotificationHelper.sendPrintAlert(
                     context,
-                    "${activeProfile.name}: ${strings.notifPrintPaused}",
+                    "$pName: ${strings.notifPrintPaused}",
                     "$file ($pct)"
                 )
                 "error" -> NotificationHelper.sendPrintAlert(
                     context,
-                    "${activeProfile.name}: ${strings.notifPrintError}",
+                    "$pName: ${strings.notifPrintError}",
                     "$file ($pct)$reason"
                 )
             }
@@ -506,7 +518,7 @@ fun U1ControlApp(
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
                     onToggleRemote = {
-                        if (activeProfile.remoteUrl.isNotBlank()) {
+                        if (activeProfile != null && activeProfile.remoteUrl.isNotBlank()) {
                             val updated = activeProfile.copy(useRemote = !activeProfile.useRemote)
                             profiles = profiles.map { if (it.id == updated.id) updated else it }
                             saveProfiles(context, profiles, activeProfileId)
@@ -514,7 +526,8 @@ fun U1ControlApp(
                             PrinterStatusWidget.requestAllUpdates(context)
                             PrinterCameraWidget.requestAllUpdates(context)
                         }
-                    }
+                    },
+                    onOpenSettings = { selectedTab = 4 }
                 )
                 1 -> VisualControlTab(state, moonraker, isWide)
                 2 -> FilamentHeadsTab(state, moonraker, isWide)
@@ -577,11 +590,18 @@ fun U1ControlApp(
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
                     onDeleteProfile = { idToDelete ->
-                        if (profiles.size > 1) {
-                            profiles = profiles.filterNot { it.id == idToDelete }
-                            activeProfileId = profiles.first().id
-                            saveProfiles(context, profiles, activeProfileId)
+                        profiles = profiles.filterNot { it.id == idToDelete }
+                        activeProfileId = if (activeProfileId == idToDelete) {
+                            profiles.firstOrNull()?.id.orEmpty()
+                        } else {
+                            activeProfileId.takeIf { id -> profiles.any { it.id == id } }
+                                ?: profiles.firstOrNull()?.id.orEmpty()
                         }
+                        saveProfiles(context, profiles, activeProfileId)
+                        val nextActive = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+                        PrinterSession.applyProfile(nextActive, mqttConfig)
+                        PrinterStatusWidget.requestAllUpdates(context)
+                        PrinterCameraWidget.requestAllUpdates(context)
                     },
                     onSaveMqttConfig = { cfg ->
                         mqttConfig = cfg
@@ -617,17 +637,17 @@ fun U1ControlApp(
                         }
 
                         val newActive = backup.profiles.firstOrNull { it.id == backup.activeProfileId }
-                            ?: backup.profiles.first()
+                            ?: backup.profiles.firstOrNull()
                         PrinterSession.applyProfile(newActive, backup.mqttConfig)
                         SettingsBackup.restoreFilaments(context, backup.filaments)
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
                     }
                 )
-                5 -> key(activeProfile.id) {
+                5 -> key(activeProfile?.id ?: "empty") {
                     FilesTab(
                         moonraker = moonraker,
-                        profileId = activeProfile.id,
+                        profileId = activeProfile?.id.orEmpty(),
                         onPrintStarted = { selectedTab = 0 }
                     )
                 }
@@ -833,7 +853,7 @@ fun U1ControlApp(
 
             AppAlertDialog(
                 onDismissRequest = { if (!uploading) onClearSharedUri() },
-                title = { Text("${s.uploadToPrinterTitle} ${activeProfile.name}") },
+                title = { Text("${s.uploadToPrinterTitle} ${activeProfile?.name ?: "Klipper"}") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(fileName, fontWeight = FontWeight.Bold)
@@ -867,26 +887,29 @@ fun PrinterTab(
     autoPowerOff: Boolean,
     profiles: List<PrinterProfile>,
     snapshotIntervalMs: Long,
-    activeProfile: PrinterProfile,
+    activeProfile: PrinterProfile?,
     isWide: Boolean,
     dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
     onToggleAutoPowerOff: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
-    onToggleRemote: () -> Unit
+    onToggleRemote: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val filamentSlots = remember(state.toolheads) { loadFilamentSlots(context) }
 
-    val effectiveCams = remember(state.webcams, activeProfile.fallbackCamUrl, activeProfile.fallbackCamMode) {
+    val fallbackCamUrl = activeProfile?.fallbackCamUrl.orEmpty()
+    val fallbackCamMode = activeProfile?.fallbackCamMode ?: WebRtcMode.CAMERA_STREAMER
+    val effectiveCams = remember(state.webcams, fallbackCamUrl, fallbackCamMode) {
         if (state.webcams.isNotEmpty()) {
             state.webcams
-        } else if (activeProfile.fallbackCamUrl.isNotBlank()) {
-            val svc = if (activeProfile.fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
+        } else if (fallbackCamUrl.isNotBlank()) {
+            val svc = if (fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
             listOf(
                 WebcamInfo(
                     name = "Camera",
-                    streamUrl = activeProfile.fallbackCamUrl.trim(),
+                    streamUrl = fallbackCamUrl.trim(),
                     service = svc,
                     snapshotUrl = ""
                 )
@@ -896,8 +919,8 @@ fun PrinterTab(
         }
     }
 
-    var selectedCamIndex by rememberSaveable(activeProfile.id) { mutableStateOf<Int?>(null) }
-    var selectedCamMode by rememberSaveable(activeProfile.id, activeProfile.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
+    var selectedCamIndex by rememberSaveable(activeProfile?.id) { mutableStateOf<Int?>(null) }
+    var selectedCamMode by rememberSaveable(activeProfile?.id, activeProfile?.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
     var webReloadTrigger by remember { mutableIntStateOf(0) }
 
     val defaultCamIndex = remember(effectiveCams) {
@@ -909,11 +932,12 @@ fun PrinterTab(
     val detectedCam = effectiveCams.getOrNull(safeCamIndex)
 
     val isCarSurface = LocalIsCarSurface.current
-    val defaultCamMode = remember(detectedCam, activeProfile.useRemote, isCarSurface) {
+    val useRemote = activeProfile?.useRemote == true
+    val defaultCamMode = remember(detectedCam, useRemote, isCarSurface) {
         when {
             detectedCam?.isRemoteScreen == true -> AndroidCamMode.REMOTE_SCREEN
             isCarSurface -> AndroidCamMode.SNAPSHOT
-            activeProfile.useRemote -> AndroidCamMode.SNAPSHOT
+            useRemote -> AndroidCamMode.SNAPSHOT
             detectedCam?.isWebRtc == true -> AndroidCamMode.WEBRTC
             else -> AndroidCamMode.MJPEG
         }
@@ -927,10 +951,10 @@ fun PrinterTab(
         }
     }
 
-    val effectiveCamUrl = detectedCam?.streamUrl?.ifBlank { activeProfile.fallbackCamUrl } ?: activeProfile.fallbackCamUrl
+    val effectiveCamUrl = detectedCam?.streamUrl?.ifBlank { fallbackCamUrl } ?: fallbackCamUrl
     val effectiveIsWebRtc = detectedCam?.isWebRtc ?: true
-    val effectiveWebRtcMode = detectedCam?.webrtcMode ?: activeProfile.fallbackCamMode
-    val remoteScreenUrl = remember(detectedCam, activeProfile.id, activeProfile.useRemote, activeProfile.host, activeProfile.remoteUrl) {
+    val effectiveWebRtcMode = detectedCam?.webrtcMode ?: fallbackCamMode
+    val remoteScreenUrl = remember(detectedCam, activeProfile?.id, useRemote, activeProfile?.host, activeProfile?.remoteUrl) {
         if (detectedCam?.isRemoteScreen == true) resolveAndroidRemoteScreenUrl(detectedCam, activeProfile) else ""
     }
 
@@ -947,7 +971,7 @@ fun PrinterTab(
     var showPidDialog by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(activeProfile.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
+    DisposableEffect(activeProfile?.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
         onDispose {
             webrtcClient?.release()
             webrtcClient = null
@@ -970,18 +994,19 @@ fun PrinterTab(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val profileEndpoint = activeProfile?.effectiveEndpoint().orEmpty()
     val effectiveSnapshotUrl = detectedCam?.snapshotUrl?.ifBlank {
         when {
             effectiveCamUrl.contains("action=stream") -> effectiveCamUrl.replace("action=stream", "action=snapshot")
-            activeProfile.effectiveEndpoint().isNotBlank() -> "${activeProfile.effectiveEndpoint()}/webcam/snapshot.jpg"
+            profileEndpoint.isNotBlank() -> "$profileEndpoint/webcam/snapshot.jpg"
             else -> ""
         }
-    } ?: "${activeProfile.effectiveEndpoint()}/webcam/snapshot.jpg"
+    } ?: if (profileEndpoint.isNotBlank()) "$profileEndpoint/webcam/snapshot.jpg" else ""
 
     val effectiveMjpegUrl = when {
         !effectiveIsWebRtc -> effectiveCamUrl
         effectiveCamUrl.contains("/webrtc") -> effectiveCamUrl.substringBefore("/webrtc") + "/?action=stream"
-        activeProfile.effectiveEndpoint().isNotBlank() -> "${activeProfile.effectiveEndpoint()}/webcam/?action=stream"
+        profileEndpoint.isNotBlank() -> "$profileEndpoint/webcam/?action=stream"
         else -> effectiveCamUrl
     }
 
@@ -1003,8 +1028,8 @@ fun PrinterTab(
         remoteScreenUrl,
         effectiveIsWebRtc,
         effectiveWebRtcMode,
-        activeProfile.useRemote,
-        activeProfile.remoteToken,
+        useRemote,
+        activeProfile?.remoteToken,
         snapshotIntervalMs,
         webReloadTrigger
     ) {
@@ -1023,12 +1048,13 @@ fun PrinterTab(
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
+                            val activeToken = if (activeProfile != null && activeProfile.useRemote) activeProfile.remoteToken else ""
                             when (activeCamMode) {
                                 AndroidCamMode.REMOTE_SCREEN -> {
                                     if (!showFullscreenCam && remoteScreenUrl.isNotBlank()) {
                                         RemoteScreenWebView(
                                             url = remoteScreenUrl,
-                                            remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                            remoteToken = activeToken,
                                             reloadTrigger = webReloadTrigger,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -1043,7 +1069,7 @@ fun PrinterTab(
                                 AndroidCamMode.SNAPSHOT -> {
                                     SnapshotCameraView(
                                         snapshotUrl = effectiveSnapshotUrl,
-                                        remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                        remoteToken = activeToken,
                                         intervalMs = snapshotIntervalMs,
                                         modifier = Modifier.fillMaxSize(),
                                         onStatus = { cameraStatus = it }
@@ -1177,13 +1203,13 @@ fun PrinterTab(
                             Column {
                                 Text(
                                     p.name,
-                                    fontWeight = if (p.id == activeProfile.id) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (p.id == activeProfile?.id) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                             }
                         },
                         trailingIcon = {
-                            if (p.id == activeProfile.id) {
+                            if (p.id == activeProfile?.id) {
                                 Icon(Icons.Default.Check, contentDescription = null)
                             }
                         },
@@ -1201,7 +1227,7 @@ fun PrinterTab(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         profiles.forEach { p ->
-                            val selected = p.id == activeProfile.id
+                            val selected = p.id == activeProfile?.id
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1298,35 +1324,46 @@ fun PrinterTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box {
+                if (activeProfile != null) {
+                    Box {
+                        FilledTonalButton(
+                            onClick = { showProfileMenu = true },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                activeProfile.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                        }
+                        profileMenuOverlay()
+                    }
+                    if (activeProfile.remoteUrl.isNotBlank()) {
+                        FilterChip(
+                            selected = activeProfile.useRemote,
+                            onClick = onToggleRemote,
+                            label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) }
+                        )
+                    }
+                    AssistChip(
+                        onClick = { showFleetDialog = true },
+                        label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) }
+                    )
+                } else {
                     FilledTonalButton(
-                        onClick = { showProfileMenu = true },
+                        onClick = onOpenSettings,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            activeProfile.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                        Text(s.addPrinter, maxLines = 1, softWrap = false)
                     }
-                    profileMenuOverlay()
                 }
-                if (activeProfile.remoteUrl.isNotBlank()) {
-                    FilterChip(
-                        selected = activeProfile.useRemote,
-                        onClick = onToggleRemote,
-                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) }
-                    )
-                }
-                AssistChip(
-                    onClick = { showFleetDialog = true },
-                    label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) }
-                )
                 AssistChip(
                     onClick = {},
                     label = { Text(if (state.connected) s.online else s.offline, maxLines = 1, softWrap = false) }
@@ -1711,45 +1748,57 @@ fun PrinterTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box {
+                if (activeProfile != null) {
+                    Box {
+                        FilledTonalButton(
+                            onClick = { showProfileMenu = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.connected) Color(0xFF34D399) else Color(0xFFEF4444))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                activeProfile.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        profileMenuOverlay()
+                    }
+                    if (activeProfile.remoteUrl.isNotBlank()) {
+                        FilterChip(
+                            selected = activeProfile.useRemote,
+                            onClick = onToggleRemote,
+                            label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.height(34.dp)
+                        )
+                    }
+                    AssistChip(
+                        onClick = { showFleetDialog = true },
+                        label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.height(34.dp)
+                    )
+                } else {
                     FilledTonalButton(
-                        onClick = { showProfileMenu = true },
+                        onClick = onOpenSettings,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (state.connected) Color(0xFF34D399) else Color(0xFFEF4444))
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            activeProfile.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(s.addPrinter, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                     }
-                    profileMenuOverlay()
                 }
-                if (activeProfile.remoteUrl.isNotBlank()) {
-                    FilterChip(
-                        selected = activeProfile.useRemote,
-                        onClick = onToggleRemote,
-                        label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) },
-                        modifier = Modifier.height(34.dp)
-                    )
-                }
-                AssistChip(
-                    onClick = { showFleetDialog = true },
-                    label = { Text("${s.fleetButton} (${profiles.size})", maxLines = 1, softWrap = false) },
-                    modifier = Modifier.height(34.dp)
-                )
                 if (powerState.configured) {
                     FilterChip(
                         selected = powerState.isOn,
@@ -1888,6 +1937,7 @@ fun PrinterTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 headerRow()
+                AnnouncementsBanner(state, moonraker)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1920,6 +1970,7 @@ fun PrinterTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             headerRow()
+            AnnouncementsBanner(state, moonraker)
             visibleCardIds.forEach { cardId ->
                 key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
             }
@@ -1966,7 +2017,7 @@ fun PrinterTab(
     if (showFleetDialog) {
         FleetDashboardDialog(
             profiles = profiles,
-            activeProfileId = activeProfile.id,
+            activeProfileId = activeProfile?.id.orEmpty(),
             isWide = isWide,
             onSelectProfile = onSelectProfile,
             onDismiss = { showFleetDialog = false }
@@ -1974,19 +2025,20 @@ fun PrinterTab(
     }
 
     if (showFullscreenCam && hasCameraContent) {
+        val activeToken = if (useRemote) activeProfile?.remoteToken.orEmpty() else ""
         when (activeCamMode) {
             AndroidCamMode.REMOTE_SCREEN -> {
                 FullscreenRemoteScreenDialog(
                     url = remoteScreenUrl,
                     title = "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})",
-                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    remoteToken = activeToken,
                     onDismiss = { showFullscreenCam = false }
                 )
             }
             AndroidCamMode.SNAPSHOT -> {
                 FullscreenSnapshotDialog(
                     snapshotUrl = effectiveSnapshotUrl,
-                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    remoteToken = activeToken,
                     intervalMs = snapshotIntervalMs,
                     onDismiss = { showFullscreenCam = false }
                 )
@@ -2110,7 +2162,7 @@ fun PrinterTab(
 
 @Composable
 fun ExtendedFwTab(
-    activeProfile: PrinterProfile,
+    activeProfile: PrinterProfile?,
     guiCam: WebcamInfo?
 ) {
     val s = LocalStrings.current
@@ -2119,10 +2171,10 @@ fun ExtendedFwTab(
     var showFullscreenScreen by rememberSaveable { mutableStateOf(false) }
 
     val targetUrl = remember(
-        activeProfile.id,
-        activeProfile.host,
-        activeProfile.useRemote,
-        activeProfile.remoteUrl,
+        activeProfile?.id,
+        activeProfile?.host,
+        activeProfile?.useRemote,
+        activeProfile?.remoteUrl,
         page,
         guiCam
     ) {
@@ -2132,6 +2184,7 @@ fun ExtendedFwTab(
             resolveAndroidExtendedFwUrl(activeProfile, page)
         }
     }
+    val activeToken = if (activeProfile?.useRemote == true) activeProfile.remoteToken else ""
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -2184,7 +2237,7 @@ fun ExtendedFwTab(
                             if (!showFullscreenScreen && targetUrl.isNotBlank()) {
                                 RemoteScreenWebView(
                                     url = targetUrl,
-                                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                                    remoteToken = activeToken,
                                     reloadTrigger = reloadTrigger,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -2239,7 +2292,7 @@ fun ExtendedFwTab(
             ) {
                 RemoteScreenWebView(
                     url = targetUrl,
-                    remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+                    remoteToken = activeToken,
                     reloadTrigger = reloadTrigger,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -2251,7 +2304,7 @@ fun ExtendedFwTab(
         FullscreenRemoteScreenDialog(
             url = targetUrl,
             title = "${guiCam?.name ?: "GUI"} (${s.remoteScreen})",
-            remoteToken = if (activeProfile.useRemote) activeProfile.remoteToken else "",
+            remoteToken = activeToken,
             onDismiss = { showFullscreenScreen = false }
         )
     }
@@ -2273,7 +2326,7 @@ private fun androidDashboardCardLabel(id: String, s: AppStrings): String = when 
 @Composable
 fun SettingsTab(
     profiles: List<PrinterProfile>,
-    activeProfile: PrinterProfile,
+    activeProfile: PrinterProfile?,
     mqttConfig: MqttConfig,
     selectedLang: AppLanguage,
     runInBackground: Boolean,
@@ -2303,6 +2356,8 @@ fun SettingsTab(
         mutableStateOf(PrintEnergyTracker.loadSettings(context))
     }
     var showEnergyDialog by remember { mutableStateOf(false) }
+    var showSystemUpdatesDialog by remember { mutableStateOf(false) }
+    val printerToolsStrings = rememberPrinterToolsStrings()
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -2312,7 +2367,7 @@ fun SettingsTab(
                 val json = SettingsBackup.exportToJson(
                     context = context,
                     profiles = profiles,
-                    activeProfileId = activeProfile.id,
+                    activeProfileId = activeProfile?.id.orEmpty(),
                     mqttConfig = mqttConfig,
                     language = selectedLang,
                     runInBackground = runInBackground,
@@ -2372,7 +2427,7 @@ fun SettingsTab(
                         editingProfile = PrinterProfile(
                             id = "p_${System.currentTimeMillis()}",
                             name = "",
-                            host = "192.168.1.",
+                            host = "",
                             port = "7125"
                         )
                     }) {
@@ -2390,7 +2445,7 @@ fun SettingsTab(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     profiles.forEach { p ->
-                        val isActive = p.id == activeProfile.id
+                        val isActive = p.id == activeProfile?.id
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2441,10 +2496,8 @@ fun SettingsTab(
                                     IconButton(onClick = { editingProfile = p }) {
                                         Icon(Icons.Default.Edit, contentDescription = null)
                                     }
-                                    if (profiles.size > 1) {
-                                        IconButton(onClick = { onDeleteProfile(p.id) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = null)
-                                        }
+                                    IconButton(onClick = { onDeleteProfile(p.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = null)
                                     }
                                 }
                             }
@@ -2537,6 +2590,13 @@ fun SettingsTab(
                     }
                 }
 
+                FilledTonalButton(
+                    onClick = { showSystemUpdatesDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(printerToolsStrings.systemAndUpdatesBtn)
+                }
+
                 Button(
                     onClick = { moonraker.rebootHost() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -2549,9 +2609,9 @@ fun SettingsTab(
     }
 
     val appAndLanguageCard: @Composable () -> Unit = {
-        val autoWatts = remember(activeProfile.id, energySettings) {
+        val autoWatts = remember(activeProfile?.id, energySettings) {
             PrintEnergyTracker.calculateAutoAvgWatts(
-                activeProfile.id,
+                activeProfile?.id.orEmpty(),
                 PrintEnergyTracker.loadRecords(context)
             )
         }
@@ -2883,6 +2943,13 @@ fun SettingsTab(
         }
     }
 
+    if (showSystemUpdatesDialog) {
+        SystemHealthAndUpdatesDialog(
+            moonraker = moonraker,
+            onDismiss = { showSystemUpdatesDialog = false }
+        )
+    }
+
     editingProfile?.let { prof ->
         var editName by remember(prof.id) { mutableStateOf(prof.name) }
         var editHost by remember(prof.id) { mutableStateOf(prof.host) }
@@ -3050,9 +3117,9 @@ fun SettingsTab(
         )
     }
     if (showEnergyDialog) {
-        val autoWatts = remember(activeProfile.id) {
+        val autoWatts = remember(activeProfile?.id) {
             PrintEnergyTracker.calculateAutoAvgWatts(
-                activeProfile.id,
+                activeProfile?.id.orEmpty(),
                 PrintEnergyTracker.loadRecords(context)
             )
         }
@@ -3307,7 +3374,8 @@ fun FullscreenSnapshotDialog(
 
 enum class AndroidCamMode { WEBRTC, MJPEG, SNAPSHOT, REMOTE_SCREEN }
 
-private fun resolveAndroidExtendedFwUrl(profile: PrinterProfile, page: String): String {
+private fun resolveAndroidExtendedFwUrl(profile: PrinterProfile?, page: String): String {
+    if (profile == null) return ""
     return if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
         val trimmed = profile.remoteUrl.trim().trimEnd('/')
         val base = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
@@ -3346,7 +3414,8 @@ private fun isLanOrProfileHost(host: String?, profileHost: String): Boolean {
         Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(h)
 }
 
-private fun resolveAndroidRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProfile): String {
+private fun resolveAndroidRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProfile?): String {
+    if (profile == null) return ""
     val rawUrl = cam?.streamUrl?.trim().orEmpty()
     val lower = rawUrl.lowercase()
     val isAlreadyWebPage = (rawUrl.startsWith("http", true) || rawUrl.startsWith("/")) &&

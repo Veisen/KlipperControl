@@ -175,6 +175,23 @@
       sensors: [],
       webcams: [],
       macros: [],
+      macroInfos: [],
+      gcodeHelp: {},
+      hasBedMesh: false,
+      bedMesh: { activeProfile: '', meshMinX: 0, meshMinY: 0, meshMaxX: 0, meshMaxY: 0, minZ: 0, maxZ: 0, variance: 0, profiles: [], probedMatrix: [] },
+      hasProbe: false,
+      hasInputShaper: false,
+      shaperTypeX: '',
+      shaperFreqX: 0,
+      shaperTypeY: '',
+      shaperFreqY: 0,
+      moonrakerPowerDevices: [],
+      jobQueueState: 'ready',
+      jobQueue: [],
+      spoolmanConnected: false,
+      spoolmanActiveId: null,
+      spoolmanSpools: [],
+      announcements: [],
       consoleLog: [],
       tempHistory: [],
       excludeObjects: [],
@@ -198,6 +215,7 @@
     filesSearch: '',
     filesSort: 'date', // 'date' | 'name_asc' | 'name_desc' | 'size_desc' | 'size_asc'
     filesTypeFilter: 'ALL', // 'ALL' | 'GCODE' | 'CONFIG' | 'VIDEO' | 'LOG' | 'DOWNLOADED'
+    filesHideBackups: true,
     filesSelectionMode: false,
     filesSelected: new Set(),
     filesDownloaded: loadDownloadedSet(),
@@ -207,6 +225,8 @@
     // Console state
     cmdHistory: [],
     cmdHistoryIdx: -1,
+    consoleHideTemps: false,
+    showHiddenMacros: false,
     // History state
     historyData: null,
     historyLoading: false,
@@ -830,11 +850,12 @@
       }
     }
 
-    // 1. Klipper Error Banner
+    // 1. Klipper Error Banner & Moonraker Announcements
     const kState = (p.klippyState || '').toLowerCase();
     const bannerSlot = document.getElementById('klipperBannerSlot');
+    const bannersHtml = [];
     if (p.connected && kState && kState !== 'ready') {
-      bannerSlot.innerHTML = `
+      bannersHtml.push(`
         <div class="banner-error">
           <div>
             <strong>Klipper: ${esc(p.klippyState.toUpperCase())}</strong>
@@ -842,11 +863,35 @@
           </div>
           <button class="btn btn-sm btn-danger" id="btnBannerFwRestart">${esc(s.fwRestart)}</button>
         </div>
-      `;
-      document.getElementById('btnBannerFwRestart').onclick = () => sendCmd('firmware_restart');
-    } else {
-      bannerSlot.innerHTML = '';
+      `);
     }
+    const announcements = (p.announcements || []).filter(a => !a.dismissed).slice(0, 3);
+    announcements.forEach(ann => {
+      const isHigh = /^(high|critical)$/i.test(ann.priority || '');
+      bannersHtml.push(`
+        <div class="${isHigh ? 'banner-warning' : 'banner-info'}">
+          <div style="min-width:0;flex:1">
+            <strong>${esc(s.announcementsTitle || 'Moonraker')}: ${esc(ann.title)}</strong>
+            ${ann.description ? `<div class="subtext" style="color:inherit;opacity:0.9">${esc(ann.description)}</div>` : ''}
+            ${ann.url ? `<a href="${esc(ann.url)}" target="_blank" rel="noopener" class="subtext" style="color:var(--primary)">${esc(ann.url)} ↗</a>` : ''}
+          </div>
+          <button class="btn btn-sm" data-dismiss-ann="${esc(ann.entryId)}">${esc(s.dismissLabel || 'Skrýt')}</button>
+        </div>
+      `);
+    });
+    bannerSlot.innerHTML = bannersHtml.length ? `<div class="col-stack">${bannersHtml.join('')}</div>` : '';
+    document.getElementById('btnBannerFwRestart')?.addEventListener('click', () => sendCmd('firmware_restart'));
+    bannerSlot.querySelectorAll('[data-dismiss-ann]').forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          await apiJson('/api/announcements/dismiss', { method: 'POST', body: JSON.stringify({ entryId: btn.dataset.dismissAnn }) });
+          appState.printer.announcements = (appState.printer.announcements || []).filter(a => a.entryId !== btn.dataset.dismissAnn);
+          renderPrinterTab(false);
+        } catch (e) {
+          toast('Chyba', e.message, 'error');
+        }
+      };
+    });
 
     // 2. Power Card
     const powerSlot = slotMap.power;
@@ -1579,7 +1624,11 @@
 
     const folders = new Set();
     const files = [];
+    const backupRegex = /(?:^|\/)printer-\d{8}_\d{6}\.cfg$/i;
     for (const item of appState.filesItems) {
+      if (appState.filesRoot === 'config' && appState.filesHideBackups && backupRegex.test(item.path)) {
+        continue;
+      }
       const ext = (item.path.split('.').pop() || '').toLowerCase();
       if (search || typeFilter !== 'ALL') {
         const matchesSearch = !search || item.path.toLowerCase().includes(search);
@@ -1629,6 +1678,8 @@
       ['DOWNLOADED', s.downloaded || 'Staženo']
     ];
     const totalVisibleCount = folders.size + files.length;
+    const jobQueue = appState.printer.jobQueue || [];
+    const jobQueueState = appState.printer.jobQueueState || 'ready';
 
     main.innerHTML = `
       <div class="col-stack">
@@ -1663,6 +1714,12 @@
                 ${esc(s.uploadAndPrint || 'Nahrát a tisknout')}
                 <input type="file" id="inpFileUploadPrint" class="hidden"/>
               </label>
+            ` : ''}
+            ${(appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') ? `
+              <button class="btn btn-sm" id="btnNewFolder">${esc(s.newFolder || '+ Nová složka')}</button>
+            ` : ''}
+            ${appState.filesRoot === 'config' ? `
+              <button class="chip ${appState.filesHideBackups ? 'active' : ''}" id="btnHideBackups">${esc(s.hideBackups || 'Skrýt zálohy')}</button>
             ` : ''}
             <button class="chip ${appState.filesSelectionMode ? 'active' : ''}" id="btnToggleSelMode">
               ${esc(s.select || 'Vybrat')}${appState.filesSelectionMode ? ` (${appState.filesSelected.size})` : ''}
@@ -1700,6 +1757,29 @@
             </div>
           ` : ''}
         </div>
+
+        ${(appState.filesRoot === 'gcodes' && jobQueue.length > 0) ? `
+          <div class="card col-stack" id="jobQueueCard">
+            <div class="row-between">
+              <h3 class="card-title">${esc(s.jobQueueTitle || 'Tisková fronta')} (${jobQueue.length}) <span class="chip">${esc(jobQueueState)}</span></h3>
+              <div class="row">
+                ${jobQueueState !== 'playing'
+                  ? `<button class="btn btn-sm btn-success" id="btnStartQueue">${esc(s.startQueue || 'Spustit frontu')}</button>`
+                  : `<button class="btn btn-sm btn-warning" id="btnPauseQueue">${esc(s.pauseQueue || 'Pozastavit')}</button>`}
+                <button class="btn btn-sm btn-danger-soft" id="btnClearQueue">${esc(s.clearQueue || 'Vyčistit')}</button>
+              </div>
+            </div>
+            <div class="col-stack">
+              ${jobQueue.map((q, qi) => `
+                <div class="file-row" style="padding:7px 10px">
+                  <span class="subtext">#${qi + 1}</span>
+                  <div class="file-meta"><div class="file-name">${esc((q.filename || '').split('/').pop())}</div></div>
+                  <button class="btn btn-sm btn-danger-soft" data-rm-job="${esc(q.jobId)}">✕</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         ${appState.filesError ? `<div class="banner-error">${esc(appState.filesError)}</div>` : ''}
         ${appState.filesLoading ? `<div class="card subtext">Načítám soubory...</div>` : ''}
@@ -1751,7 +1831,7 @@
                 </div>
                 ${!appState.filesSelectionMode ? `
                   <div class="row">
-                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button>` : ''}
+                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
                     ${isVideo ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">Přehrát</button>` : ''}
                     ${isImage ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">Zobrazit</button>` : ''}
                     ${isTextEditable ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
@@ -1924,6 +2004,46 @@
     main.querySelectorAll('[data-print-path]').forEach(b => {
       b.onclick = () => openPrintConfirmModal(b.dataset.printPath);
     });
+    main.querySelectorAll('[data-queue-path]').forEach(b => {
+      b.onclick = async () => {
+        try {
+          await apiJson('/api/job-queue/enqueue', { method: 'POST', body: JSON.stringify({ filename: b.dataset.queuePath }) });
+          toast(s.jobQueueTitle || 'Fronta', b.dataset.queuePath.split('/').pop(), 'success');
+        } catch (e) {
+          toast('Chyba fronty', e.message, 'error');
+        }
+      };
+    });
+    document.getElementById('btnHideBackups')?.addEventListener('click', () => {
+      appState.filesHideBackups = !appState.filesHideBackups;
+      renderFilesTab();
+    });
+    document.getElementById('btnNewFolder')?.addEventListener('click', async () => {
+      const name = prompt(s.folderNameLabel || 'Název složky:');
+      if (!name || !name.trim()) return;
+      const fullPath = dir ? `${dir}/${name.trim()}` : name.trim();
+      try {
+        await apiJson('/api/files/mkdir', { method: 'POST', body: JSON.stringify({ root: appState.filesRoot, path: fullPath }) });
+        loadFiles();
+      } catch (e) {
+        toast('Chyba', e.message, 'error');
+      }
+    });
+    document.getElementById('btnStartQueue')?.addEventListener('click', async () => {
+      try { await apiJson('/api/job-queue/start', { method: 'POST', body: '{}' }); } catch (e) { toast('Chyba', e.message, 'error'); }
+    });
+    document.getElementById('btnPauseQueue')?.addEventListener('click', async () => {
+      try { await apiJson('/api/job-queue/pause', { method: 'POST', body: '{}' }); } catch (e) { toast('Chyba', e.message, 'error'); }
+    });
+    document.getElementById('btnClearQueue')?.addEventListener('click', async () => {
+      if (!confirm('Vyčistit celou tiskovou frontu?')) return;
+      try { await apiJson('/api/job-queue/clear', { method: 'POST', body: '{}' }); } catch (e) { toast('Chyba', e.message, 'error'); }
+    });
+    main.querySelectorAll('[data-rm-job]').forEach(b => {
+      b.onclick = async () => {
+        try { await apiJson('/api/job-queue/remove', { method: 'POST', body: JSON.stringify({ jobId: b.dataset.rmJob }) }); } catch (e) { toast('Chyba', e.message, 'error'); }
+      };
+    });
     main.querySelectorAll('[data-del-path]').forEach(b => {
       b.onclick = async () => {
         if (!confirm(`Smazat "${b.dataset.delPath}"?`)) return;
@@ -2027,12 +2147,22 @@
         </div>
         <div class="row" style="justify-content:flex-end">
           <button class="btn" id="mCancel">${esc(s.cancel || 'Zrušit')}</button>
+          <button class="btn btn-tonal" id="mEnqueue">${esc(s.addToQueue || 'Do fronty')}</button>
           <button class="btn btn-primary" id="mConfirmPrint">${esc(s.startPrint)}</button>
         </div>
       </div>
     `);
     document.getElementById('mClose').onclick = closeModal;
     document.getElementById('mCancel').onclick = closeModal;
+    document.getElementById('mEnqueue').onclick = async () => {
+      try {
+        await apiJson('/api/job-queue/enqueue', { method: 'POST', body: JSON.stringify({ filename: path }) });
+        closeModal();
+        toast(s.jobQueueTitle || 'Fronta', path.split('/').pop(), 'success');
+      } catch (e) {
+        toast('Chyba fronty', e.message, 'error');
+      }
+    };
     document.getElementById('mConfirmPrint').onclick = async () => {
       try {
         await apiJson('/api/files/start', { method: 'POST', body: JSON.stringify({ path }) });
@@ -2049,13 +2179,23 @@
       const el = document.getElementById('mPrintMeta');
       if (el) {
         const parts = [];
-        if (meta.estimated_time) parts.push(`Odhadovaný čas: ${formatDuration(meta.estimated_time)}`);
-        if (meta.filament_total) parts.push(`Filament: ${(meta.filament_total / 1000).toFixed(2)} m`);
-        if (meta.filament_weight_total) parts.push(`${Number(meta.filament_weight_total).toFixed(1)} g`);
-        if (meta.layer_count) parts.push(`Vrstvy: ${meta.layer_count}`);
-        if (meta.object_height) parts.push(`Výška: ${Number(meta.object_height).toFixed(1)} mm`);
-        if (meta.slicer) parts.push(`Slicer: ${meta.slicer}`);
-        el.innerHTML = parts.length ? parts.map(p => `<div>${esc(p)}</div>`).join('') : 'Metadata nejsou k dispozici';
+        if (meta.estimated_time) parts.push(`${s.metadataTime || 'Odhad času'}: ${formatDuration(meta.estimated_time)}`);
+        const layerParts = [];
+        if (meta.layer_height) layerParts.push(`${Number(meta.layer_height).toFixed(2)} mm`);
+        if (meta.first_layer_height) layerParts.push(`${s.metadataFirstLayer || '1. vrstva'} ${Number(meta.first_layer_height).toFixed(2)} mm`);
+        if (meta.layer_count) layerParts.push(`${meta.layer_count} vrstev`);
+        if (meta.object_height) layerParts.push(`H=${Number(meta.object_height).toFixed(1)} mm`);
+        if (layerParts.length) parts.push(`${s.metadataLayer || 'Vrstva'}: ${layerParts.join(' • ')}`);
+        const filParts = [];
+        if (meta.filament_weight_total) filParts.push(`${Number(meta.filament_weight_total).toFixed(1)} g`);
+        if (meta.filament_total) filParts.push(`${(meta.filament_total / 1000).toFixed(2)} m`);
+        if (meta.filament_type) filParts.push(meta.filament_type);
+        if (filParts.length) parts.push(`${s.metadataFilament || 'Filament'}: ${filParts.join(' • ')}`);
+        if (meta.first_layer_extr_temp || meta.first_layer_bed_temp) {
+          parts.push(`${s.metadataTemps || 'Teploty'}: ${Math.round(meta.first_layer_extr_temp || 0)}°C / ${Math.round(meta.first_layer_bed_temp || 0)}°C`);
+        }
+        if (meta.slicer) parts.push(`${s.metadataSlicer || 'Slicer'}: ${meta.slicer}${meta.slicer_version ? ' ' + meta.slicer_version : ''}`);
+        el.innerHTML = parts.length ? parts.map(pt => `<div>${esc(pt)}</div>`).join('') : 'Metadata nejsou k dispozici';
       }
     } catch {}
   }
@@ -2069,9 +2209,16 @@
         <button class="btn btn-sm" id="mClose">✕</button>
       </div>
       <div class="col-stack">
-        <div class="row">
-          <button class="btn btn-primary btn-sm" id="mSaveTxt" disabled>${esc(s.save)}</button>
-          ${isConfig ? `<button class="btn btn-tonal btn-sm" id="mSaveRestartTxt" disabled>${esc(s.saveAndRestart || 'Uložit a restartovat FW')}</button>` : ''}
+        <div class="row-between">
+          <div class="row">
+            <button class="btn btn-primary btn-sm" id="mSaveTxt" disabled>${esc(s.save)}</button>
+            ${isConfig ? `<button class="btn btn-tonal btn-sm" id="mSaveRestartTxt" disabled>${esc(s.saveAndRestart || 'Uložit a restartovat FW')}</button>` : ''}
+          </div>
+          <div class="editor-search-bar">
+            <input id="mTxtSearch" class="input" style="width:220px" placeholder="${esc(s.searchInFile || 'Hledat v souboru...')}"/>
+            <button class="btn btn-sm" id="mTxtFindNext" type="button">▼</button>
+            <span id="mTxtMatches" class="subtext"></span>
+          </div>
         </div>
         <textarea id="mTxtArea" class="textarea console-log" style="height:64vh;width:100%" placeholder="Načítám..."></textarea>
       </div>
@@ -2089,6 +2236,41 @@
       const btnSaveRst = document.getElementById('mSaveRestartTxt');
       if (btnSave) btnSave.disabled = false;
       if (btnSaveRst) btnSaveRst.disabled = false;
+
+      let lastMatchIdx = -1;
+      const searchInp = document.getElementById('mTxtSearch');
+      const matchesLbl = document.getElementById('mTxtMatches');
+      const updateMatches = (jumpNext) => {
+        const q = (searchInp?.value || '').toLowerCase();
+        const val = ta.value.toLowerCase();
+        if (!q) {
+          if (matchesLbl) matchesLbl.textContent = '';
+          lastMatchIdx = -1;
+          return;
+        }
+        let count = 0;
+        let pos = 0;
+        while ((pos = val.indexOf(q, pos)) !== -1) {
+          count++;
+          pos += q.length;
+        }
+        if (matchesLbl) matchesLbl.textContent = `${s.matchesCount || 'Shod'}: ${count}`;
+        if (jumpNext && count > 0) {
+          let nextIdx = val.indexOf(q, lastMatchIdx + 1);
+          if (nextIdx === -1) nextIdx = val.indexOf(q, 0);
+          lastMatchIdx = nextIdx;
+          if (nextIdx !== -1) {
+            ta.focus();
+            ta.setSelectionRange(nextIdx, nextIdx + q.length);
+            const linesBefore = ta.value.slice(0, nextIdx).split('\n').length - 1;
+            const totalLines = Math.max(1, ta.value.split('\n').length);
+            ta.scrollTop = Math.max(0, (linesBefore / totalLines) * ta.scrollHeight - ta.clientHeight * 0.3);
+          }
+        }
+      };
+      searchInp?.addEventListener('input', () => { lastMatchIdx = -1; updateMatches(false); });
+      searchInp?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); updateMatches(true); } });
+      document.getElementById('mTxtFindNext')?.addEventListener('click', () => updateMatches(true));
 
       const saveFn = async (restart) => {
         if (btnSave) btnSave.disabled = true;
@@ -2114,12 +2296,111 @@
     }
   }
 
+  function meshRgbForRatio(t) {
+    const c = Math.max(0, Math.min(1, t));
+    let r, g, b;
+    if (c < 0.25) {
+      const k = c / 0.25;
+      r = Math.round(255 * 0.15 * (1 - k));
+      g = Math.round(255 * (0.35 + 0.5 * k));
+      b = Math.round(255 * 0.95);
+    } else if (c < 0.5) {
+      const k = (c - 0.25) / 0.25;
+      r = Math.round(255 * (0.1 + 0.1 * k));
+      g = Math.round(255 * 0.85);
+      b = Math.round(255 * (0.95 * (1 - k) + 0.25 * k));
+    } else if (c < 0.75) {
+      const k = (c - 0.5) / 0.25;
+      r = Math.round(255 * (0.2 + 0.75 * k));
+      g = Math.round(255 * (0.85 - 0.05 * k));
+      b = Math.round(255 * (0.2 * (1 - k)));
+    } else {
+      const k = (c - 0.75) / 0.25;
+      r = Math.round(255 * 0.95);
+      g = Math.round(255 * (0.8 * (1 - k) + 0.18 * k));
+      b = Math.round(255 * 0.15);
+    }
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function drawBedMeshCanvas(mesh) {
+    const canvas = document.getElementById('bedMeshCanvas');
+    if (!canvas || !mesh || !Array.isArray(mesh.probedMatrix) || mesh.probedMatrix.length === 0) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const rows = mesh.probedMatrix.length;
+    const cols = mesh.probedMatrix[0]?.length || 0;
+    if (!rows || !cols) return;
+    const minZ = Number(mesh.minZ) || 0;
+    const maxZ = Number(mesh.maxZ) || 0;
+    const span = Math.abs(maxZ - minZ) > 0.0001 ? (maxZ - minZ) : 0.001;
+    const cellW = w / cols;
+    const cellH = h / rows;
+    for (let r = 0; r < rows; r++) {
+      const drawRow = rows - 1 - r; // Y=0 (front) at bottom
+      const rowVals = mesh.probedMatrix[r];
+      for (let c = 0; c < Math.min(cols, rowVals.length); c++) {
+        const z = Number(rowVals[c]) || 0;
+        const t = (z - minZ) / span;
+        ctx.fillStyle = meshRgbForRatio(t);
+        ctx.fillRect(c * cellW, drawRow * cellH, cellW + 0.6, cellH + 0.6);
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(c * cellW, drawRow * cellH, cellW, cellH);
+      }
+    }
+  }
+
+  function openProbeWizardModal() {
+    const s = S();
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(s.probeWizardTitle || 'Kalibrace Z (Paper Test)')}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="col-stack">
+        <div class="subtext">${esc(s.probeWizardHint || '')}</div>
+        <button class="btn btn-primary" id="mPwStart">PROBE_CALIBRATE</button>
+        <div class="row" style="justify-content:center">
+          ${[-0.5, -0.1, -0.05, -0.01].map(v => `<button class="btn btn-sm" data-pw-z="${v}">${v.toFixed(2)}</button>`).join('')}
+        </div>
+        <div class="row" style="justify-content:center">
+          ${[0.01, 0.05, 0.1, 0.5].map(v => `<button class="btn btn-sm" data-pw-z="${v}">+${v.toFixed(2)}</button>`).join('')}
+        </div>
+        <div class="row">
+          <button class="btn btn-danger-soft" style="flex:1" id="mPwAbort">ABORT</button>
+          <button class="btn btn-success" style="flex:1" id="mPwAccept">ACCEPT</button>
+        </div>
+        <button class="btn btn-tonal" id="mPwSaveConfig">SAVE_CONFIG</button>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mPwStart').onclick = () => sendCmd('probe_calibrate');
+    document.querySelectorAll('[data-pw-z]').forEach(b => {
+      b.onclick = () => sendCmd('testz', { delta: Number(b.dataset.pwZ) });
+    });
+    document.getElementById('mPwAbort').onclick = () => { sendCmd('probe_abort'); closeModal(); };
+    document.getElementById('mPwAccept').onclick = () => { sendCmd('probe_accept'); closeModal(); };
+    document.getElementById('mPwSaveConfig').onclick = () => {
+      if (confirm('Spustit SAVE_CONFIG? Klipper se restartuje.')) {
+        sendCmd('save_config');
+        closeModal();
+      }
+    };
+  }
+
   // ---- Tab 2: Control ----
   function renderControlTab() {
     const s = S();
     const p = appState.printer;
     const step = appState.jogStep;
     const ext = appState.extrudeDist;
+    const mesh = p.bedMesh || {};
+    const hasMeshCard = p.hasBedMesh || (mesh.probedMatrix && mesh.probedMatrix.length > 0) || (mesh.profiles && mesh.profiles.length > 0);
+    const powerDevices = p.moonrakerPowerDevices || [];
+    const isPrintingOrPaused = p.printState === 'printing' || p.printState === 'paused';
 
     document.getElementById('mainContent').innerHTML = `
       <div class="grid-2">
@@ -2127,7 +2408,7 @@
           <div class="card">
             <div class="card-header">
               <h3 class="card-title">Homing & Pohyb</h3>
-              <span class="subtext">Homed: ${esc(p.homedAxes ? p.homedAxes.toUpperCase() : '—')} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}</span>
+              <span class="subtext" id="ctrlCoordLine">Homed: ${esc(p.homedAxes ? p.homedAxes.toUpperCase() : '—')} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}</span>
             </div>
             <div class="row" style="margin-bottom:12px">
               <button class="btn btn-primary btn-sm" data-home="">${esc(s.homeAll)}</button>
@@ -2173,24 +2454,92 @@
               <button class="btn" id="btnRetract">Retract -${ext} mm</button>
             </div>
           </div>
+
+          ${powerDevices.length > 0 ? `
+            <div class="card col-stack">
+              <div class="card-header"><h3 class="card-title">${esc(s.moonrakerPowerTitle || 'Moonraker napájení')}</h3></div>
+              ${powerDevices.map(dev => {
+                const locked = dev.lockedWhilePrinting && isPrintingOrPaused;
+                return `
+                  <div class="row-between">
+                    <div>
+                      <div style="font-weight:600;font-size:13px">${esc(dev.device)}</div>
+                      <div class="subtext">${esc([dev.type, locked ? (s.lockedPrinting || 'Zamčeno při tisku') : ''].filter(Boolean).join(' • '))}</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" data-mpower="${esc(dev.device)}" ${dev.isOn ? 'checked' : ''} ${locked ? 'disabled' : ''}/>
+                    </label>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
         </div>
 
         <div class="col-stack">
-          <div class="card">
-            <div class="card-header"><h3 class="card-title">Kalibrace & Systém</h3></div>
-            <div class="row" style="margin-bottom:12px">
-              <button class="btn" id="btnMotorsOff">${esc(s.motorsOff)}</button>
-              <button class="btn btn-tonal" id="btnBedMesh">${esc(s.bedMesh)}</button>
-              <button class="btn" id="btnEddyTap">EDDYng Tap</button>
-              <button class="btn btn-primary" id="btnSaveConfig">${esc(s.saveConfig)}</button>
+          ${hasMeshCard ? `
+            <div class="card col-stack">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">${esc(s.bedMeshTitle || 'Bed Mesh')}</h3>
+                  ${mesh.activeProfile ? `<div class="subtext" style="color:var(--primary)">${esc(s.bedMeshActive || 'Aktivní')}: ${esc(mesh.activeProfile)}</div>` : ''}
+                </div>
+                ${(mesh.probedMatrix && mesh.probedMatrix.length > 0) ? `<strong style="color:var(--success)">Δ ${(Number(mesh.variance) || 0).toFixed(3)} mm</strong>` : ''}
+              </div>
+              ${(mesh.probedMatrix && mesh.probedMatrix.length > 0) ? `
+                <canvas id="bedMeshCanvas" class="bed-mesh-canvas" width="480" height="200"></canvas>
+                <div class="row-between subtext">
+                  <span style="color:#60a5fa">Min: ${(Number(mesh.minZ) || 0) >= 0 ? '+' : ''}${(Number(mesh.minZ) || 0).toFixed(3)} mm</span>
+                  <span>${mesh.probedMatrix[0]?.length || 0}×${mesh.probedMatrix.length} (${Math.round(mesh.meshMinX || 0)}..${Math.round(mesh.meshMaxX || 0)} × ${Math.round(mesh.meshMinY || 0)}..${Math.round(mesh.meshMaxY || 0)})</span>
+                  <span style="color:#f87171">Max: ${(Number(mesh.maxZ) || 0) >= 0 ? '+' : ''}${(Number(mesh.maxZ) || 0).toFixed(3)} mm</span>
+                </div>
+              ` : `<div class="subtext">${esc(s.bedMeshEmpty || 'Žádný aktivní mesh')}</div>`}
+              ${(mesh.profiles && mesh.profiles.length > 0) ? `
+                <div class="row">
+                  ${mesh.profiles.map(prof => `
+                    <span class="chip ${prof === mesh.activeProfile ? 'active' : ''}" style="gap:6px">
+                      <span data-bm-load="${esc(prof)}" style="cursor:pointer">${esc(prof)}</span>
+                      <span data-bm-del="${esc(prof)}" style="cursor:pointer;opacity:0.75">✕</span>
+                    </span>
+                  `).join('')}
+                </div>
+              ` : ''}
+              <div class="row">
+                <button class="btn btn-primary btn-sm" id="btnBmCalibrate">${esc(s.bedMeshCalibrate || 'Kalibrovat')}</button>
+                ${(mesh.probedMatrix && mesh.probedMatrix.length > 0) ? `
+                  <button class="btn btn-tonal btn-sm" id="btnBmSaveAs">${esc(s.bedMeshSaveAs || 'Uložit profil')}</button>
+                  <button class="btn btn-sm" id="btnBmClear">${esc(s.bedMeshClear || 'Vyčistit')}</button>
+                ` : ''}
+              </div>
             </div>
-            <div class="row" style="margin-bottom:12px">
+          ` : ''}
+
+          <div class="card col-stack">
+            <div class="card-header"><h3 class="card-title">${esc(s.calibrationTitle || 'Kalibrace & Systém')}</h3></div>
+            <div class="row">
+              <button class="btn btn-sm" id="btnMotorsOff">${esc(s.motorsOff)}</button>
+              <button class="btn btn-tonal btn-sm" id="btnBedMesh">${esc(s.bedMesh)}</button>
+              ${p.hasProbe ? `<button class="btn btn-tonal btn-sm" id="btnProbeWizard">${esc(s.probeWizardBtn || 'Paper Test')}</button>` : ''}
+              <button class="btn btn-sm" id="btnScrewsTilt">${esc(s.screwsTiltBtn || 'SCREWS_TILT')}</button>
+              <button class="btn btn-sm" id="btnEddyTap">EDDYng Tap</button>
+              <button class="btn btn-primary btn-sm" id="btnSaveConfig">${esc(s.saveConfig)}</button>
+            </div>
+            ${p.hasInputShaper ? `
+              <div class="row-between" style="padding:8px 10px;background:var(--surface-2);border-radius:10px;border:1px solid var(--border)">
+                <div>
+                  <div style="font-weight:700;font-size:13px">${esc(s.inputShaperTitle || 'Input Shaper')}</div>
+                  <div class="subtext">X: ${esc((p.shaperTypeX || '—').toUpperCase())} @ ${(Number(p.shaperFreqX) || 0).toFixed(1)} Hz • Y: ${esc((p.shaperTypeY || '—').toUpperCase())} @ ${(Number(p.shaperFreqY) || 0).toFixed(1)} Hz</div>
+                </div>
+                <button class="btn btn-sm" id="btnShaperCalibrate">${esc(s.shaperCalibrateBtn || 'Kalibrovat Shaper')}</button>
+              </div>
+            ` : ''}
+            <div class="row">
               <select class="select input-inline" id="selPidHeater">
                 ${(p.toolheads || []).map(t => `<option value="${esc(t.objectName)}">${esc(t.label)}</option>`).join('')}
                 <option value="heater_bed">Bed</option>
               </select>
               <input class="input input-inline" id="inpPidTemp" type="number" value="210" style="width:90px"/>
-              <button class="btn btn-tonal" id="btnPidRun">${esc(s.pidTune)}</button>
+              <button class="btn btn-tonal btn-sm" id="btnPidRun">${esc(s.pidTune)}</button>
             </div>
             <div class="row">
               <button class="btn btn-warning btn-sm" id="btnRestartKlipper">${esc(s.restartKlipper)}</button>
@@ -2201,6 +2550,8 @@
         </div>
       </div>
     `;
+
+    drawBedMeshCanvas(mesh);
 
     const main = document.getElementById('mainContent');
     main.querySelectorAll('[data-home]').forEach(b => b.onclick = () => sendCmd('home', { axes: b.dataset.home }));
@@ -2213,6 +2564,9 @@
     document.getElementById('btnRetract').onclick = () => sendCmd('extrude', { dist: -appState.extrudeDist });
     document.getElementById('btnMotorsOff').onclick = () => sendCmd('motors_off');
     document.getElementById('btnBedMesh').onclick = () => sendCmd('bed_mesh');
+    document.getElementById('btnProbeWizard')?.addEventListener('click', openProbeWizardModal);
+    document.getElementById('btnScrewsTilt')?.addEventListener('click', () => sendCmd('screws_tilt'));
+    document.getElementById('btnShaperCalibrate')?.addEventListener('click', () => sendCmd('shaper_calibrate'));
     document.getElementById('btnEddyTap').onclick = () => sendCmd('gcode', { script: 'PROBE_EDDY_NG_TAP' });
     document.getElementById('btnSaveConfig').onclick = () => { if (confirm('Spustit SAVE_CONFIG? Klipper se restartuje.')) sendCmd('save_config'); };
     document.getElementById('btnPidRun').onclick = () => {
@@ -2223,28 +2577,152 @@
     document.getElementById('btnRestartKlipper').onclick = () => sendCmd('restart_klipper');
     document.getElementById('btnFwRestart').onclick = () => sendCmd('firmware_restart');
     document.getElementById('btnRebootHost').onclick = () => { if (confirm('Restartovat celý host (Raspberry Pi / tiskárnu)?')) sendCmd('reboot_host'); };
+
+    main.querySelectorAll('[data-bm-load]').forEach(el => {
+      el.onclick = () => sendCmd('bed_mesh_load', { name: el.dataset.bmLoad });
+    });
+    main.querySelectorAll('[data-bm-del]').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        if (confirm(`Odstranit Bed Mesh profil "${el.dataset.bmDel}"?`)) {
+          sendCmd('bed_mesh_remove', { name: el.dataset.bmDel });
+        }
+      };
+    });
+    document.getElementById('btnBmCalibrate')?.addEventListener('click', () => sendCmd('bed_mesh'));
+    document.getElementById('btnBmClear')?.addEventListener('click', () => sendCmd('bed_mesh_clear'));
+    document.getElementById('btnBmSaveAs')?.addEventListener('click', () => {
+      const name = prompt(s.bedMeshProfileName || 'Název profilu:', mesh.activeProfile || 'default');
+      if (name && name.trim()) sendCmd('bed_mesh_save', { name: name.trim() });
+    });
+    main.querySelectorAll('[data-mpower]').forEach(chk => {
+      chk.onchange = async () => {
+        try {
+          await apiJson('/api/power/device', {
+            method: 'POST',
+            body: JSON.stringify({ device: chk.dataset.mpower, action: chk.checked ? 'on' : 'off' })
+          });
+        } catch (e) {
+          toast('Chyba napájení', e.message, 'error');
+        }
+      };
+    });
+  }
+
+  function openMacroParamsModal(macro) {
+    const s = S();
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(macro.name)} — ${esc(s.macroParamsTitle || 'Parametry makra')}</h3>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div class="col-stack">
+        ${macro.description ? `<div class="subtext">${esc(macro.description)}</div>` : ''}
+        ${(macro.params || []).map((pm, i) => `
+          <div class="field">
+            <label>${esc(pm.name)}</label>
+            <input class="input" data-macro-param="${esc(pm.name)}" id="mParam_${i}" value="${esc(pm.defaultValue || '')}" placeholder="${esc(pm.defaultValue || '')}"/>
+          </div>
+        `).join('')}
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn" id="mCancel">${esc(s.cancel || 'Zrušit')}</button>
+          <button class="btn btn-primary" id="mRunMacro">${esc(s.runMacro || 'Spustit makro')}</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('mClose').onclick = closeModal;
+    document.getElementById('mCancel').onclick = closeModal;
+    document.getElementById('mRunMacro').onclick = () => {
+      const args = [];
+      document.querySelectorAll('[data-macro-param]').forEach(inp => {
+        const val = inp.value.trim();
+        if (val) args.push(val.includes(' ') ? `${inp.dataset.macroParam}="${val}"` : `${inp.dataset.macroParam}=${val}`);
+      });
+      const cmd = args.length ? `${macro.name} ${args.join(' ')}` : macro.name;
+      sendCmd('gcode', { script: cmd });
+      closeModal();
+    };
   }
 
   // ---- Tab 3: Console & Macros ----
   function renderConsoleTab(fullRebuild = true) {
     const s = S();
+    const p = appState.printer;
     const main = document.getElementById('mainContent');
+
+    const updateAutocompleteAndHistory = () => {
+      const inp = document.getElementById('inpGcode');
+      const acBox = document.getElementById('consoleAutocompleteBox');
+      const hintBox = document.getElementById('consoleHelpHint');
+      const histBox = document.getElementById('consoleHistoryBox');
+      if (!inp) return;
+      const typed = inp.value.trim().split(/\s+/)[0].toUpperCase();
+      const helpMap = p.gcodeHelp || {};
+      const allCmds = Array.from(new Set([...Object.keys(helpMap), ...(p.macros || [])])).sort();
+      if (acBox && hintBox) {
+        if (typed.length >= 1) {
+          const matches = allCmds.filter(c => c.toUpperCase().includes(typed)).slice(0, 8);
+          acBox.innerHTML = matches.map(c => `<button type="button" class="chip" data-ac-cmd="${esc(c)}">${esc(c)}</button>`).join('');
+          acBox.querySelectorAll('[data-ac-cmd]').forEach(b => {
+            b.onclick = () => {
+              inp.value = b.dataset.acCmd + ' ';
+              inp.focus();
+              updateAutocompleteAndHistory();
+            };
+          });
+          const exactHelp = helpMap[typed] || (matches[0] ? helpMap[matches[0]] : '');
+          hintBox.textContent = exactHelp ? `${matches[0] || typed}: ${exactHelp}` : '';
+        } else {
+          acBox.innerHTML = '';
+          hintBox.textContent = '';
+        }
+      }
+      if (histBox) {
+        const uniq = [...new Set(appState.cmdHistory)].slice(0, 8);
+        histBox.innerHTML = uniq.length
+          ? `<span class="subtext">${esc(s.consoleHistory || 'Historie')}:</span>` + uniq.map(c => `<button type="button" class="chip" data-hist-cmd="${esc(c)}">${esc(c)}</button>`).join('')
+          : '';
+        histBox.querySelectorAll('[data-hist-cmd]').forEach(b => {
+          b.onclick = () => {
+            inp.value = b.dataset.histCmd;
+            inp.focus();
+            updateAutocompleteAndHistory();
+          };
+        });
+      }
+    };
+
     if (fullRebuild || !document.getElementById('consoleRoot')) {
       main.innerHTML = `
         <div id="consoleRoot" class="grid-2">
           <div class="card col-stack">
             <div class="card-header">
               <h3 class="card-title">${esc(s.tabConsole)}</h3>
-              <button class="btn btn-sm" id="btnClearConsole">${esc(s.clear)}</button>
+              <div class="row">
+                <label class="switch" style="font-size:12px">
+                  <input type="checkbox" id="chkHideTemps" ${appState.consoleHideTemps ? 'checked' : ''}/>
+                  <span>${esc(s.consoleHideTemps || 'Skrýt stav/teploty')}</span>
+                </label>
+                <button class="btn btn-sm" id="btnClearConsole">${esc(s.clear)}</button>
+              </div>
             </div>
             <div id="consoleLogBox" class="console-log"></div>
+            <div id="consoleHistoryBox" class="autocomplete-chips"></div>
+            <div id="consoleAutocompleteBox" class="autocomplete-chips"></div>
+            <div id="consoleHelpHint" class="subtext"></div>
             <div class="row">
               <input id="inpGcode" class="input" style="flex:1" placeholder="${esc(s.consolePlaceholder)}"/>
               <button class="btn btn-primary" id="btnSendGcode">Odeslat</button>
             </div>
           </div>
-          <div class="card">
-            <div class="card-header"><h3 class="card-title">${esc(s.macrosTitle)}</h3></div>
+          <div class="card col-stack">
+            <div class="card-header">
+              <h3 class="card-title">${esc(s.macrosTitle)}</h3>
+              <label class="switch" style="font-size:12px">
+                <input type="checkbox" id="chkShowHiddenMacros" ${appState.showHiddenMacros ? 'checked' : ''}/>
+                <span>${esc(s.hiddenMacros || 'Zobrazit _makra')}</span>
+              </label>
+            </div>
             <div id="macroListBox" class="row"></div>
           </div>
         </div>
@@ -2258,8 +2736,10 @@
         appState.cmdHistoryIdx = -1;
         inp.value = '';
         sendCmd('gcode', { script: cmd });
+        updateAutocompleteAndHistory();
       };
       document.getElementById('btnSendGcode').onclick = submit;
+      inp.oninput = updateAutocompleteAndHistory;
       inp.onkeydown = (e) => {
         if (e.key === 'Enter') submit();
         else if (e.key === 'ArrowUp') {
@@ -2280,12 +2760,27 @@
         }
       };
       document.getElementById('btnClearConsole').onclick = () => sendCmd('clear_console');
+      document.getElementById('chkHideTemps').onchange = (e) => {
+        appState.consoleHideTemps = e.target.checked;
+        renderConsoleTab(false);
+      };
+      document.getElementById('chkShowHiddenMacros').onchange = (e) => {
+        appState.showHiddenMacros = e.target.checked;
+        renderConsoleTab(false);
+      };
+      updateAutocompleteAndHistory();
     }
 
     const logBox = document.getElementById('consoleLogBox');
     if (logBox) {
       const atBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
-      logBox.innerHTML = (appState.printer.consoleLog || []).map(entry => {
+      const noiseRegex = /^(ok(\s|$)|B:\s*-?\d|T\d*:\s*-?\d|echo:\s*ok$)/i;
+      const entries = (p.consoleLog || []).filter(entry => {
+        if (!appState.consoleHideTemps || entry.isCommand) return true;
+        const txt = (entry.text || '').trim();
+        return !noiseRegex.test(txt);
+      });
+      logBox.innerHTML = entries.map(entry => {
         const cls = entry.isCommand ? 'console-line-cmd' : (entry.text.startsWith('!!') ? 'console-line-err' : 'console-line-ok');
         return `<div class="${cls}">${esc(entry.text)}</div>`;
       }).join('');
@@ -2294,14 +2789,97 @@
 
     const macroBox = document.getElementById('macroListBox');
     if (macroBox) {
-      const macros = appState.printer.macros || [];
-      macroBox.innerHTML = macros.length === 0
-        ? `<span class="subtext">—</span>`
-        : macros.map(m => `<button class="btn btn-sm" data-macro="${esc(m)}">${esc(m)}</button>`).join('');
-      macroBox.querySelectorAll('[data-macro]').forEach(b => {
-        b.onclick = () => sendCmd('gcode', { script: b.dataset.macro });
-      });
+      const rawInfos = (p.macroInfos && p.macroInfos.length > 0)
+        ? p.macroInfos
+        : (p.macros || []).map(m => ({ name: m, description: '', params: [] }));
+      const visibleMacros = rawInfos.filter(m => appState.showHiddenMacros || !m.name.startsWith('_'));
+      const macroKey = visibleMacros.map(m => `${m.name}:${(m.params || []).length}`).join('|');
+      if (macroBox.dataset.macroKey !== macroKey) {
+        macroBox.dataset.macroKey = macroKey;
+        macroBox.innerHTML = visibleMacros.length === 0
+          ? `<span class="subtext">—</span>`
+          : visibleMacros.map((m, idx) => {
+              const hasParams = m.params && m.params.length > 0;
+              return `<button class="btn btn-sm ${hasParams ? 'btn-tonal' : ''}" data-macro-idx="${idx}" title="${esc(m.description || '')}">${esc(m.name)}${hasParams ? ' ⚙' : ''}</button>`;
+            }).join('');
+        macroBox.querySelectorAll('[data-macro-idx]').forEach(b => {
+          b.onclick = () => {
+            const m = visibleMacros[Number(b.dataset.macroIdx)];
+            if (!m) return;
+            if (m.params && m.params.length > 0) openMacroParamsModal(m);
+            else sendCmd('gcode', { script: m.name });
+          };
+        });
+      }
     }
+  }
+
+  function openSpoolmanModal() {
+    const s = S();
+    const renderBody = (query = '') => {
+      const p = appState.printer;
+      const spools = (p.spoolmanSpools || []).filter(sp => {
+        if (!query.trim()) return true;
+        const q = query.trim().toLowerCase();
+        return `${sp.vendor} ${sp.name} ${sp.material} #${sp.id}`.toLowerCase().includes(q);
+      });
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(s.spoolmanTitle || 'Spoolman')}</h3>
+          <button class="btn btn-sm" id="mClose">✕</button>
+        </div>
+        <div class="col-stack">
+          <input class="input" id="mSpoolSearch" value="${esc(query)}" placeholder="${esc(s.spoolmanSearchPlaceholder || 'Hledat cívku...')}"/>
+          <div class="col-stack" style="max-height:52vh;overflow-y:auto">
+            ${spools.length === 0 ? `<div class="subtext">${esc(s.spoolmanNone || 'Žádná cívka')}</div>` : spools.map(sp => {
+              const selected = sp.id === p.spoolmanActiveId;
+              const colorCss = sp.colorHex ? `#${String(sp.colorHex).replace(/^#/, '').slice(0, 6)}` : '#64748b';
+              return `
+                <div class="file-row ${selected ? 'selected-row' : ''}" data-pick-spool="${sp.id}" style="cursor:pointer">
+                  <span class="spool-dot" style="background:${esc(colorCss)}"></span>
+                  <div class="file-meta">
+                    <div class="file-name">${esc(`${sp.vendor} ${sp.name}`.trim())}</div>
+                    <div class="subtext">#${sp.id} • ${esc(sp.material)} • ${Math.round(sp.remainingWeightG || 0)} / ${Math.round(sp.initialWeightG || 0)} g</div>
+                  </div>
+                  ${selected ? '<span class="chip active">✓</span>' : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+          <div class="row" style="justify-content:flex-end">
+            ${p.spoolmanActiveId != null ? `<button class="btn btn-danger-soft" id="mSpoolClear">${esc(s.spoolmanClear || 'Odebrat')}</button>` : ''}
+            <button class="btn" id="mSpoolCancel">${esc(s.close || 'Zavřít')}</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('mClose').onclick = closeModal;
+      document.getElementById('mSpoolCancel').onclick = closeModal;
+      const inp = document.getElementById('mSpoolSearch');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+        inp.oninput = (e) => renderBody(e.target.value);
+      }
+      document.querySelectorAll('[data-pick-spool]').forEach(el => {
+        el.onclick = async () => {
+          try {
+            await apiJson('/api/spoolman/select', { method: 'POST', body: JSON.stringify({ spoolId: Number(el.dataset.pickSpool) }) });
+            closeModal();
+          } catch (e) {
+            toast('Spoolman', e.message, 'error');
+          }
+        };
+      });
+      document.getElementById('mSpoolClear')?.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/spoolman/select', { method: 'POST', body: JSON.stringify({ spoolId: null }) });
+          closeModal();
+        } catch (e) {
+          toast('Spoolman', e.message, 'error');
+        }
+      });
+    };
+    renderBody();
   }
 
   // ---- Tab 4: Heads & Filaments ----
@@ -2311,6 +2889,8 @@
     const toolheads = (p.toolheads && p.toolheads.length > 0)
       ? p.toolheads
       : [{ index: 0, objectName: 'extruder', label: 'T0', temp: 0, target: 0 }];
+    const activeSpool = (p.spoolmanSpools || []).find(sp => sp.id === p.spoolmanActiveId);
+    const activeSpoolColor = activeSpool?.colorHex ? `#${String(activeSpool.colorHex).replace(/^#/, '').slice(0, 6)}` : '#64748b';
 
     document.getElementById('mainContent').innerHTML = `
       <div class="col-stack">
@@ -2322,6 +2902,23 @@
             ` : ''}
           </div>
         </div>
+        ${p.spoolmanConnected ? `
+          <div class="card">
+            <div class="row-between">
+              <div class="row" style="flex:1;min-width:0">
+                <span class="spool-dot" style="background:${esc(activeSpoolColor)}"></span>
+                <div style="min-width:0">
+                  <div class="subtext" style="color:var(--primary);font-weight:700">${esc(s.spoolmanTitle || 'Spoolman')}</div>
+                  ${activeSpool
+                    ? `<div style="font-weight:700;font-size:14px">${esc(`${activeSpool.vendor} ${activeSpool.name} (${activeSpool.material})`.trim())}</div>
+                       <div class="subtext">#${activeSpool.id} • ${Math.round(activeSpool.remainingWeightG || 0)} / ${Math.round(activeSpool.initialWeightG || 0)} g</div>`
+                    : `<div class="subtext">${esc(s.spoolmanNone || 'Nevybrána žádná cívka')}</div>`}
+                </div>
+              </div>
+              <button class="btn btn-tonal btn-sm" id="btnPickSpoolman">${esc(s.spoolmanPick || 'Vybrat cívku')}</button>
+            </div>
+          </div>
+        ` : ''}
         <div class="filament-grid">
           ${toolheads.map((tool, idx) => {
             const slotIdx = tool.index != null ? tool.index : idx;
@@ -2356,6 +2953,10 @@
     `;
 
     const main = document.getElementById('mainContent');
+    document.getElementById('btnPickSpoolman')?.addEventListener('click', async () => {
+      try { await apiJson('/api/spoolman/refresh', { method: 'POST', body: '{}' }); } catch {}
+      openSpoolmanModal();
+    });
     document.getElementById('btnDetachHead')?.addEventListener('click', () => sendCmd('detach_tool'));
     main.querySelectorAll('[data-select-t]').forEach(b => {
       b.onclick = () => sendCmd('select_tool', { index: Number(b.dataset.selectT) });
@@ -2746,6 +3347,11 @@
           </div>
 
           <div class="card col-stack">
+            <h3 class="card-title">${esc(s.systemAndUpdatesTitle || 'Systém, služby & Update Manager')}</h3>
+            <button type="button" class="btn btn-tonal" id="btnOpenSystemUpdates">${esc(s.systemAndUpdatesBtn || 'Systém hostitele, služby & aktualizace')}</button>
+          </div>
+
+          <div class="card col-stack">
             <h3 class="card-title">Záloha nastavení (kompatibilní s Android / Desktop)</h3>
             <div class="row">
               <a class="btn btn-tonal" href="/api/backup/export">${esc(s.exportBackup)}</a>
@@ -2759,6 +3365,7 @@
       </div>
     `;
 
+    document.getElementById('btnOpenSystemUpdates').onclick = openSystemAndUpdatesModal;
     document.getElementById('btnNewProfile').onclick = () => {
       appState.editingProfileId = null;
       renderSettingsTab();
@@ -2900,6 +3507,114 @@
     };
   }
 
+  async function openSystemAndUpdatesModal() {
+    const s = S();
+    const renderModal = (stats, updates, loading, msg = '') => {
+      const repos = updates?.repos || [];
+      const anyUpdate = repos.some(r => r.hasUpdate);
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(s.systemAndUpdatesTitle || 'Systém, služby & Update Manager')}</h3>
+          <div class="row">
+            <button class="btn btn-sm" id="mSysRefresh">${esc(s.refresh)}</button>
+            <button class="btn btn-sm" id="mClose">✕</button>
+          </div>
+        </div>
+        <div class="col-stack">
+          ${loading ? `<div class="subtext">Načítám...</div>` : ''}
+          ${msg ? `<div class="subtext" style="color:var(--primary)">${esc(msg)}</div>` : ''}
+          ${stats ? `
+            <div class="col-stack">
+              <div style="font-weight:700;font-size:14px">${esc(s.hostHealthTitle || 'Stav hostitele')}</div>
+              ${stats.osDistro ? `<div class="subtext">${esc(stats.osDistro)}</div>` : ''}
+              <div>
+                <div class="row-between subtext"><span>CPU</span><strong>${(stats.cpuPercent || 0).toFixed(1)}%${stats.hostTempC != null ? ` (${Number(stats.hostTempC).toFixed(1)} °C)` : ''}</strong></div>
+                <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${Math.min(100, Math.round(stats.cpuPercent || 0))}%"></div></div>
+              </div>
+              ${(stats.memTotalMb || 0) > 0 ? `
+                <div>
+                  <div class="row-between subtext"><span>RAM</span><strong>${Math.round(stats.memUsedMb || 0)} / ${Math.round(stats.memTotalMb)} MB</strong></div>
+                  <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${Math.min(100, Math.round(((stats.memUsedMb || 0) / stats.memTotalMb) * 100))}%"></div></div>
+                </div>
+              ` : ''}
+              ${(stats.diskTotalGb || 0) > 0 ? `
+                <div>
+                  <div class="row-between subtext"><span>Disk</span><strong>${Math.max(0, stats.diskTotalGb - (stats.diskFreeGb || 0)).toFixed(1)} / ${stats.diskTotalGb.toFixed(1)} GB (volno ${(stats.diskFreeGb || 0).toFixed(1)} GB)</strong></div>
+                  <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${Math.min(100, Math.round(((stats.diskTotalGb - (stats.diskFreeGb || 0)) / stats.diskTotalGb) * 100))}%"></div></div>
+                </div>
+              ` : ''}
+              ${(stats.throttledFlags && stats.throttledFlags.length > 0) ? `<div class="subtext" style="color:var(--danger)">⚠ ${esc(stats.throttledFlags.join(', '))}</div>` : ''}
+            </div>
+            ${(stats.services && stats.services.length > 0) ? `
+              <div class="col-stack">
+                <div style="font-weight:700;font-size:14px">${esc(s.servicesTitle || 'Služby')}</div>
+                <div class="row">
+                  ${stats.services.map(svc => `<button class="btn btn-sm" data-sys-svc="${esc(svc)}">↻ ${esc(svc)}</button>`).join('')}
+                </div>
+              </div>
+            ` : ''}
+          ` : ''}
+          ${repos.length > 0 ? `
+            <div class="col-stack">
+              <div class="row-between">
+                <div style="font-weight:700;font-size:14px">${esc(s.updatesTitle || 'Update Manager')}</div>
+                ${anyUpdate ? `<button class="btn btn-primary btn-sm" id="mSysUpdateAll">${esc(s.updateAllBtn || 'Aktualizovat vše')}</button>` : ''}
+              </div>
+              ${repos.map(r => `
+                <div class="file-row" style="padding:8px 10px">
+                  <div class="file-meta">
+                    <div class="file-name">${esc(r.name)}</div>
+                    <div class="subtext">${r.hasUpdate ? `${esc(r.currentVersion)} → ${esc(r.remoteVersion)}` : `${esc(r.currentVersion)} (${esc(s.upToDate || 'Aktuální')})`}</div>
+                  </div>
+                  ${r.hasUpdate ? `<button class="btn btn-tonal btn-sm" data-sys-up="${esc(r.name)}">${esc(s.updateBtn || 'Aktualizovat')}</button>` : '<span class="chip chip-success">✓</span>'}
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `, true);
+      document.getElementById('mClose').onclick = closeModal;
+      document.getElementById('mSysRefresh').onclick = loadAll;
+      document.getElementById('mSysUpdateAll')?.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/system/upgrade', { method: 'POST', body: JSON.stringify({ target: 'all' }) });
+          renderModal(stats, updates, false, 'Full update started');
+        } catch (e) {
+          toast('Update', e.message, 'error');
+        }
+      });
+      document.querySelectorAll('[data-sys-svc]').forEach(b => {
+        b.onclick = async () => {
+          try {
+            await apiJson('/api/system/service', { method: 'POST', body: JSON.stringify({ service: b.dataset.sysSvc, action: 'restart' }) });
+            renderModal(stats, updates, false, `Restart: ${b.dataset.sysSvc} OK`);
+          } catch (e) {
+            toast('Služba', e.message, 'error');
+          }
+        };
+      });
+      document.querySelectorAll('[data-sys-up]').forEach(b => {
+        b.onclick = async () => {
+          try {
+            await apiJson('/api/system/upgrade', { method: 'POST', body: JSON.stringify({ target: b.dataset.sysUp }) });
+            renderModal(stats, updates, false, `Updating ${b.dataset.sysUp}...`);
+          } catch (e) {
+            toast('Update', e.message, 'error');
+          }
+        };
+      });
+    };
+    const loadAll = async () => {
+      renderModal(null, null, true);
+      const [statsRes, updRes] = await Promise.all([
+        apiJson('/api/system/stats').catch(() => null),
+        apiJson('/api/system/updates').catch(() => ({ repos: [] }))
+      ]);
+      renderModal(statsRes, updRes, false);
+    };
+    loadAll();
+  }
+
   // ---- Fleet Modal ----
   async function openFleetModal() {
     openModal(`
@@ -3000,6 +3715,8 @@
         if (msg.type === 'state') {
           const prevFw = appState.printer.hasExtendedFw;
           const prevProfId = appState.activeProfile?.id;
+          const prevQueueSig = `${appState.printer.jobQueueState}|${(appState.printer.jobQueue || []).map(j => j.jobId).join(',')}`;
+          const prevCtrlSig = `${appState.printer.hasBedMesh}|${appState.printer.bedMesh?.activeProfile}|${(appState.printer.bedMesh?.profiles || []).join(',')}|${(appState.printer.bedMesh?.probedMatrix || []).length}|${appState.printer.hasProbe}|${appState.printer.hasInputShaper}|${appState.printer.shaperFreqX}|${appState.printer.shaperFreqY}|${(appState.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${appState.printer.printState}`;
           appState.printer = msg.printer;
           appState.power = msg.power;
           appState.autoPowerOff = !!msg.autoPowerOff;
@@ -3010,12 +3727,23 @@
           if (appState.tab === 'printer') renderPrinterTab(false);
           else if (appState.tab === 'console') renderConsoleTab(false);
           else if (appState.tab === 'heads') renderHeadsTab();
+          else if (appState.tab === 'files') {
+            const nextQueueSig = `${msg.printer.jobQueueState}|${(msg.printer.jobQueue || []).map(j => j.jobId).join(',')}`;
+            if (nextQueueSig !== prevQueueSig) {
+              renderFilesTab(document.activeElement?.id === 'inpFileSearch');
+            }
+          }
           else if (appState.tab === 'control' && !document.activeElement?.matches('input,select')) {
-            // Keep control coordinates fresh without breaking edits
-            const coordLine = document.querySelector('#mainContent .subtext');
-            if (coordLine && msg.printer) {
-              const p = msg.printer;
-              coordLine.textContent = `Homed: ${p.homedAxes ? p.homedAxes.toUpperCase() : '—'} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}`;
+            const nextCtrlSig = `${msg.printer.hasBedMesh}|${msg.printer.bedMesh?.activeProfile}|${(msg.printer.bedMesh?.profiles || []).join(',')}|${(msg.printer.bedMesh?.probedMatrix || []).length}|${msg.printer.hasProbe}|${msg.printer.hasInputShaper}|${msg.printer.shaperFreqX}|${msg.printer.shaperFreqY}|${(msg.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${msg.printer.printState}`;
+            if (nextCtrlSig !== prevCtrlSig) {
+              renderControlTab();
+            } else {
+              const coordLine = document.getElementById('ctrlCoordLine');
+              if (coordLine && msg.printer) {
+                const p = msg.printer;
+                coordLine.textContent = `Homed: ${p.homedAxes ? p.homedAxes.toUpperCase() : '—'} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}`;
+                drawBedMeshCanvas(p.bedMesh);
+              }
             }
           }
           if (prevFw !== appState.printer.hasExtendedFw || prevProfId !== msg.activeProfileId) {

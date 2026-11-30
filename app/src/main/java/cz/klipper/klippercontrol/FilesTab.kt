@@ -95,7 +95,9 @@ fun FilesTab(
     onPrintStarted: () -> Unit
 ) {
     val s = LocalStrings.current
+    val f = rememberPrinterToolsStrings()
     val context = LocalContext.current
+    val printerState by moonraker.state.collectAsState()
     val dlPrefs = remember { context.getSharedPreferences("u1_downloaded_files", Context.MODE_PRIVATE) }
 
     var currentRoot by remember { mutableStateOf("gcodes") }
@@ -110,6 +112,9 @@ fun FilesTab(
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(FileSortMode.NAME_ASC) }
     var typeFilter by remember { mutableStateOf(FileTypeFilter.ALL) }
+    var hideConfigBackups by remember { mutableStateOf(true) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
     var downloadedKeys by remember {
         mutableStateOf(dlPrefs.getStringSet("keys", emptySet())?.toSet() ?: emptySet())
     }
@@ -224,13 +229,19 @@ fun FilesTab(
         }
     }
 
-    val (foldersInDir, filesInDir) = remember(files, currentDir, searchQuery, sortMode, typeFilter, downloadedKeys, currentRoot) {
+    val backupRegex = remember { Regex("""^(.*/)?printer-\d{8}_\d{6}\.cfg$""") }
+    val (foldersInDir, filesInDir) = remember(files, currentDir, searchQuery, sortMode, typeFilter, downloadedKeys, currentRoot, hideConfigBackups) {
+        val visibleSource = if (currentRoot == "config" && hideConfigBackups) {
+            files.filterNot { backupRegex.matches(it.path) }
+        } else {
+            files
+        }
         val baseFolders: List<String>
         val baseFiles: List<RemoteFileItem>
 
         if (searchQuery.isNotBlank() || typeFilter != FileTypeFilter.ALL) {
             baseFolders = emptyList()
-            baseFiles = files.filter { item ->
+            baseFiles = visibleSource.filter { item ->
                 val matchesSearch = searchQuery.isBlank() || item.path.contains(searchQuery, ignoreCase = true)
                 val ext = item.path.substringAfterLast(".", "").lowercase()
                 val matchesType = when (typeFilter) {
@@ -248,7 +259,7 @@ fun FilesTab(
             val folderSet = sortedSetOf<String>()
             val directFiles = mutableListOf<RemoteFileItem>()
 
-            files.forEach { item ->
+            visibleSource.forEach { item ->
                 if (item.path.startsWith(prefix)) {
                     val rest = item.path.removePrefix(prefix)
                     if (rest.contains("/")) {
@@ -324,6 +335,27 @@ fun FilesTab(
                 label = { Text(s.refresh) },
                 leadingIcon = { Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp)) }
             )
+            if (currentRoot == "config") {
+                FilterChip(
+                    selected = hideConfigBackups,
+                    onClick = { hideConfigBackups = !hideConfigBackups },
+                    label = { Text(f.hideBackups) }
+                )
+            }
+            if (currentRoot == "gcodes" || currentRoot == "config") {
+                AssistChip(
+                    onClick = {
+                        newFolderName = ""
+                        showNewFolderDialog = true
+                    },
+                    label = { Text(f.newFolder) },
+                    leadingIcon = { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) }
+                )
+            }
+        }
+
+        if (currentRoot == "gcodes") {
+            JobQueueCard(printerState, moonraker)
         }
 
         // Nahrávání + přepínač hromadného výběru
@@ -1109,19 +1141,105 @@ fun FilesTab(
     }
 
     confirmPrintFile?.let { file ->
+        var meta by remember(file.path) { mutableStateOf<GcodeFileMetadata?>(null) }
+        var metaLoading by remember(file.path) { mutableStateOf(true) }
+        LaunchedEffect(file.path) {
+            metaLoading = true
+            moonraker.fetchDetailedMetadata(file.path) { m ->
+                meta = m
+                metaLoading = false
+            }
+        }
+
         AppAlertDialog(
             onDismissRequest = { confirmPrintFile = null },
             title = { Text(s.startPrintTitle) },
-            text = { Text(file.path) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(file.path, fontWeight = FontWeight.SemiBold)
+                    if (metaLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        meta?.let { m ->
+                            if (m.estimatedTimeSec > 0) {
+                                Text("${f.metadataTime}: ${formatDuration(m.estimatedTimeSec)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (m.layerHeight > 0) {
+                                Text(
+                                    String.format(Locale.US, "%s: %.2f mm (1st: %.2f mm)", f.metadataLayer, m.layerHeight, m.firstLayerHeight),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (m.filamentWeightTotalG > 0 || m.filamentTotalMm > 0) {
+                                Text(
+                                    String.format(Locale.US, "%s: %.1f g (%.1f m)", f.metadataFilament, m.filamentWeightTotalG, m.filamentTotalMm / 1000.0),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (m.nozzleTemp > 0 || m.bedTemp > 0) {
+                                Text(
+                                    String.format(Locale.US, "%s: %.0f °C / %.0f °C", f.metadataTemps, m.nozzleTemp, m.bedTemp),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (m.filamentTypes.isNotEmpty()) {
+                                Text(m.filamentTypes.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (m.slicer.isNotBlank()) {
+                                Text(m.slicer, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
             confirmButton = {
-                Button(onClick = {
-                    moonraker.startPrint(file.path)
-                    confirmPrintFile = null
-                    onPrintStarted()
-                }) { Text(s.printAction) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        moonraker.enqueueJobs(listOf(file.path)) { ok, err ->
+                            statusMessage = if (ok) "${f.addToQueue}: ${file.path}" else "${s.errorPrefix}: $err"
+                        }
+                        confirmPrintFile = null
+                    }) { Text(f.addToQueue) }
+                    Button(onClick = {
+                        moonraker.startPrint(file.path)
+                        confirmPrintFile = null
+                        onPrintStarted()
+                    }) { Text(s.printAction) }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { confirmPrintFile = null }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    if (showNewFolderDialog) {
+        AppAlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = { Text(f.newFolder) },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text(f.folderNameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val sub = newFolderName.trim().trim('/')
+                    if (sub.isNotBlank()) {
+                        val full = if (currentDir.isBlank()) sub else "$currentDir/$sub"
+                        moonraker.createDirectory(currentRoot, full) { ok, err ->
+                            if (ok) refresh() else statusMessage = "${s.errorPrefix}: $err"
+                        }
+                    }
+                    showNewFolderDialog = false
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewFolderDialog = false }) { Text(s.cancel) }
             }
         )
     }
@@ -1150,7 +1268,14 @@ fun FilesTab(
 
     editingFile?.let { (path, initialText) ->
         var textContent by remember(path) { mutableStateOf(initialText) }
+        var editorSearch by remember(path) { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+
+        val matchCount = remember(textContent, editorSearch) {
+            val q = editorSearch.trim()
+            if (q.isEmpty()) 0
+            else Regex.escape(q).toRegex(RegexOption.IGNORE_CASE).findAll(textContent).count()
+        }
 
         AppDialog(
             onDismissRequest = { if (!saving) editingFile = null },
@@ -1225,6 +1350,19 @@ fun FilesTab(
                             ) { Text(s.saveAndRestart) }
                         }
                     }
+
+                    OutlinedTextField(
+                        value = editorSearch,
+                        onValueChange = { editorSearch = it },
+                        label = { Text(f.searchInFile) },
+                        trailingIcon = {
+                            if (editorSearch.isNotBlank()) {
+                                Text("$matchCount", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp))
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     OutlinedTextField(
                         value = textContent,
