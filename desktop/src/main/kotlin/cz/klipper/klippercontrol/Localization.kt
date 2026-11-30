@@ -290,7 +290,15 @@ data class AppStrings(
     val bgServiceChannelName: String,
     val bgPreparing: String,
     val notifChannelName: String,
-    val notifChannelDesc: String
+    val notifChannelDesc: String,
+    val pluginsTitle: String,
+    val pluginsDesc: String,
+    val installPluginBtn: String,
+    val samplePluginBtn: String,
+    val noPluginsInstalled: String,
+    val pluginSaved: String,
+    val pluginDeleted: String,
+    val pluginLoadError: String
 )
 
 private val StringsCS = AppStrings(
@@ -432,7 +440,15 @@ private val StringsCS = AppStrings(
     bgServiceChannelName = "Klipper služba na pozadí",
     bgPreparing = "Připravuji...",
     notifChannelName = "Stav tisku",
-    notifChannelDesc = "Upozornění na dokončení, pauzu nebo chybu tisku"
+    notifChannelDesc = "Upozornění na dokončení, pauzu nebo chybu tisku",
+    pluginsTitle = "Pluginy (.json)",
+    pluginsDesc = "Deklarativní JSON pluginy přidají na přehled karty s Moonraker telemetrií a G-code tlačítky.",
+    installPluginBtn = "Načíst plugin (.json)",
+    samplePluginBtn = "Ukázkový plugin (.json)",
+    noPluginsInstalled = "Zatím nejsou načteny žádné pluginy.",
+    pluginSaved = "Plugin uložen",
+    pluginDeleted = "Plugin odstraněn",
+    pluginLoadError = "Chyba pluginu"
 )
 
 private val StringsEN = AppStrings(
@@ -574,7 +590,15 @@ private val StringsEN = AppStrings(
     bgServiceChannelName = "Klipper background service",
     bgPreparing = "Preparing...",
     notifChannelName = "Print Status",
-    notifChannelDesc = "Alerts for print completion, pause or errors"
+    notifChannelDesc = "Alerts for print completion, pause or errors",
+    pluginsTitle = "Plugins (.json)",
+    pluginsDesc = "Declarative JSON plugins add custom dashboard cards with Moonraker telemetry and G-code buttons.",
+    installPluginBtn = "Load plugin (.json)",
+    samplePluginBtn = "Sample plugin (.json)",
+    noPluginsInstalled = "No plugins loaded yet.",
+    pluginSaved = "Plugin saved",
+    pluginDeleted = "Plugin deleted",
+    pluginLoadError = "Plugin error"
 )
 
 private val StringsDE = AppStrings(
@@ -716,7 +740,15 @@ private val StringsDE = AppStrings(
     bgServiceChannelName = "Klipper-Hintergrunddienst",
     bgPreparing = "Vorbereitung...",
     notifChannelName = "Druckstatus",
-    notifChannelDesc = "Benachrichtigungen bei Druckende, Pause oder Fehlern"
+    notifChannelDesc = "Benachrichtigungen bei Druckende, Pause oder Fehlern",
+    pluginsTitle = "Plugins (.json)",
+    pluginsDesc = "Deklarative JSON-Plugins fügen dem Dashboard Karten mit Moonraker-Telemetrie und G-Code-Tasten hinzu.",
+    installPluginBtn = "Plugin laden (.json)",
+    samplePluginBtn = "Beispiel-Plugin (.json)",
+    noPluginsInstalled = "Noch keine Plugins geladen.",
+    pluginSaved = "Plugin gespeichert",
+    pluginDeleted = "Plugin gelöscht",
+    pluginLoadError = "Plugin-Fehler"
 )
 
 private val StringsPL = AppStrings(
@@ -858,7 +890,15 @@ private val StringsPL = AppStrings(
     bgServiceChannelName = "Usługa Klipper w tle",
     bgPreparing = "Przygotowanie...",
     notifChannelName = "Status druku",
-    notifChannelDesc = "Powiadomienia o ukończeniu, pauzie lub błędach"
+    notifChannelDesc = "Powiadomienia o ukończeniu, pauzie lub błędach",
+    pluginsTitle = "Wtyczki (.json)",
+    pluginsDesc = "Deklaratywne wtyczki JSON dodają do panelu karty z telemetrią Moonraker i przyciskami G-code.",
+    installPluginBtn = "Wczytaj wtyczkę (.json)",
+    samplePluginBtn = "Przykładowa wtyczka (.json)",
+    noPluginsInstalled = "Nie wczytano jeszcze żadnych wtyczek.",
+    pluginSaved = "Wtyczka zapisana",
+    pluginDeleted = "Wtyczka usunięta",
+    pluginLoadError = "Błąd wtyczki"
 )
 
 private val StringsES = AppStrings(
@@ -1000,7 +1040,15 @@ private val StringsES = AppStrings(
     bgServiceChannelName = "Servicio en segundo plano Klipper",
     bgPreparing = "Preparando...",
     notifChannelName = "Estado de impresión",
-    notifChannelDesc = "Alertas al completar, pausar o fallar"
+    notifChannelDesc = "Alertas al completar, pausar o fallar",
+    pluginsTitle = "Plugins (.json)",
+    pluginsDesc = "Los plugins JSON declarativos añaden tarjetas al panel con telemetría de Moonraker y botones G-code.",
+    installPluginBtn = "Cargar plugin (.json)",
+    samplePluginBtn = "Plugin de ejemplo (.json)",
+    noPluginsInstalled = "Aún no hay plugins cargados.",
+    pluginSaved = "Plugin guardado",
+    pluginDeleted = "Plugin eliminado",
+    pluginLoadError = "Error del plugin"
 )
 
 private val StringsFR = AppStrings(
@@ -1142,7 +1190,15 @@ private val StringsFR = AppStrings(
     bgServiceChannelName = "Service d'arrière-plan Klipper",
     bgPreparing = "Préparation...",
     notifChannelName = "État d'impression",
-    notifChannelDesc = "Alertes de fin, pause ou erreur d'impression"
+    notifChannelDesc = "Alertes de fin, pause ou erreur d'impression",
+    pluginsTitle = "Plugins (.json)",
+    pluginsDesc = "Les plugins JSON déclaratifs ajoutent des cartes au tableau de bord avec télémétrie Moonraker et boutons G-code.",
+    installPluginBtn = "Charger plugin (.json)",
+    samplePluginBtn = "Plugin exemple (.json)",
+    noPluginsInstalled = "Aucun plugin chargé pour le moment.",
+    pluginSaved = "Plugin enregistré",
+    pluginDeleted = "Plugin supprimé",
+    pluginLoadError = "Erreur du plugin"
 )
 
 private val StringsZH = AppStrings(
@@ -1284,7 +1340,15 @@ private val StringsZH = AppStrings(
     bgServiceChannelName = "Klipper 后台服务",
     bgPreparing = "准备中...",
     notifChannelName = "打印状态",
-    notifChannelDesc = "打印完成、暂停或出错提醒"
+    notifChannelDesc = "打印完成、暂停或出错提醒",
+    pluginsTitle = "插件 (.json)",
+    pluginsDesc = "声明式 JSON 插件可在主面板添加带 Moonraker 遥测与 G-code 按钮的自定义卡片。",
+    installPluginBtn = "加载插件 (.json)",
+    samplePluginBtn = "示例插件 (.json)",
+    noPluginsInstalled = "尚未加载任何插件。",
+    pluginSaved = "插件已保存",
+    pluginDeleted = "插件已删除",
+    pluginLoadError = "插件错误"
 )
 
 data class CustomLanguagePack(
@@ -1538,7 +1602,15 @@ fun AppStrings.toJsonMap(extra: Map<String, String> = emptyMap()): LinkedHashMap
         "bgServiceChannelName" to bgServiceChannelName,
         "bgPreparing" to bgPreparing,
         "notifChannelName" to notifChannelName,
-        "notifChannelDesc" to notifChannelDesc
+        "notifChannelDesc" to notifChannelDesc,
+        "pluginsTitle" to pluginsTitle,
+        "pluginsDesc" to pluginsDesc,
+        "installPluginBtn" to installPluginBtn,
+        "samplePluginBtn" to samplePluginBtn,
+        "noPluginsInstalled" to noPluginsInstalled,
+        "pluginSaved" to pluginSaved,
+        "pluginDeleted" to pluginDeleted,
+        "pluginLoadError" to pluginLoadError
     )
     extra.forEach { (k, v) -> if (k !in map) map[k] = v }
     return map
@@ -1789,7 +1861,15 @@ fun applyStringOverrides(base: AppStrings, overrides: Map<String, String>): AppS
         bgServiceChannelName = g("bgServiceChannelName", base.bgServiceChannelName),
         bgPreparing = g("bgPreparing", base.bgPreparing),
         notifChannelName = g("notifChannelName", base.notifChannelName),
-        notifChannelDesc = g("notifChannelDesc", base.notifChannelDesc)
+        notifChannelDesc = g("notifChannelDesc", base.notifChannelDesc),
+        pluginsTitle = g("pluginsTitle", base.pluginsTitle),
+        pluginsDesc = g("pluginsDesc", base.pluginsDesc),
+        installPluginBtn = g("installPluginBtn", base.installPluginBtn),
+        samplePluginBtn = g("samplePluginBtn", base.samplePluginBtn),
+        noPluginsInstalled = g("noPluginsInstalled", base.noPluginsInstalled),
+        pluginSaved = g("pluginSaved", base.pluginSaved),
+        pluginDeleted = g("pluginDeleted", base.pluginDeleted),
+        pluginLoadError = g("pluginLoadError", base.pluginLoadError)
     )
 }
 

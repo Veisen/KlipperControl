@@ -329,6 +329,7 @@ class KlipperWebBackend {
             })
             put("customLanguages", WebLanguageStore.toJsonArray())
             put("theme", WebThemeStore.toJsonObject(WebThemeStore.load()))
+            put("plugins", WebPluginStore.toJsonArray())
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
             put("printer", moonraker.state.value.toJsonObject())
             put("power", powerController.state.value.toJsonObject())
@@ -773,6 +774,107 @@ fun main(args: Array<String>) {
                 post("/theme/reset") {
                     WebThemeStore.reset()
                     call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/plugins") {
+                    call.respondJson(JSONObject().put("plugins", WebPluginStore.toJsonArray()))
+                }
+
+                post("/plugins/install") {
+                    val rawText = call.receiveText()
+                    val body = runCatching { JSONObject(rawText) }.getOrNull()
+                    if (body == null) {
+                        call.respondJson(JSONObject().put("error", "Neplatný JSON"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val contentJson = if (body.has("content")) body.optString("content", "") else rawText
+                    val fileNameHint = body.optString("fileName", "")
+                    WebPluginStore.installPluginBundleJson(contentJson, fileNameHint)
+                        .onSuccess { plugin ->
+                            call.respondJson(backend.buildBootstrapJson().apply {
+                                put("savedPluginId", plugin.id)
+                            })
+                        }
+                        .onFailure { err ->
+                            call.respondJson(
+                                JSONObject().put("error", err.message ?: "Neplatný plugin"),
+                                HttpStatusCode.BadRequest
+                            )
+                        }
+                }
+
+                post("/plugins/toggle") {
+                    val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                    val id = body?.optString("id", "")?.trim().orEmpty()
+                    val enabled = body?.optBoolean("enabled", true) ?: true
+                    if (id.isBlank() || !WebPluginStore.togglePlugin(id, enabled)) {
+                        call.respondJson(JSONObject().put("error", "Plugin nenalezen"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                delete("/plugins/{id}") {
+                    val id = call.parameters["id"].orEmpty()
+                    WebPluginStore.deletePlugin(id)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/moonraker/proxy") {
+                    val rawPath = call.request.queryParameters["path"].orEmpty().trim()
+                    val allowedPrefixes = listOf("/printer/", "/server/", "/machine/", "/api/")
+                    if (!rawPath.startsWith("/") || rawPath.contains("..") || allowedPrefixes.none { rawPath.startsWith(it) }) {
+                        call.respondJson(JSONObject().put("error", "Nepovolená Moonraker cesta"), HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    val profile = backend.activeProfile()
+                    val ep = profile?.effectiveEndpoint()?.trimEnd('/').orEmpty()
+                    if (ep.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Offline"), HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val req = backend.buildTargetRequest("$ep$rawPath", profile).get().build()
+                    val (code, bodyStr) = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to JSONObject().put("error", it.message ?: "Proxy error").toString() }
+                    }
+                    call.respondText(bodyStr.ifBlank { "{}" }, ContentType.Application.Json, HttpStatusCode.fromValue(code))
+                }
+
+                post("/moonraker/proxy") {
+                    val o = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                    val rawPath = o?.optString("path", "")?.trim().orEmpty()
+                    val allowedPrefixes = listOf("/printer/", "/server/", "/machine/", "/api/")
+                    if (!rawPath.startsWith("/") || rawPath.contains("..") || allowedPrefixes.none { rawPath.startsWith(it) }) {
+                        call.respondJson(JSONObject().put("error", "Nepovolená Moonraker cesta"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val profile = backend.activeProfile()
+                    val ep = profile?.effectiveEndpoint()?.trimEnd('/').orEmpty()
+                    if (ep.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Offline"), HttpStatusCode.BadGateway)
+                        return@post
+                    }
+                    val payloadObj = o?.opt("body")
+                    val bodyStr = when (payloadObj) {
+                        is JSONObject, is JSONArray -> payloadObj.toString()
+                        is String -> payloadObj
+                        else -> "{}"
+                    }
+                    val req = backend.buildTargetRequest("$ep$rawPath", profile)
+                        .post(bodyStr.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    val (code, respStr) = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(req).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to JSONObject().put("error", it.message ?: "Proxy error").toString() }
+                    }
+                    call.respondText(respStr.ifBlank { "{}" }, ContentType.Application.Json, HttpStatusCode.fromValue(code))
                 }
 
                 get("/backup/export") {
@@ -1594,6 +1696,23 @@ fun main(args: Array<String>) {
                 } finally {
                     upstreamWs.close(1000, "Client closed")
                 }
+            }
+
+            get("/plugins/{id}/{file}") {
+                val id = call.parameters["id"].orEmpty()
+                val file = call.parameters["file"].orEmpty()
+                val content = WebPluginStore.readPluginAsset(id, file)
+                if (content == null) {
+                    call.respond(HttpStatusCode.NotFound)
+                    return@get
+                }
+                val ctype = when (file) {
+                    "index.js" -> ContentType.Application.JavaScript
+                    "style.css" -> ContentType.Text.CSS
+                    else -> ContentType.Text.Plain
+                }
+                call.response.header(HttpHeaders.CacheControl, "no-cache")
+                call.respondText(content, ctype)
             }
 
             staticResources("/", "static") {

@@ -137,6 +137,7 @@
     config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, mqtt: {}, dashboardCards: defaultDashboardCards() },
     customLanguages: [],
     theme: { presetId: 'default', layoutDensity: 'comfortable', navStyle: 'rail', fontFamily: 'default', vars: {}, customCss: '' },
+    plugins: [],
     activeProfile: null,
     printer: {
       connected: false,
@@ -432,12 +433,131 @@
       appState.theme = data.theme;
       applyWebTheme(appState.theme);
     }
+    if (Array.isArray(data.plugins)) {
+      appState.plugins = data.plugins;
+      syncWebPlugins();
+    }
     appState.activeProfile = data.activeProfile || null;
     if (data.printer) appState.printer = data.printer;
     if (data.power) appState.power = data.power;
     if (typeof data.autoPowerOff === 'boolean') appState.autoPowerOff = data.autoPowerOff;
     if (data.filaments) appState.filaments = data.filaments;
     if (data.energySettings) appState.energySettings = data.energySettings;
+  }
+
+  // ---- Plugin API (window.KlipperControlAPI) ----
+  const pluginRegistry = {
+    cards: [],
+    tabs: [],
+    listeners: new Set(),
+    loadedAssets: new Set()
+  };
+
+  function notifyPluginListeners() {
+    pluginRegistry.listeners.forEach(fn => {
+      try { fn(appState.printer, appState.power); } catch (err) { console.error('Plugin listener error:', err); }
+    });
+  }
+
+  function unregisterPluginRuntime(pluginId) {
+    const pid = String(pluginId || '').trim();
+    if (!pid) return;
+    pluginRegistry.cards = pluginRegistry.cards.filter(c => c.pluginId !== pid);
+    pluginRegistry.tabs = pluginRegistry.tabs.filter(t => t.pluginId !== pid);
+    const cssEl = document.querySelector(`link[data-plugin-css="${pid}"]`);
+    if (cssEl) cssEl.remove();
+    const jsEl = document.querySelector(`script[data-plugin-js="${pid}"]`);
+    if (jsEl) jsEl.remove();
+    pluginRegistry.loadedAssets.delete(`css:${pid}`);
+    pluginRegistry.loadedAssets.delete(`js:${pid}`);
+  }
+
+  window.KlipperControlAPI = {
+    version: '1.0',
+    getState: () => appState.printer,
+    getPower: () => appState.power,
+    getConfig: () => appState.config,
+    getStrings: () => S(),
+    getLanguage: () => appState.config.language,
+    getPlugins: () => appState.plugins || [],
+    subscribe: (listener) => {
+      if (typeof listener === 'function') pluginRegistry.listeners.add(listener);
+      return () => pluginRegistry.listeners.delete(listener);
+    },
+    sendGcode: (script) => sendCmd('gcode', { script }),
+    command: (action, payload = {}) => sendCmd(action, payload),
+    moonrakerGet: (path) => apiJson(`/api/moonraker/proxy?path=${encodeURIComponent(path)}`),
+    moonrakerPost: (path, body = {}) => apiJson('/api/moonraker/proxy', { method: 'POST', body: JSON.stringify({ path, body }) }),
+    toast: (title, message = '', type = 'info') => toast(title, message, type),
+    registerDashboardCard: (card) => {
+      if (!card || !card.id || typeof card.render !== 'function') return;
+      const entry = {
+        pluginId: String(card.pluginId || card.id),
+        id: String(card.id),
+        title: String(card.title || card.id),
+        render: card.render,
+        onUpdate: typeof card.onUpdate === 'function' ? card.onUpdate : null
+      };
+      pluginRegistry.cards = pluginRegistry.cards.filter(c => !(c.pluginId === entry.pluginId && c.id === entry.id));
+      pluginRegistry.cards.push(entry);
+      if (appState.tab === 'printer') renderPrinterTab(false);
+    },
+    registerTab: (tab) => {
+      if (!tab || !tab.id || typeof tab.render !== 'function') return;
+      const entry = {
+        pluginId: String(tab.pluginId || tab.id),
+        id: String(tab.id),
+        label: String(tab.label || tab.id),
+        icon: typeof tab.icon === 'string' && tab.icon.trim() ? tab.icon : '<polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.7 5.8 21 7 14 2 9.3 9 8.5 12 2"/>',
+        render: tab.render
+      };
+      pluginRegistry.tabs = pluginRegistry.tabs.filter(t => !(t.pluginId === entry.pluginId && t.id === entry.id));
+      pluginRegistry.tabs.push(entry);
+      renderChrome();
+    },
+    unregisterPlugin: (pluginId) => {
+      unregisterPluginRuntime(pluginId);
+      renderChrome();
+      if (appState.tab === 'printer') renderPrinterTab(false);
+    }
+  };
+
+  function syncWebPlugins() {
+    const plugins = appState.plugins || [];
+    const enabledMap = new Map(plugins.filter(p => p.enabled).map(p => [p.id, p]));
+
+    document.querySelectorAll('link[data-plugin-css]').forEach(el => {
+      const pid = el.getAttribute('data-plugin-css');
+      const p = enabledMap.get(pid);
+      if (!p || !p.hasCss) unregisterPluginRuntime(pid);
+    });
+    document.querySelectorAll('script[data-plugin-js]').forEach(el => {
+      const pid = el.getAttribute('data-plugin-js');
+      const p = enabledMap.get(pid);
+      if (!p || !p.hasJs) unregisterPluginRuntime(pid);
+    });
+    [...new Set([...pluginRegistry.cards.map(c => c.pluginId), ...pluginRegistry.tabs.map(t => t.pluginId)])].forEach(pid => {
+      if (!enabledMap.has(pid)) unregisterPluginRuntime(pid);
+    });
+
+    plugins.filter(p => p.enabled).forEach(p => {
+      if (p.hasCss && !pluginRegistry.loadedAssets.has(`css:${p.id}`)) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = `/plugins/${encodeURIComponent(p.id)}/style.css?v=${encodeURIComponent(p.version || '1')}&t=${Date.now()}`;
+        link.setAttribute('data-plugin-css', p.id);
+        document.head.appendChild(link);
+        pluginRegistry.loadedAssets.add(`css:${p.id}`);
+      }
+      if (p.hasJs && !pluginRegistry.loadedAssets.has(`js:${p.id}`)) {
+        const script = document.createElement('script');
+        script.src = `/plugins/${encodeURIComponent(p.id)}/index.js?v=${encodeURIComponent(p.version || '1')}&t=${Date.now()}`;
+        script.setAttribute('data-plugin-js', p.id);
+        script.onerror = () => toast(S().pluginLoadError || 'Plugin load error', p.name || p.id, 'error');
+        document.body.appendChild(script);
+        pluginRegistry.loadedAssets.add(`js:${p.id}`);
+      }
+    });
   }
 
   // ---- Modals ----
@@ -506,10 +626,14 @@
       { id: 'heads', label: s.tabHeads, icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>' },
       ...(p.hasExtendedFw ? [{ id: 'fw', label: s.tabFw, icon: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>' }] : []),
       { id: 'history', label: s.tabHistory, icon: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>' },
+      ...pluginRegistry.tabs.map(pt => ({ id: `plugin:${pt.id}`, label: pt.label, icon: pt.icon })),
       { id: 'settings', label: s.tabSettings, icon: '<path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>' }
     ];
 
     if (appState.tab === 'fw' && !p.hasExtendedFw) appState.tab = 'printer';
+    if (appState.tab.startsWith('plugin:') && !pluginRegistry.tabs.some(pt => `plugin:${pt.id}` === appState.tab)) {
+      appState.tab = 'printer';
+    }
 
     const navHtml = items.map(it => `
       <button class="nav-item ${appState.tab === it.id ? 'active' : ''}" data-tab="${it.id}" type="button">
@@ -869,6 +993,7 @@
             <div id="printerColLeft" class="col-stack"></div>
             <div id="printerColRight" class="col-stack"></div>
           </div>
+          <div id="pluginDashboardCardsRow" class="grid-2"></div>
           <div id="printerHiddenSlots" class="hidden">
             <div id="cameraCardSlot"></div>
             <div id="printCardSlot"></div>
@@ -1516,6 +1641,33 @@
       };
     } else {
       quickSlot.innerHTML = '';
+    }
+
+    const pluginCardsRow = document.getElementById('pluginDashboardCardsRow');
+    if (pluginCardsRow) {
+      const cardsKey = pluginRegistry.cards.map(c => `${c.pluginId}:${c.id}:${c.title}`).join('|');
+      if (pluginCardsRow.dataset.pluginCardsKey !== cardsKey || fullRebuild) {
+        pluginCardsRow.dataset.pluginCardsKey = cardsKey;
+        pluginCardsRow.innerHTML = '';
+        pluginRegistry.cards.forEach(c => {
+          const cardEl = document.createElement('div');
+          cardEl.className = 'card col-stack plugin-card';
+          cardEl.innerHTML = `<div class="card-header"><h3 class="card-title">${esc(c.title)}</h3></div><div class="plugin-card-body"></div>`;
+          pluginCardsRow.appendChild(cardEl);
+          const bodyEl = cardEl.querySelector('.plugin-card-body');
+          try { c.render(bodyEl, window.KlipperControlAPI); } catch (err) {
+            bodyEl.innerHTML = `<div class="banner-error">${esc(err.message || String(err))}</div>`;
+          }
+        });
+      } else {
+        const bodies = pluginCardsRow.querySelectorAll('.plugin-card-body');
+        pluginRegistry.cards.forEach((c, i) => {
+          const bodyEl = bodies[i];
+          if (bodyEl && c.onUpdate) {
+            try { c.onUpdate(bodyEl, window.KlipperControlAPI); } catch {}
+          }
+        });
+      }
     }
   }
 
@@ -3534,6 +3686,40 @@
           </div>
 
           <div class="card col-stack">
+            <div>
+              <h3 class="card-title">${esc(s.pluginsTitle || 'Pluginy & API')}</h3>
+              <div class="subtext">${esc(s.pluginsDesc || 'Install JS/CSS plugins (.json) via window.KlipperControlAPI.')}</div>
+            </div>
+            <div class="subtext" style="font-family:monospace;font-size:11px">${esc(s.pluginApiHint || 'window.KlipperControlAPI')}</div>
+            <div class="row" style="flex-wrap:wrap">
+              <label class="btn btn-sm btn-primary" style="cursor:pointer">
+                ${esc(s.installPluginBtn || 'Nahrát plugin (.json)')}
+                <input type="file" id="inpInstallPlugin" accept=".json,application/json" class="hidden"/>
+              </label>
+              <button type="button" class="btn btn-sm" id="btnDownloadSamplePlugin">${esc(s.samplePluginBtn || 'Stáhnout ukázkový plugin (.json)')}</button>
+            </div>
+            ${(appState.plugins || []).length === 0
+              ? `<div class="subtext">${esc(s.noPluginsInstalled || 'No plugins installed.')}</div>`
+              : `<div class="col-stack">
+                  ${(appState.plugins || []).map(pl => `
+                    <div class="file-row">
+                      <div class="file-meta">
+                        <div class="file-name">${esc(pl.name || pl.id)} <span class="badge">v${esc(pl.version || '1.0')}</span>${pl.hasJs ? ' <span class="badge">JS</span>' : ''}${pl.hasCss ? ' <span class="badge">CSS</span>' : ''}</div>
+                        <div class="file-sub">${esc(pl.description || pl.id)}${pl.author ? ` • ${esc(pl.author)}` : ''}</div>
+                      </div>
+                      <div class="row" style="gap:8px;align-items:center">
+                        <label class="switch" style="margin:0">
+                          <input type="checkbox" data-plugin-toggle="${esc(pl.id)}" ${pl.enabled ? 'checked' : ''}/>
+                        </label>
+                        <button type="button" class="btn btn-sm btn-danger" data-plugin-del="${esc(pl.id)}">✕</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`
+            }
+          </div>
+
+          <div class="card col-stack">
             <h3 class="card-title">${esc(s.systemAndUpdatesTitle || 'Systém, služby & Update Manager')}</h3>
             <button type="button" class="btn btn-tonal" id="btnOpenSystemUpdates">${esc(s.systemAndUpdatesBtn || 'Systém hostitele, služby & aktualizace')}</button>
           </div>
@@ -3776,6 +3962,67 @@
         toast(S().importError || 'Import error', err.message, 'error');
       }
     };
+
+    document.getElementById('inpInstallPlugin').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const res = await apiJson('/api/plugins/install', {
+          method: 'POST',
+          body: JSON.stringify({ fileName: f.name, content: text })
+        });
+        applyBootstrap(res);
+        toast(S().pluginSaved || 'Plugin saved', f.name, 'success');
+        renderChrome();
+        renderSettingsTab();
+      } catch (err) {
+        toast(S().pluginLoadError || 'Plugin error', err.message, 'error');
+      }
+      e.target.value = '';
+    };
+
+    document.getElementById('btnDownloadSamplePlugin').onclick = () => {
+      const sample = {
+        id: 'quick-telemetry',
+        name: 'Quick Telemetry & Info',
+        version: '1.0.0',
+        author: 'KlipperControl',
+        description: 'Adds a live telemetry dashboard card and Moonraker API inspector tab.',
+        enabled: true,
+        css: '.qt-pill { display:inline-block; padding:4px 10px; border-radius:999px; background:var(--primary-bg); color:var(--primary); font-weight:600; font-size:12px; }',
+        js: `(function(api){\n  if (!api) return;\n  function renderCard(el){\n    const st = api.getState();\n    el.innerHTML = '<div class="col-stack"><div class="row-between"><span>State</span><span class="qt-pill">' + (st.printState || 'standby') + '</span></div><div class="row-between"><span>Bed / Tool0</span><strong>' + Number(st.bedTemp || 0).toFixed(1) + '°C / ' + Number((st.toolheads && st.toolheads[0] && st.toolheads[0].temp) || 0).toFixed(1) + '°C</strong></div><button type="button" class="btn btn-sm btn-tonal" id="qtBtnM115">Firmware Info (M115)</button></div>';\n    var b = el.querySelector('#qtBtnM115');\n    if (b) b.onclick = function(){ api.sendGcode('M115'); api.toast('M115', 'Sent to Klipper', 'info'); };\n  }\n  api.registerDashboardCard({\n    pluginId: 'quick-telemetry',\n    id: 'telemetry',\n    title: 'Plugin: Quick Telemetry',\n    render: renderCard,\n    onUpdate: renderCard\n  });\n  api.registerTab({\n    pluginId: 'quick-telemetry',\n    id: 'qt-inspector',\n    label: 'Plugin Demo',\n    render: async function(el){\n      el.innerHTML = '<div class="subtext">Loading /server/info...</div>';\n      try {\n        var info = await api.moonrakerGet('/server/info');\n        el.innerHTML = '<pre class="console-log" style="white-space:pre-wrap;margin:0">' + JSON.stringify(info, null, 2) + '</pre>';\n      } catch (err) {\n        el.innerHTML = '<div class="banner-error">' + err.message + '</div>';\n      }\n    }\n  });\n})(window.KlipperControlAPI);`
+      };
+      const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'klippercontrol-sample-plugin.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    document.querySelectorAll('[data-plugin-toggle]').forEach(chk => {
+      chk.onchange = async () => {
+        const res = await apiJson('/api/plugins/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ id: chk.dataset.pluginToggle, enabled: chk.checked })
+        });
+        applyBootstrap(res);
+        renderChrome();
+        renderSettingsTab();
+      };
+    });
+
+    document.querySelectorAll('[data-plugin-del]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.pluginDel;
+        const res = await apiJson(`/api/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        applyBootstrap(res);
+        toast(S().pluginDeleted || 'Plugin deleted', id, 'info');
+        renderChrome();
+        renderSettingsTab();
+      };
+    });
   }
 
   function openThemeDesignerModal() {
@@ -4136,6 +4383,20 @@
   }
 
   function renderActiveTab(fullRebuild = true) {
+    if (appState.tab.startsWith('plugin:')) {
+      const targetId = appState.tab.slice(7);
+      const tab = pluginRegistry.tabs.find(t => t.id === targetId);
+      if (tab) {
+        const main = document.getElementById('mainContent');
+        main.innerHTML = `<div class="card col-stack"><div class="card-header"><h3 class="card-title">${esc(tab.label)}</h3></div><div id="pluginTabBody"></div></div>`;
+        const bodyEl = document.getElementById('pluginTabBody');
+        try { tab.render(bodyEl, window.KlipperControlAPI); } catch (err) {
+          bodyEl.innerHTML = `<div class="banner-error">${esc(err.message || String(err))}</div>`;
+        }
+        return;
+      }
+      appState.tab = 'printer';
+    }
     switch (appState.tab) {
       case 'printer': renderPrinterTab(fullRebuild); break;
       case 'files': loadFiles(); break;
@@ -4197,6 +4458,7 @@
           if (appState.activeProfile && msg.activeProfileId === appState.activeProfile.id) {
             appState.activeProfile.use_remote = !!msg.useRemote;
           }
+          notifyPluginListeners();
           renderChrome();
           if (appState.tab === 'printer') renderPrinterTab(false);
           else if (appState.tab === 'console') renderConsoleTab(false);

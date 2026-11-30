@@ -88,6 +88,7 @@ fun main() = application {
     }
     var config by remember { mutableStateOf(DesktopConfigStore.load()) }
     var customLanguagePacks by remember { mutableStateOf(DesktopLanguageStore.listPacks()) }
+    var plugins by remember { mutableStateOf(DesktopPluginStore.listPlugins()) }
     val moonraker = remember { MoonrakerClient() }
     val powerController = remember { PowerController() }
     val printerState by moonraker.state.collectAsState()
@@ -289,6 +290,8 @@ fun main() = application {
                         config = config,
                         customLanguagePacks = customLanguagePacks,
                         onReloadLanguagePacks = { customLanguagePacks = DesktopLanguageStore.listPacks() },
+                        plugins = plugins,
+                        onReloadPlugins = { plugins = DesktopPluginStore.listPlugins() },
                         activeProfile = activeProfile,
                         state = printerState,
                         power = powerState,
@@ -313,6 +316,8 @@ private fun DesktopAppRoot(
     config: DesktopConfig,
     customLanguagePacks: List<CustomLanguagePack>,
     onReloadLanguagePacks: () -> Unit,
+    plugins: List<PrinterPlugin>,
+    onReloadPlugins: () -> Unit,
     activeProfile: PrinterProfile?,
     state: PrinterState,
     power: PowerState,
@@ -373,6 +378,7 @@ private fun DesktopAppRoot(
                 when (selectedTab) {
                     0 -> DesktopPrinterTab(
                         config = config,
+                        plugins = plugins,
                         activeProfile = activeProfile,
                         state = state,
                         power = power,
@@ -416,6 +422,8 @@ private fun DesktopAppRoot(
                         config = config,
                         customLanguagePacks = customLanguagePacks,
                         onReloadLanguagePacks = onReloadLanguagePacks,
+                        plugins = plugins,
+                        onReloadPlugins = onReloadPlugins,
                         activeProfile = activeProfile,
                         moonraker = moonraker,
                         connected = state.connected,
@@ -437,6 +445,7 @@ private fun DesktopAppRoot(
 @Composable
 private fun DesktopPrinterTab(
     config: DesktopConfig,
+    plugins: List<PrinterPlugin> = emptyList(),
     activeProfile: PrinterProfile?,
     state: PrinterState,
     power: PowerState,
@@ -859,6 +868,10 @@ private fun DesktopPrinterTab(
             DesktopAnnouncementsBanner(state, moonraker)
         }
 
+        val enabledPlugins = remember(plugins) { plugins.filter { it.enabled } }
+        val leftPlugins = remember(enabledPlugins) { enabledPlugins.filterIndexed { idx, _ -> idx % 2 == 0 } }
+        val rightPlugins = remember(enabledPlugins) { enabledPlugins.filterIndexed { idx, _ -> idx % 2 == 1 } }
+
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -872,6 +885,13 @@ private fun DesktopPrinterTab(
                     key(cardId) {
                         renderDesktopCard(cardId)
                     }
+                }
+                if (leftPlugins.isNotEmpty()) {
+                    DesktopPluginDashboardCards(
+                        plugins = leftPlugins,
+                        connected = state.connected,
+                        moonraker = moonraker
+                    )
                 }
             }
 
@@ -887,6 +907,13 @@ private fun DesktopPrinterTab(
                     key(cardId) {
                         renderDesktopCard(cardId)
                     }
+                }
+                if (rightPlugins.isNotEmpty()) {
+                    DesktopPluginDashboardCards(
+                        plugins = rightPlugins,
+                        connected = state.connected,
+                        moonraker = moonraker
+                    )
                 }
             }
         }

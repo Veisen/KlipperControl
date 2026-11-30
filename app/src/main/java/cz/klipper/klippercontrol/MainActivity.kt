@@ -329,6 +329,7 @@ fun U1ControlApp(
         mutableStateOf(prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code)
     }
     var customLanguagePacks by remember { mutableStateOf(AppLanguageStore.listPacks(context)) }
+    var plugins by remember { mutableStateOf(AppPluginStore.listPlugins(context)) }
 
     var dashboardCards by remember {
         mutableStateOf(SettingsBackup.loadDashboardCards(context))
@@ -511,6 +512,7 @@ fun U1ControlApp(
                     activeProfile = activeProfile,
                     isWide = isWide,
                     dashboardCards = dashboardCards,
+                    plugins = plugins,
                     onToggleAutoPowerOff = { enabled ->
                         PrinterSession.setAutoPowerOff(enabled)
                         if (enabled && !runInBackground) {
@@ -548,6 +550,8 @@ fun U1ControlApp(
                     mqttConfig = mqttConfig,
                     selectedLangCode = selectedLangCode,
                     customLanguagePacks = customLanguagePacks,
+                    plugins = plugins,
+                    onReloadPlugins = { plugins = AppPluginStore.listPlugins(context) },
                     runInBackground = runInBackground,
                     autoSwitchLanCf = autoSwitchLanCf,
                     onToggleAutoSwitchLanCf = { enabled ->
@@ -901,6 +905,7 @@ fun PrinterTab(
     activeProfile: PrinterProfile?,
     isWide: Boolean,
     dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
+    plugins: List<PrinterPlugin> = emptyList(),
     onToggleAutoPowerOff: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
     onToggleRemote: () -> Unit,
@@ -1938,6 +1943,11 @@ fun PrinterTab(
                         key(cardId) { renderDashboardCard(cardId, compactPrint = true) }
                     }
                 }
+                PluginDashboardCards(
+                    plugins = plugins,
+                    connected = state.connected,
+                    moonraker = moonraker
+                )
             }
         } else {
             Column(
@@ -1970,6 +1980,11 @@ fun PrinterTab(
                         }
                     }
                 }
+                PluginDashboardCards(
+                    plugins = plugins,
+                    connected = state.connected,
+                    moonraker = moonraker
+                )
             }
         }
     } else {
@@ -1985,6 +2000,11 @@ fun PrinterTab(
             visibleCardIds.forEach { cardId ->
                 key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
             }
+            PluginDashboardCards(
+                plugins = plugins,
+                connected = state.connected,
+                moonraker = moonraker
+            )
         }
     }
 
@@ -2341,6 +2361,8 @@ fun SettingsTab(
     mqttConfig: MqttConfig,
     selectedLangCode: String,
     customLanguagePacks: List<CustomLanguagePack>,
+    plugins: List<PrinterPlugin>,
+    onReloadPlugins: () -> Unit,
     runInBackground: Boolean,
     autoSwitchLanCf: Boolean,
     onToggleAutoSwitchLanCf: (Boolean) -> Unit,
@@ -2460,6 +2482,42 @@ fun SettingsTab(
                     }
             } catch (e: Exception) {
                 Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val exportSamplePluginLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(PluginJsonHelper.samplePluginJson().toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, s.backupExportSuccess, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importPluginLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException(s.emptyResponse)
+                AppPluginStore.savePlugin(context, text, uri.lastPathSegment ?: "plugin")
+                    .onSuccess { plugin ->
+                        onReloadPlugins()
+                        Toast.makeText(context, "${s.pluginSaved}: ${plugin.name}", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "${s.pluginLoadError}: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.pluginLoadError}: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2995,6 +3053,93 @@ fun SettingsTab(
         }
     }
 
+    val pluginsCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    s.pluginsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    s.pluginsDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { exportSamplePluginLauncher.launch("klippercontrol-sample-plugin.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(s.samplePluginBtn, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { importPluginLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(s.installPluginBtn, maxLines = 1)
+                    }
+                }
+                if (plugins.isEmpty()) {
+                    Text(
+                        s.noPluginsInstalled,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        plugins.forEach { plugin ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "${plugin.name} v${plugin.version}",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            plugin.description.ifBlank { "${plugin.id}.json" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = plugin.enabled,
+                                        onCheckedChange = { enabled ->
+                                            AppPluginStore.setPluginEnabled(context, plugin.id, enabled)
+                                            onReloadPlugins()
+                                        }
+                                    )
+                                    TextButton(onClick = {
+                                        AppPluginStore.deletePlugin(context, plugin.id)
+                                        onReloadPlugins()
+                                        Toast.makeText(context, s.pluginDeleted, Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Text(s.deleteAction, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (isWide) {
         if (LocalIsCarSurface.current) {
             Column(
@@ -3021,6 +3166,7 @@ fun SettingsTab(
                     ) {
                         printerSystemCard()
                         appAndLanguageCard()
+                        pluginsCard()
                     }
                 }
             }
@@ -3043,6 +3189,7 @@ fun SettingsTab(
                 ) {
                     printerSystemCard()
                     appAndLanguageCard()
+                    pluginsCard()
                 }
             }
         }
@@ -3059,6 +3206,7 @@ fun SettingsTab(
             dashboardLayoutCard()
             printerSystemCard()
             appAndLanguageCard()
+            pluginsCard()
         }
     }
 

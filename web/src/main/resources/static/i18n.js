@@ -314,7 +314,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Spuštěna celková aktualizace",
     updatingTarget: "Aktualizuji",
     serviceLabel: "Služba",
-    errorTitle: "Chyba"
+    errorTitle: "Chyba",
+    pluginsTitle: "Pluginy & API",
+    pluginsDesc: "Nainstalujte vlastní JS/CSS plugin (.json balíček nebo složka plugins/) pro přidání karet a záložek přes window.KlipperControlAPI.",
+    installPluginBtn: "Nahrát plugin (.json)",
+    samplePluginBtn: "Stáhnout ukázkový plugin (.json)",
+    noPluginsInstalled: "Zatím nejsou nainstalovány žádné pluginy.",
+    pluginSaved: "Plugin uložen",
+    pluginDeleted: "Plugin odstraněn",
+    pluginLoadError: "Chyba načtení pluginu",
+    pluginEnabledLabel: "Zapnuto",
+    pluginDisabledLabel: "Vypnuto",
+    pluginApiHint: "Dostupné API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   en: {
     tabPrinter: "Printer",
@@ -631,7 +642,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Full update started",
     updatingTarget: "Updating",
     serviceLabel: "Service",
-    errorTitle: "Error"
+    errorTitle: "Error",
+    pluginsTitle: "Plugins & API",
+    pluginsDesc: "Install a custom JS/CSS plugin (.json bundle or plugins/ folder) to add dashboard cards and tabs via window.KlipperControlAPI.",
+    installPluginBtn: "Upload plugin (.json)",
+    samplePluginBtn: "Download sample plugin (.json)",
+    noPluginsInstalled: "No plugins installed yet.",
+    pluginSaved: "Plugin saved",
+    pluginDeleted: "Plugin deleted",
+    pluginLoadError: "Plugin load error",
+    pluginEnabledLabel: "Enabled",
+    pluginDisabledLabel: "Disabled",
+    pluginApiHint: "Available API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   de: {
     tabPrinter: "Drucker",
@@ -948,7 +970,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Vollständiges Update gestartet",
     updatingTarget: "Aktualisiere",
     serviceLabel: "Dienst",
-    errorTitle: "Fehler"
+    errorTitle: "Fehler",
+    pluginsTitle: "Plugins & API",
+    pluginsDesc: "Installieren Sie ein eigenes JS/CSS-Plugin (.json-Paket oder Ordner plugins/), um Karten und Tabs über window.KlipperControlAPI hinzuzufügen.",
+    installPluginBtn: "Plugin hochladen (.json)",
+    samplePluginBtn: "Beispiel-Plugin herunterladen (.json)",
+    noPluginsInstalled: "Noch keine Plugins installiert.",
+    pluginSaved: "Plugin gespeichert",
+    pluginDeleted: "Plugin gelöscht",
+    pluginLoadError: "Fehler beim Laden des Plugins",
+    pluginEnabledLabel: "Aktiviert",
+    pluginDisabledLabel: "Deaktiviert",
+    pluginApiHint: "Verfügbare API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   pl: {
     tabPrinter: "Drukarka",
@@ -1265,7 +1298,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Rozpoczęto pełną aktualizację",
     updatingTarget: "Aktualizowanie",
     serviceLabel: "Usługa",
-    errorTitle: "Błąd"
+    errorTitle: "Błąd",
+    pluginsTitle: "Wtyczki i API",
+    pluginsDesc: "Zainstaluj własną wtyczkę JS/CSS (pakiet .json lub folder plugins/), aby dodać karty i zakładki przez window.KlipperControlAPI.",
+    installPluginBtn: "Wgraj wtyczkę (.json)",
+    samplePluginBtn: "Pobierz przykładową wtyczkę (.json)",
+    noPluginsInstalled: "Nie zainstalowano jeszcze żadnych wtyczek.",
+    pluginSaved: "Wtyczka zapisana",
+    pluginDeleted: "Wtyczka usunięta",
+    pluginLoadError: "Błąd ładowania wtyczki",
+    pluginEnabledLabel: "Włączona",
+    pluginDisabledLabel: "Wyłączona",
+    pluginApiHint: "Dostępne API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   es: {
     tabPrinter: "Impresora",
@@ -1582,7 +1626,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Actualización completa iniciada",
     updatingTarget: "Actualizando",
     serviceLabel: "Servicio",
-    errorTitle: "Error"
+    errorTitle: "Error",
+    pluginsTitle: "Plugins y API",
+    pluginsDesc: "Instala un plugin JS/CSS personalizado (paquete .json o carpeta plugins/) para añadir tarjetas y pestañas mediante window.KlipperControlAPI.",
+    installPluginBtn: "Subir plugin (.json)",
+    samplePluginBtn: "Descargar plugin de ejemplo (.json)",
+    noPluginsInstalled: "Aún no hay plugins instalados.",
+    pluginSaved: "Plugin guardado",
+    pluginDeleted: "Plugin eliminado",
+    pluginLoadError: "Error al cargar el plugin",
+    pluginEnabledLabel: "Activado",
+    pluginDisabledLabel: "Desactivado",
+    pluginApiHint: "API disponible: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   fr: {
     tabPrinter: "Imprimante",
@@ -1899,7 +1954,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "Mise à jour complète lancée",
     updatingTarget: "Mise à jour",
     serviceLabel: "Service",
-    errorTitle: "Erreur"
+    errorTitle: "Erreur",
+    pluginsTitle: "Plugins & API",
+    pluginsDesc: "Installez un plugin JS/CSS personnalisé (fichier .json ou dossier plugins/) pour ajouter des cartes et onglets via window.KlipperControlAPI.",
+    installPluginBtn: "Importer plugin (.json)",
+    samplePluginBtn: "Télécharger un exemple (.json)",
+    noPluginsInstalled: "Aucun plugin installé pour le moment.",
+    pluginSaved: "Plugin enregistré",
+    pluginDeleted: "Plugin supprimé",
+    pluginLoadError: "Erreur de chargement du plugin",
+    pluginEnabledLabel: "Activé",
+    pluginDisabledLabel: "Désactivé",
+    pluginApiHint: "API disponible : window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   },
   zh: {
     tabPrinter: "打印机",
@@ -2216,7 +2282,18 @@ window.KLIPPER_I18N = {
     fullUpdateStarted: "已开始全面更新",
     updatingTarget: "正在更新",
     serviceLabel: "服务",
-    errorTitle: "错误"
+    errorTitle: "错误",
+    pluginsTitle: "插件与 API",
+    pluginsDesc: "安装自定义 JS/CSS 插件（.json 打包文件或 plugins/ 目录），通过 window.KlipperControlAPI 添加面板卡片与标签页。",
+    installPluginBtn: "上传插件 (.json)",
+    samplePluginBtn: "下载示例插件 (.json)",
+    noPluginsInstalled: "尚未安装任何插件。",
+    pluginSaved: "插件已保存",
+    pluginDeleted: "插件已删除",
+    pluginLoadError: "插件加载失败",
+    pluginEnabledLabel: "已启用",
+    pluginDisabledLabel: "已禁用",
+    pluginApiHint: "可用 API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
   }
 };
 

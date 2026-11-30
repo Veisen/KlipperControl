@@ -429,6 +429,152 @@ object WebThemeStore {
     }
 }
 
+data class WebPluginInfo(
+    val id: String,
+    val name: String,
+    val version: String = "1.0.0",
+    val author: String = "",
+    val description: String = "",
+    val enabled: Boolean = true,
+    val hasJs: Boolean = false,
+    val hasCss: Boolean = false
+)
+
+object WebPluginStore {
+    fun pluginsDir(): File {
+        val dir = File(WebDataPaths.dataDir(), "plugins")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun sanitizeId(raw: String): String =
+        raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').take(48)
+
+    @Synchronized
+    fun listPlugins(): List<WebPluginInfo> {
+        val dir = pluginsDir()
+        val folders = dir.listFiles { f -> f.isDirectory }
+            ?.sortedBy { it.name.lowercase() }
+            ?: return emptyList()
+        return folders.mapNotNull { folder ->
+            val manifestFile = File(folder, "manifest.json")
+            val jsFile = File(folder, "index.js")
+            val cssFile = File(folder, "style.css")
+            if (!manifestFile.exists() && !jsFile.exists() && !cssFile.exists()) return@mapNotNull null
+            val meta = runCatching {
+                if (manifestFile.exists()) JSONObject(manifestFile.readText(Charsets.UTF_8)) else JSONObject()
+            }.getOrDefault(JSONObject())
+            val id = sanitizeId(meta.optString("id", folder.name)).ifBlank { sanitizeId(folder.name) }
+            if (id.isBlank()) return@mapNotNull null
+            WebPluginInfo(
+                id = id,
+                name = meta.optString("name", id).ifBlank { id },
+                version = meta.optString("version", "1.0.0").ifBlank { "1.0.0" },
+                author = meta.optString("author", ""),
+                description = meta.optString("description", ""),
+                enabled = meta.optBoolean("enabled", true),
+                hasJs = jsFile.exists() && jsFile.length() > 0L,
+                hasCss = cssFile.exists() && cssFile.length() > 0L
+            )
+        }
+    }
+
+    @Synchronized
+    fun installPluginBundleJson(rawJson: String, fileNameHint: String = ""): Result<WebPluginInfo> = runCatching {
+        val root = JSONObject(rawJson)
+        val stem = fileNameHint.substringAfterLast('/').substringAfterLast('\\')
+            .substringBeforeLast('.').trim()
+        val id = sanitizeId(root.optString("id", "").ifBlank { stem }).ifBlank { "plugin-${System.currentTimeMillis()}" }
+        val name = root.optString("name", id).trim().ifBlank { id }
+        val version = root.optString("version", "1.0.0").trim().ifBlank { "1.0.0" }
+        val author = root.optString("author", "").trim()
+        val description = root.optString("description", "").trim()
+        val enabled = root.optBoolean("enabled", true)
+        val js = root.optString("js", "")
+        val css = root.optString("css", "")
+        require(js.isNotBlank() || css.isNotBlank()) { "Plugin neobsahuje žádný JS ani CSS kód" }
+
+        val folder = File(pluginsDir(), id)
+        if (!folder.exists()) folder.mkdirs()
+
+        val manifest = JSONObject().apply {
+            put("id", id)
+            put("name", name)
+            put("version", version)
+            if (author.isNotBlank()) put("author", author)
+            if (description.isNotBlank()) put("description", description)
+            put("enabled", enabled)
+        }
+        File(folder, "manifest.json").writeText(manifest.toString(2), Charsets.UTF_8)
+
+        val jsFile = File(folder, "index.js")
+        if (js.isNotBlank()) jsFile.writeText(js, Charsets.UTF_8) else if (jsFile.exists()) jsFile.delete()
+
+        val cssFile = File(folder, "style.css")
+        if (css.isNotBlank()) cssFile.writeText(css, Charsets.UTF_8) else if (cssFile.exists()) cssFile.delete()
+
+        WebPluginInfo(
+            id = id,
+            name = name,
+            version = version,
+            author = author,
+            description = description,
+            enabled = enabled,
+            hasJs = js.isNotBlank(),
+            hasCss = css.isNotBlank()
+        )
+    }
+
+    @Synchronized
+    fun togglePlugin(id: String, enabled: Boolean): Boolean {
+        val safe = sanitizeId(id)
+        if (safe.isBlank()) return false
+        val folder = File(pluginsDir(), safe)
+        if (!folder.exists() || !folder.isDirectory) return false
+        val manifestFile = File(folder, "manifest.json")
+        val obj = runCatching {
+            if (manifestFile.exists()) JSONObject(manifestFile.readText(Charsets.UTF_8)) else JSONObject()
+        }.getOrDefault(JSONObject())
+        obj.put("id", obj.optString("id", safe).ifBlank { safe })
+        if (!obj.has("name")) obj.put("name", safe)
+        obj.put("enabled", enabled)
+        manifestFile.writeText(obj.toString(2), Charsets.UTF_8)
+        return true
+    }
+
+    @Synchronized
+    fun deletePlugin(id: String): Boolean {
+        val safe = sanitizeId(id)
+        if (safe.isBlank()) return false
+        val folder = File(pluginsDir(), safe)
+        return folder.exists() && folder.isDirectory && folder.deleteRecursively()
+    }
+
+    fun readPluginAsset(id: String, assetName: String): String? {
+        val safe = sanitizeId(id)
+        if (safe.isBlank()) return null
+        if (assetName != "index.js" && assetName != "style.css") return null
+        val file = File(File(pluginsDir(), safe), assetName)
+        if (!file.exists() || !file.isFile) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    fun toJsonArray(): JSONArray = JSONArray().apply {
+        listPlugins().forEach { p ->
+            put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("version", p.version)
+                put("author", p.author)
+                put("description", p.description)
+                put("enabled", p.enabled)
+                put("hasJs", p.hasJs)
+                put("hasCss", p.hasCss)
+            })
+        }
+    }
+}
+
 object WebFilamentStore {
     private fun filamentFile() = File(WebDataPaths.dataDir(), "filament_slots.json")
 

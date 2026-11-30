@@ -37,6 +37,8 @@ fun DesktopSettingsTab(
     config: DesktopConfig,
     customLanguagePacks: List<CustomLanguagePack>,
     onReloadLanguagePacks: () -> Unit,
+    plugins: List<PrinterPlugin>,
+    onReloadPlugins: () -> Unit,
     activeProfile: PrinterProfile?,
     moonraker: MoonrakerClient,
     connected: Boolean,
@@ -485,6 +487,105 @@ fun DesktopSettingsTab(
         }
     }
 
+    val pluginsCard: @Composable () -> Unit = {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(s.pluginsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    s.pluginsDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, s.samplePluginBtn, FileDialog.SAVE)
+                            fd.file = "klippercontrol-sample-plugin.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                try {
+                                    File(fd.directory, fd.file).writeText(PluginJsonHelper.samplePluginJson(), Charsets.UTF_8)
+                                    statusBanner = s.backupExportSuccess
+                                } catch (e: Exception) {
+                                    statusBanner = "${s.errorPrefix}: ${e.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.samplePluginBtn, maxLines = 1) }
+
+                    Button(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, s.installPluginBtn, FileDialog.LOAD)
+                            fd.file = "*.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                val file = File(fd.directory, fd.file)
+                                DesktopPluginStore.savePlugin(file.readText(Charsets.UTF_8), file.nameWithoutExtension)
+                                    .onSuccess { plugin ->
+                                        onReloadPlugins()
+                                        statusBanner = "${s.pluginSaved}: ${plugin.name}"
+                                    }
+                                    .onFailure { err ->
+                                        statusBanner = "${s.pluginLoadError}: ${err.message}"
+                                    }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(s.installPluginBtn, maxLines = 1) }
+                }
+
+                if (plugins.isEmpty()) {
+                    Text(
+                        s.noPluginsInstalled,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        plugins.forEach { plugin ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${plugin.name} v${plugin.version}", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            plugin.description.ifBlank { "${plugin.id}.json" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = plugin.enabled,
+                                        onCheckedChange = { enabled ->
+                                            DesktopPluginStore.setPluginEnabled(plugin.id, enabled)
+                                            onReloadPlugins()
+                                        }
+                                    )
+                                    TextButton(onClick = {
+                                        DesktopPluginStore.deletePlugin(plugin.id)
+                                        onReloadPlugins()
+                                        statusBanner = s.pluginDeleted
+                                    }) {
+                                        Text(s.deleteAction, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Row(
         modifier = modifier.fillMaxSize().padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -503,6 +604,7 @@ fun DesktopSettingsTab(
         ) {
             printerSystemCard()
             appCard()
+            pluginsCard()
         }
     }
 

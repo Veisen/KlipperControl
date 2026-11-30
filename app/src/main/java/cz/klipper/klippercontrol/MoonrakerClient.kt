@@ -2450,6 +2450,40 @@ class MoonrakerClient {
         })
     }
 
+    fun rawMoonrakerGet(path: String, onResult: (JSONObject?, String?) -> Unit) {
+        val trimmed = path.trim()
+        val allowedPrefixes = listOf("/printer/", "/server/", "/machine/", "/api/")
+        if (!trimmed.startsWith("/") || trimmed.contains("..") || allowedPrefixes.none { trimmed.startsWith(it) }) {
+            mainHandler.post { onResult(null, "Invalid Moonraker path") }
+            return
+        }
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            mainHandler.post { onResult(null, "Offline") }
+            return
+        }
+        val req = Request.Builder().url("$base$trimmed").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post { onResult(null, e.localizedMessage) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        mainHandler.post { onResult(null, "HTTP ${res.code}") }
+                        return
+                    }
+                    try {
+                        val obj = JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+                        mainHandler.post { onResult(obj, null) }
+                    } catch (e: Exception) {
+                        mainHandler.post { onResult(null, e.localizedMessage) }
+                    }
+                }
+            }
+        })
+    }
+
     private fun postSimple(path: String, onSuccess: () -> Unit) {
         val base = baseHttpUrl()
         if (base.isBlank()) return
