@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class BackupFilamentSlot(
     val index: Int,
@@ -108,6 +109,7 @@ data class AppBackupData(
     val activeProfileId: String,
     val mqttConfig: MqttConfig,
     val language: AppLanguage,
+    val languageCode: String = language.code,
     val runInBackground: Boolean? = null,
     val snapshotIntervalMs: Long? = null,
     val autoSwitchLanCf: Boolean? = null,
@@ -117,6 +119,23 @@ data class AppBackupData(
     val energyRecords: List<MeasuredPrintEnergy>? = null,
     val dashboardCards: List<DashboardCardConfig>? = null
 )
+
+object AppLanguageStore {
+    fun languagesDir(context: Context): File {
+        val dir = File(context.filesDir, "languages")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun listPacks(context: Context): List<CustomLanguagePack> =
+        LanguagePackHelper.listPacksFromDir(languagesDir(context))
+
+    fun savePack(context: Context, rawJson: String, fileNameHint: String = ""): Result<CustomLanguagePack> =
+        LanguagePackHelper.savePackToDir(languagesDir(context), rawJson, fileNameHint)
+
+    fun deletePack(context: Context, code: String): Boolean =
+        LanguagePackHelper.deletePackFromDir(languagesDir(context), code)
+}
 
 object SettingsBackup {
     fun loadDashboardCards(context: Context): List<DashboardCardConfig> {
@@ -167,7 +186,8 @@ object SettingsBackup {
         runInBackground: Boolean,
         snapshotIntervalMs: Long,
         autoSwitchLanCf: Boolean,
-        dashboardCards: List<DashboardCardConfig> = loadDashboardCards(context)
+        dashboardCards: List<DashboardCardConfig> = loadDashboardCards(context),
+        languageCode: String = language.code
     ): String {
         val profilesArr = JSONArray()
         profiles.forEach { p ->
@@ -221,7 +241,7 @@ object SettingsBackup {
                 put("user", mqttConfig.user)
                 put("pass", mqttConfig.pass)
             })
-            put("lang", language.code)
+            put("lang", languageCode)
             put("run_in_background", runInBackground)
             put("snapshot_interval_ms", snapshotIntervalMs)
             put("auto_switch_lan_cf", autoSwitchLanCf)
@@ -356,6 +376,7 @@ object SettingsBackup {
                     activeProfileId = activeId,
                     mqttConfig = mqtt,
                     language = lang,
+                    languageCode = langCode,
                     runInBackground = bg,
                     snapshotIntervalMs = snapMs,
                     autoSwitchLanCf = autoLanCf,

@@ -35,6 +35,8 @@ internal fun dashboardCardLabel(id: String, s: AppStrings): String = when (id) {
 @Composable
 fun DesktopSettingsTab(
     config: DesktopConfig,
+    customLanguagePacks: List<CustomLanguagePack>,
+    onReloadLanguagePacks: () -> Unit,
     activeProfile: PrinterProfile?,
     moonraker: MoonrakerClient,
     connected: Boolean,
@@ -45,7 +47,7 @@ fun DesktopSettingsTab(
     val s = LocalStrings.current
     val f = rememberDesktopPrinterToolsStrings()
     var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
-    var energySettings by remember(config.language) { mutableStateOf(DesktopEnergyTracker.loadSettings(config.language)) }
+    var energySettings by remember(config.languageCode) { mutableStateOf(DesktopEnergyTracker.loadSettings(config.language)) }
     var showEnergyDialog by remember { mutableStateOf(false) }
     var showSystemUpdatesDialog by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
@@ -252,14 +254,103 @@ fun DesktopSettingsTab(
                 AppLanguage.entries.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         row.forEach { lang ->
+                            val hasOverride = customLanguagePacks.any { it.code.equals(lang.code, ignoreCase = true) }
+                            val label = if (hasOverride) "${lang.label} (+JSON)" else lang.label
                             FilterChip(
-                                selected = config.language == lang,
-                                onClick = { onUpdateConfig(config.copy(language = lang)) },
-                                label = { Text(lang.label, maxLines = 1) },
+                                selected = config.languageCode.equals(lang.code, ignoreCase = true),
+                                onClick = { onUpdateConfig(config.copy(languageCode = lang.code)) },
+                                label = { Text(label, maxLines = 1) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+                val builtInCodes = remember { AppLanguage.entries.map { it.code.lowercase() }.toSet() }
+                val extraPacks = customLanguagePacks.filter { it.code.lowercase() !in builtInCodes }
+                if (extraPacks.isNotEmpty()) {
+                    extraPacks.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            row.forEach { pack ->
+                                FilterChip(
+                                    selected = config.languageCode.equals(pack.code, ignoreCase = true),
+                                    onClick = { onUpdateConfig(config.copy(languageCode = pack.code)) },
+                                    label = { Text("${pack.name} (${pack.code}.json)", maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(2 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, "Exportovat šablonu jazyka (JSON)", FileDialog.SAVE)
+                            fd.file = "klippercontrol-lang-en.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                try {
+                                    val template = LanguagePackHelper.buildTemplateJson(
+                                        baseCode = "en",
+                                        customPacks = customLanguagePacks,
+                                        extraDefaults = desktopPrinterToolsDefaultStringsMap(isCzech = false)
+                                    )
+                                    File(fd.directory, fd.file).writeText(template, Charsets.UTF_8)
+                                    statusBanner = s.backupExportSuccess
+                                } catch (e: Exception) {
+                                    statusBanner = "${s.errorPrefix}: ${e.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (s.tabPrinter == "Tiskárna") "Šablona JSON" else "JSON Template") }
+
+                    OutlinedButton(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, "Importovat jazykový soubor (.json)", FileDialog.LOAD)
+                            fd.file = "*.json"
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                val file = File(fd.directory, fd.file)
+                                DesktopLanguageStore.savePack(file.readText(Charsets.UTF_8), file.nameWithoutExtension)
+                                    .onSuccess { pack ->
+                                        onReloadLanguagePacks()
+                                        onUpdateConfig(config.copy(languageCode = pack.code))
+                                        statusBanner = "${pack.name} (${pack.fileName})"
+                                    }
+                                    .onFailure { err ->
+                                        statusBanner = "${s.errorPrefix}: ${err.message}"
+                                    }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (s.tabPrinter == "Tiskárna") "Nahrát jazyk (.json)" else "Load Lang (.json)") }
+                }
+                if (customLanguagePacks.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        customLanguagePacks.forEach { pack ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${pack.name} (${pack.fileName}) • ${pack.strings.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = {
+                                    DesktopLanguageStore.deletePack(pack.code)
+                                    onReloadLanguagePacks()
+                                    if (config.languageCode.equals(pack.code, ignoreCase = true)) {
+                                        onUpdateConfig(config.copy(languageCode = AppLanguage.AUTO.code))
+                                    }
+                                }) {
+                                    Text(s.deleteAction, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
                 }
 

@@ -1,6 +1,8 @@
 package cz.klipper.klippercontrol
 
 import androidx.compose.runtime.compositionLocalOf
+import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val label: String) {
@@ -1069,17 +1071,591 @@ private val StringsZH = AppStrings(
     cardConsole = "G-code 控制台"
 )
 
+data class CustomLanguagePack(
+    val code: String,
+    val name: String,
+    val author: String = "",
+    val fileName: String = "$code.json",
+    val strings: Map<String, String> = emptyMap()
+)
+
+fun AppStrings.toJsonMap(extra: Map<String, String> = emptyMap()): LinkedHashMap<String, String> {
+    val map = linkedMapOf(
+        "thisMonthLabel" to thisMonthLabel,
+        "powerLimitWattsLabel" to powerLimitWattsLabel,
+        "powerLimitNotifTitle" to powerLimitNotifTitle,
+        "powerLimitNotifText" to powerLimitNotifText,
+        "autoOffDoneText" to autoOffDoneText,
+        "sortSizeDesc" to sortSizeDesc,
+        "sortSizeAsc" to sortSizeAsc,
+        "sortDateDesc" to sortDateDesc,
+        "filterAll" to filterAll,
+        "filterDownloaded" to filterDownloaded,
+        "selectAll" to selectAll,
+        "deselectAll" to deselectAll,
+        "moveAction" to moveAction,
+        "moveRenameTitle" to moveRenameTitle,
+        "moveMultipleTitle" to moveMultipleTitle,
+        "newPathLabel" to newPathLabel,
+        "targetFolderLabel" to targetFolderLabel,
+        "deletedCountPrefix" to deletedCountPrefix,
+        "movedCountPrefix" to movedCountPrefix,
+        "filesCountLabel" to filesCountLabel,
+        "shellyMqttCalcLabel" to shellyMqttCalcLabel,
+        "quickActionsTitle" to quickActionsTitle,
+        "pidTuningTitle" to pidTuningTitle,
+        "motorsOffAction" to motorsOffAction,
+        "bedLabel" to bedLabel,
+        "pidSaveHint" to pidSaveHint,
+        "autoSwitchLanCfTitle" to autoSwitchLanCfTitle,
+        "autoSwitchLanCfDesc" to autoSwitchLanCfDesc,
+        "uploadToPrinterTitle" to uploadToPrinterTitle,
+        "uploadOnly" to uploadOnly,
+        "cannotReadFile" to cannotReadFile,
+        "uploadedPrefix" to uploadedPrefix,
+        "tabTimelapse" to tabTimelapse,
+        "tabHistory" to tabHistory,
+        "timelapseSaved" to timelapseSaved,
+        "historyPrintsLabel" to historyPrintsLabel,
+        "printHistoryTitle" to printHistoryTitle,
+        "energyEstimateLabel" to energyEstimateLabel,
+        "downloadingTimelapse" to downloadingTimelapse,
+        "downloadingForSave" to downloadingForSave,
+        "playAction" to playAction,
+        "energyPriceTitle" to energyPriceTitle,
+        "pricePerKwhLabel" to pricePerKwhLabel,
+        "avgWattsEstimateLabel" to avgWattsEstimateLabel,
+        "currencyLabel" to currencyLabel,
+        "snapshotIntervalLabel" to snapshotIntervalLabel,
+        "remoteUrlHint" to remoteUrlHint,
+        "useRemoteLabel" to useRemoteLabel,
+        "remoteTokenHint" to remoteTokenHint,
+        "shellyRemoteUrlHint" to shellyRemoteUrlHint,
+        "snapshotLoading" to snapshotLoading,
+        "snapshotOk" to snapshotOk,
+        "snapshotError" to snapshotError,
+        "emptyResponse" to emptyResponse,
+        "invalidJpeg" to invalidJpeg,
+        "otherTempsTitle" to otherTempsTitle,
+        "lightsTitle" to lightsTitle,
+        "fansTitle" to fansTitle,
+        "filamentLabel" to filamentLabel,
+        "motionLimitsTitle" to motionLimitsTitle,
+        "maxVelocityLabel" to maxVelocityLabel,
+        "maxAccelLabel" to maxAccelLabel,
+        "minCruiseRatioLabel" to minCruiseRatioLabel,
+        "accelToDecelLabel" to accelToDecelLabel,
+        "scvLabel" to scvLabel,
+        "pressureAdvanceLabel" to pressureAdvanceLabel,
+        "paSmoothTimeLabel" to paSmoothTimeLabel,
+        "fwRetractionTitle" to fwRetractionTitle,
+        "retractLengthLabel" to retractLengthLabel,
+        "retractSpeedLabel" to retractSpeedLabel,
+        "unretractExtraLabel" to unretractExtraLabel,
+        "unretractSpeedLabel" to unretractSpeedLabel,
+        "fleetTitle" to fleetTitle,
+        "fleetButton" to fleetButton,
+        "backupSectionTitle" to backupSectionTitle,
+        "exportJson" to exportJson,
+        "importJson" to importJson,
+        "backupExportSuccess" to backupExportSuccess,
+        "backupImportSuccess" to backupImportSuccess,
+        "tabConsole" to tabConsole,
+        "consoleTitle" to consoleTitle,
+        "clearConsole" to clearConsole,
+        "noMacrosFound" to noMacrosFound,
+        "autoPowerOffTitle" to autoPowerOffTitle,
+        "autoPowerOffDesc" to autoPowerOffDesc,
+        "layerLabel" to layerLabel,
+        "etaLabel" to etaLabel,
+        "etaFinishAt" to etaFinishAt,
+        "zOffsetLabel" to zOffsetLabel,
+        "speedLabel" to speedLabel,
+        "flowLabel" to flowLabel,
+        "appSectionTitle" to appSectionTitle,
+        "bgServiceTitle" to bgServiceTitle,
+        "bgServiceDesc" to bgServiceDesc,
+        "stopAction" to stopAction,
+        "notifPrintComplete" to notifPrintComplete,
+        "notifPrintPaused" to notifPrintPaused,
+        "notifPrintError" to notifPrintError,
+        "notifProgressSuffix" to notifProgressSuffix,
+        "notifUnknownFile" to notifUnknownFile,
+        "addPrinter" to addPrinter,
+        "newPrinter" to newPrinter,
+        "printerName" to printerName,
+        "optionalSuffix" to optionalSuffix,
+        "powerLabel" to powerLabel,
+        "powerSectionTitle" to powerSectionTitle,
+        "powerNone" to powerNone,
+        "powerShelly" to powerShelly,
+        "powerMqtt" to powerMqtt,
+        "shellyIpHint" to shellyIpHint,
+        "mqttPrefixHint" to mqttPrefixHint,
+        "mqttBrokerTitle" to mqttBrokerTitle,
+        "mqttBrokerIp" to mqttBrokerIp,
+        "mqttPort" to mqttPort,
+        "mqttUser" to mqttUser,
+        "mqttPass" to mqttPass,
+        "saveMqtt" to saveMqtt,
+        "totalEnergyLabel" to totalEnergyLabel,
+        "turnOffAction" to turnOffAction,
+        "printingPowerWarningTitle" to printingPowerWarningTitle,
+        "printingPowerWarningText" to printingPowerWarningText,
+        "tabFiles" to tabFiles,
+        "uploadGcode" to uploadGcode,
+        "uploadConfig" to uploadConfig,
+        "uploadAndPrint" to uploadAndPrint,
+        "searchFile" to searchFile,
+        "startPrintTitle" to startPrintTitle,
+        "printAction" to printAction,
+        "deleteFileTitle" to deleteFileTitle,
+        "deleteFileConfirm" to deleteFileConfirm,
+        "deleteAction" to deleteAction,
+        "saveAndRestart" to saveAndRestart,
+        "saved" to saved,
+        "uploading" to uploading,
+        "errorPrefix" to errorPrefix,
+        "tabPrinter" to tabPrinter,
+        "tabControl" to tabControl,
+        "tabHeads" to tabHeads,
+        "tabFw" to tabFw,
+        "tabSettings" to tabSettings,
+        "online" to online,
+        "offline" to offline,
+        "cameraInactive" to cameraInactive,
+        "stop" to stop,
+        "connectCamera" to connectCamera,
+        "tempChart" to tempChart,
+        "printHeadsHint" to printHeadsHint,
+        "cooldownAll" to cooldownAll,
+        "select" to select,
+        "bedHint" to bedHint,
+        "printLabel" to printLabel,
+        "currentObject" to currentObject,
+        "pause" to pause,
+        "resume" to resume,
+        "cancel" to cancel,
+        "excludeBtn" to excludeBtn,
+        "targetTemp" to targetTemp,
+        "set" to set,
+        "back" to back,
+        "close" to close,
+        "save" to save,
+        "axisMovement" to axisMovement,
+        "homed" to homed,
+        "none" to none,
+        "gcodeAndMacros" to gcodeAndMacros,
+        "gcodeCommand" to gcodeCommand,
+        "send" to send,
+        "filterMacros" to filterMacros,
+        "headsAndFilaments" to headsAndFilaments,
+        "active" to active,
+        "detachHead" to detachHead,
+        "takeHead" to takeHead,
+        "loadFilament" to loadFilament,
+        "unloadFilament" to unloadFilament,
+        "material" to material,
+        "color" to color,
+        "loadTempLabel" to loadTempLabel,
+        "excludeTitle" to excludeTitle,
+        "excludeNoObjects" to excludeNoObjects,
+        "statusActive" to statusActive,
+        "statusPrinting" to statusPrinting,
+        "statusSelected" to statusSelected,
+        "statusExcluded" to statusExcluded,
+        "frontLabel" to frontLabel,
+        "tapPartHint" to tapPartHint,
+        "confirmExcludeTitle" to confirmExcludeTitle,
+        "confirmExcludeMsg" to confirmExcludeMsg,
+        "excludeAction" to excludeAction,
+        "fwSettings" to fwSettings,
+        "remoteScreen" to remoteScreen,
+        "refresh" to refresh,
+        "connectionSettings" to connectionSettings,
+        "status" to status,
+        "printerIp" to printerIp,
+        "moonrakerPort" to moonrakerPort,
+        "webrtcUrl" to webrtcUrl,
+        "saveAndConnect" to saveAndConnect,
+        "saveAndReconnect" to saveAndReconnect,
+        "printerSystem" to printerSystem,
+        "restartKlipper" to restartKlipper,
+        "fwRestart" to fwRestart,
+        "rebootPrinter" to rebootPrinter,
+        "languageLabel" to languageLabel,
+        "dashboardLayoutTitle" to dashboardLayoutTitle,
+        "dashboardLayoutDesc" to dashboardLayoutDesc,
+        "resetDefault" to resetDefault,
+        "cardCamera" to cardCamera,
+        "cardPrintStatus" to cardPrintStatus,
+        "cardHeadsBed" to cardHeadsBed,
+        "cardPower" to cardPower,
+        "cardTempChart" to cardTempChart,
+        "cardTuning" to cardTuning,
+        "cardSensors" to cardSensors,
+        "cardQuickActions" to cardQuickActions,
+        "cardConsole" to cardConsole
+    )
+    extra.forEach { (k, v) -> if (k !in map) map[k] = v }
+    return map
+}
+
+fun applyStringOverrides(base: AppStrings, overrides: Map<String, String>): AppStrings {
+    if (overrides.isEmpty()) return base
+    fun g(key: String, fallback: String): String = overrides[key]?.takeIf { it.isNotEmpty() } ?: fallback
+    return AppStrings(
+        thisMonthLabel = g("thisMonthLabel", base.thisMonthLabel),
+        powerLimitWattsLabel = g("powerLimitWattsLabel", base.powerLimitWattsLabel),
+        powerLimitNotifTitle = g("powerLimitNotifTitle", base.powerLimitNotifTitle),
+        powerLimitNotifText = g("powerLimitNotifText", base.powerLimitNotifText),
+        autoOffDoneText = g("autoOffDoneText", base.autoOffDoneText),
+        sortSizeDesc = g("sortSizeDesc", base.sortSizeDesc),
+        sortSizeAsc = g("sortSizeAsc", base.sortSizeAsc),
+        sortDateDesc = g("sortDateDesc", base.sortDateDesc),
+        filterAll = g("filterAll", base.filterAll),
+        filterDownloaded = g("filterDownloaded", base.filterDownloaded),
+        selectAll = g("selectAll", base.selectAll),
+        deselectAll = g("deselectAll", base.deselectAll),
+        moveAction = g("moveAction", base.moveAction),
+        moveRenameTitle = g("moveRenameTitle", base.moveRenameTitle),
+        moveMultipleTitle = g("moveMultipleTitle", base.moveMultipleTitle),
+        newPathLabel = g("newPathLabel", base.newPathLabel),
+        targetFolderLabel = g("targetFolderLabel", base.targetFolderLabel),
+        deletedCountPrefix = g("deletedCountPrefix", base.deletedCountPrefix),
+        movedCountPrefix = g("movedCountPrefix", base.movedCountPrefix),
+        filesCountLabel = g("filesCountLabel", base.filesCountLabel),
+        shellyMqttCalcLabel = g("shellyMqttCalcLabel", base.shellyMqttCalcLabel),
+        quickActionsTitle = g("quickActionsTitle", base.quickActionsTitle),
+        pidTuningTitle = g("pidTuningTitle", base.pidTuningTitle),
+        motorsOffAction = g("motorsOffAction", base.motorsOffAction),
+        bedLabel = g("bedLabel", base.bedLabel),
+        pidSaveHint = g("pidSaveHint", base.pidSaveHint),
+        autoSwitchLanCfTitle = g("autoSwitchLanCfTitle", base.autoSwitchLanCfTitle),
+        autoSwitchLanCfDesc = g("autoSwitchLanCfDesc", base.autoSwitchLanCfDesc),
+        uploadToPrinterTitle = g("uploadToPrinterTitle", base.uploadToPrinterTitle),
+        uploadOnly = g("uploadOnly", base.uploadOnly),
+        cannotReadFile = g("cannotReadFile", base.cannotReadFile),
+        uploadedPrefix = g("uploadedPrefix", base.uploadedPrefix),
+        tabTimelapse = g("tabTimelapse", base.tabTimelapse),
+        tabHistory = g("tabHistory", base.tabHistory),
+        timelapseSaved = g("timelapseSaved", base.timelapseSaved),
+        historyPrintsLabel = g("historyPrintsLabel", base.historyPrintsLabel),
+        printHistoryTitle = g("printHistoryTitle", base.printHistoryTitle),
+        energyEstimateLabel = g("energyEstimateLabel", base.energyEstimateLabel),
+        downloadingTimelapse = g("downloadingTimelapse", base.downloadingTimelapse),
+        downloadingForSave = g("downloadingForSave", base.downloadingForSave),
+        playAction = g("playAction", base.playAction),
+        energyPriceTitle = g("energyPriceTitle", base.energyPriceTitle),
+        pricePerKwhLabel = g("pricePerKwhLabel", base.pricePerKwhLabel),
+        avgWattsEstimateLabel = g("avgWattsEstimateLabel", base.avgWattsEstimateLabel),
+        currencyLabel = g("currencyLabel", base.currencyLabel),
+        snapshotIntervalLabel = g("snapshotIntervalLabel", base.snapshotIntervalLabel),
+        remoteUrlHint = g("remoteUrlHint", base.remoteUrlHint),
+        useRemoteLabel = g("useRemoteLabel", base.useRemoteLabel),
+        remoteTokenHint = g("remoteTokenHint", base.remoteTokenHint),
+        shellyRemoteUrlHint = g("shellyRemoteUrlHint", base.shellyRemoteUrlHint),
+        snapshotLoading = g("snapshotLoading", base.snapshotLoading),
+        snapshotOk = g("snapshotOk", base.snapshotOk),
+        snapshotError = g("snapshotError", base.snapshotError),
+        emptyResponse = g("emptyResponse", base.emptyResponse),
+        invalidJpeg = g("invalidJpeg", base.invalidJpeg),
+        otherTempsTitle = g("otherTempsTitle", base.otherTempsTitle),
+        lightsTitle = g("lightsTitle", base.lightsTitle),
+        fansTitle = g("fansTitle", base.fansTitle),
+        filamentLabel = g("filamentLabel", base.filamentLabel),
+        motionLimitsTitle = g("motionLimitsTitle", base.motionLimitsTitle),
+        maxVelocityLabel = g("maxVelocityLabel", base.maxVelocityLabel),
+        maxAccelLabel = g("maxAccelLabel", base.maxAccelLabel),
+        minCruiseRatioLabel = g("minCruiseRatioLabel", base.minCruiseRatioLabel),
+        accelToDecelLabel = g("accelToDecelLabel", base.accelToDecelLabel),
+        scvLabel = g("scvLabel", base.scvLabel),
+        pressureAdvanceLabel = g("pressureAdvanceLabel", base.pressureAdvanceLabel),
+        paSmoothTimeLabel = g("paSmoothTimeLabel", base.paSmoothTimeLabel),
+        fwRetractionTitle = g("fwRetractionTitle", base.fwRetractionTitle),
+        retractLengthLabel = g("retractLengthLabel", base.retractLengthLabel),
+        retractSpeedLabel = g("retractSpeedLabel", base.retractSpeedLabel),
+        unretractExtraLabel = g("unretractExtraLabel", base.unretractExtraLabel),
+        unretractSpeedLabel = g("unretractSpeedLabel", base.unretractSpeedLabel),
+        fleetTitle = g("fleetTitle", base.fleetTitle),
+        fleetButton = g("fleetButton", base.fleetButton),
+        backupSectionTitle = g("backupSectionTitle", base.backupSectionTitle),
+        exportJson = g("exportJson", base.exportJson),
+        importJson = g("importJson", base.importJson),
+        backupExportSuccess = g("backupExportSuccess", base.backupExportSuccess),
+        backupImportSuccess = g("backupImportSuccess", base.backupImportSuccess),
+        tabConsole = g("tabConsole", base.tabConsole),
+        consoleTitle = g("consoleTitle", base.consoleTitle),
+        clearConsole = g("clearConsole", base.clearConsole),
+        noMacrosFound = g("noMacrosFound", base.noMacrosFound),
+        autoPowerOffTitle = g("autoPowerOffTitle", base.autoPowerOffTitle),
+        autoPowerOffDesc = g("autoPowerOffDesc", base.autoPowerOffDesc),
+        layerLabel = g("layerLabel", base.layerLabel),
+        etaLabel = g("etaLabel", base.etaLabel),
+        etaFinishAt = g("etaFinishAt", base.etaFinishAt),
+        zOffsetLabel = g("zOffsetLabel", base.zOffsetLabel),
+        speedLabel = g("speedLabel", base.speedLabel),
+        flowLabel = g("flowLabel", base.flowLabel),
+        appSectionTitle = g("appSectionTitle", base.appSectionTitle),
+        bgServiceTitle = g("bgServiceTitle", base.bgServiceTitle),
+        bgServiceDesc = g("bgServiceDesc", base.bgServiceDesc),
+        stopAction = g("stopAction", base.stopAction),
+        notifPrintComplete = g("notifPrintComplete", base.notifPrintComplete),
+        notifPrintPaused = g("notifPrintPaused", base.notifPrintPaused),
+        notifPrintError = g("notifPrintError", base.notifPrintError),
+        notifProgressSuffix = g("notifProgressSuffix", base.notifProgressSuffix),
+        notifUnknownFile = g("notifUnknownFile", base.notifUnknownFile),
+        addPrinter = g("addPrinter", base.addPrinter),
+        newPrinter = g("newPrinter", base.newPrinter),
+        printerName = g("printerName", base.printerName),
+        optionalSuffix = g("optionalSuffix", base.optionalSuffix),
+        powerLabel = g("powerLabel", base.powerLabel),
+        powerSectionTitle = g("powerSectionTitle", base.powerSectionTitle),
+        powerNone = g("powerNone", base.powerNone),
+        powerShelly = g("powerShelly", base.powerShelly),
+        powerMqtt = g("powerMqtt", base.powerMqtt),
+        shellyIpHint = g("shellyIpHint", base.shellyIpHint),
+        mqttPrefixHint = g("mqttPrefixHint", base.mqttPrefixHint),
+        mqttBrokerTitle = g("mqttBrokerTitle", base.mqttBrokerTitle),
+        mqttBrokerIp = g("mqttBrokerIp", base.mqttBrokerIp),
+        mqttPort = g("mqttPort", base.mqttPort),
+        mqttUser = g("mqttUser", base.mqttUser),
+        mqttPass = g("mqttPass", base.mqttPass),
+        saveMqtt = g("saveMqtt", base.saveMqtt),
+        totalEnergyLabel = g("totalEnergyLabel", base.totalEnergyLabel),
+        turnOffAction = g("turnOffAction", base.turnOffAction),
+        printingPowerWarningTitle = g("printingPowerWarningTitle", base.printingPowerWarningTitle),
+        printingPowerWarningText = g("printingPowerWarningText", base.printingPowerWarningText),
+        tabFiles = g("tabFiles", base.tabFiles),
+        uploadGcode = g("uploadGcode", base.uploadGcode),
+        uploadConfig = g("uploadConfig", base.uploadConfig),
+        uploadAndPrint = g("uploadAndPrint", base.uploadAndPrint),
+        searchFile = g("searchFile", base.searchFile),
+        startPrintTitle = g("startPrintTitle", base.startPrintTitle),
+        printAction = g("printAction", base.printAction),
+        deleteFileTitle = g("deleteFileTitle", base.deleteFileTitle),
+        deleteFileConfirm = g("deleteFileConfirm", base.deleteFileConfirm),
+        deleteAction = g("deleteAction", base.deleteAction),
+        saveAndRestart = g("saveAndRestart", base.saveAndRestart),
+        saved = g("saved", base.saved),
+        uploading = g("uploading", base.uploading),
+        errorPrefix = g("errorPrefix", base.errorPrefix),
+        tabPrinter = g("tabPrinter", base.tabPrinter),
+        tabControl = g("tabControl", base.tabControl),
+        tabHeads = g("tabHeads", base.tabHeads),
+        tabFw = g("tabFw", base.tabFw),
+        tabSettings = g("tabSettings", base.tabSettings),
+        online = g("online", base.online),
+        offline = g("offline", base.offline),
+        cameraInactive = g("cameraInactive", base.cameraInactive),
+        stop = g("stop", base.stop),
+        connectCamera = g("connectCamera", base.connectCamera),
+        tempChart = g("tempChart", base.tempChart),
+        printHeadsHint = g("printHeadsHint", base.printHeadsHint),
+        cooldownAll = g("cooldownAll", base.cooldownAll),
+        select = g("select", base.select),
+        bedHint = g("bedHint", base.bedHint),
+        printLabel = g("printLabel", base.printLabel),
+        currentObject = g("currentObject", base.currentObject),
+        pause = g("pause", base.pause),
+        resume = g("resume", base.resume),
+        cancel = g("cancel", base.cancel),
+        excludeBtn = g("excludeBtn", base.excludeBtn),
+        targetTemp = g("targetTemp", base.targetTemp),
+        set = g("set", base.set),
+        back = g("back", base.back),
+        close = g("close", base.close),
+        save = g("save", base.save),
+        axisMovement = g("axisMovement", base.axisMovement),
+        homed = g("homed", base.homed),
+        none = g("none", base.none),
+        gcodeAndMacros = g("gcodeAndMacros", base.gcodeAndMacros),
+        gcodeCommand = g("gcodeCommand", base.gcodeCommand),
+        send = g("send", base.send),
+        filterMacros = g("filterMacros", base.filterMacros),
+        headsAndFilaments = g("headsAndFilaments", base.headsAndFilaments),
+        active = g("active", base.active),
+        detachHead = g("detachHead", base.detachHead),
+        takeHead = g("takeHead", base.takeHead),
+        loadFilament = g("loadFilament", base.loadFilament),
+        unloadFilament = g("unloadFilament", base.unloadFilament),
+        material = g("material", base.material),
+        color = g("color", base.color),
+        loadTempLabel = g("loadTempLabel", base.loadTempLabel),
+        excludeTitle = g("excludeTitle", base.excludeTitle),
+        excludeNoObjects = g("excludeNoObjects", base.excludeNoObjects),
+        statusActive = g("statusActive", base.statusActive),
+        statusPrinting = g("statusPrinting", base.statusPrinting),
+        statusSelected = g("statusSelected", base.statusSelected),
+        statusExcluded = g("statusExcluded", base.statusExcluded),
+        frontLabel = g("frontLabel", base.frontLabel),
+        tapPartHint = g("tapPartHint", base.tapPartHint),
+        confirmExcludeTitle = g("confirmExcludeTitle", base.confirmExcludeTitle),
+        confirmExcludeMsg = g("confirmExcludeMsg", base.confirmExcludeMsg),
+        excludeAction = g("excludeAction", base.excludeAction),
+        fwSettings = g("fwSettings", base.fwSettings),
+        remoteScreen = g("remoteScreen", base.remoteScreen),
+        refresh = g("refresh", base.refresh),
+        connectionSettings = g("connectionSettings", base.connectionSettings),
+        status = g("status", base.status),
+        printerIp = g("printerIp", base.printerIp),
+        moonrakerPort = g("moonrakerPort", base.moonrakerPort),
+        webrtcUrl = g("webrtcUrl", base.webrtcUrl),
+        saveAndConnect = g("saveAndConnect", base.saveAndConnect),
+        saveAndReconnect = g("saveAndReconnect", base.saveAndReconnect),
+        printerSystem = g("printerSystem", base.printerSystem),
+        restartKlipper = g("restartKlipper", base.restartKlipper),
+        fwRestart = g("fwRestart", base.fwRestart),
+        rebootPrinter = g("rebootPrinter", base.rebootPrinter),
+        languageLabel = g("languageLabel", base.languageLabel),
+        dashboardLayoutTitle = g("dashboardLayoutTitle", base.dashboardLayoutTitle),
+        dashboardLayoutDesc = g("dashboardLayoutDesc", base.dashboardLayoutDesc),
+        resetDefault = g("resetDefault", base.resetDefault),
+        cardCamera = g("cardCamera", base.cardCamera),
+        cardPrintStatus = g("cardPrintStatus", base.cardPrintStatus),
+        cardHeadsBed = g("cardHeadsBed", base.cardHeadsBed),
+        cardPower = g("cardPower", base.cardPower),
+        cardTempChart = g("cardTempChart", base.cardTempChart),
+        cardTuning = g("cardTuning", base.cardTuning),
+        cardSensors = g("cardSensors", base.cardSensors),
+        cardQuickActions = g("cardQuickActions", base.cardQuickActions),
+        cardConsole = g("cardConsole", base.cardConsole)
+    )
+}
+
+object LanguagePackHelper {
+    private fun sanitizeCode(raw: String): String =
+        raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "").take(24)
+
+    fun parsePack(rawJson: String, fileNameHint: String = ""): Result<CustomLanguagePack> = runCatching {
+        val root = JSONObject(rawJson)
+        val meta = root.optJSONObject("_meta")
+        val stringsObj = root.optJSONObject("strings") ?: root
+
+        val stem = fileNameHint.substringAfterLast('/').substringAfterLast('\\')
+            .substringBeforeLast('.').trim()
+        val rawCode = meta?.optString("code", "")?.takeIf { it.isNotBlank() }
+            ?: root.optString("code", "").takeIf { it.isNotBlank() && root.has("strings") }
+            ?: stem
+        val code = sanitizeCode(rawCode).ifBlank { "custom" }
+        require(code != "auto") { "Code cannot be 'auto'" }
+
+        val name = (meta?.optString("name", "")?.takeIf { it.isNotBlank() }
+            ?: root.optString("name", "").takeIf { it.isNotBlank() && root.has("strings") }
+            ?: code.uppercase()).trim()
+        val author = (meta?.optString("author", "") ?: "").trim()
+
+        val map = linkedMapOf<String, String>()
+        val keys = stringsObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k == "_meta" || (stringsObj === root && (k == "code" || k == "name" || k == "author"))) continue
+            val v = stringsObj.opt(k)
+            if (v is String) map[k] = v
+        }
+        require(map.isNotEmpty()) { "Language file contains no strings" }
+
+        CustomLanguagePack(
+            code = code,
+            name = name,
+            author = author,
+            fileName = "$code.json",
+            strings = map
+        )
+    }
+
+    fun listPacksFromDir(dir: File): List<CustomLanguagePack> {
+        if (!dir.exists()) return emptyList()
+        val files = dir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?.sortedBy { it.name.lowercase() }
+            ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching { parsePack(file.readText(Charsets.UTF_8), file.nameWithoutExtension).getOrThrow() }.getOrNull()
+        }
+    }
+
+    fun savePackToDir(dir: File, rawJson: String, fileNameHint: String = ""): Result<CustomLanguagePack> = runCatching {
+        if (!dir.exists()) dir.mkdirs()
+        val pack = parsePack(rawJson, fileNameHint).getOrThrow()
+        val out = JSONObject().apply {
+            put("_meta", JSONObject().apply {
+                put("code", pack.code)
+                put("name", pack.name)
+                if (pack.author.isNotBlank()) put("author", pack.author)
+            })
+            put("strings", JSONObject().apply {
+                pack.strings.forEach { (k, v) -> put(k, v) }
+            })
+        }
+        File(dir, pack.fileName).writeText(out.toString(2), Charsets.UTF_8)
+        pack
+    }
+
+    fun deletePackFromDir(dir: File, code: String): Boolean {
+        val safe = sanitizeCode(code)
+        if (safe.isBlank()) return false
+        val target = File(dir, "$safe.json")
+        return target.exists() && target.delete()
+    }
+
+    fun buildTemplateJson(
+        baseCode: String,
+        customPacks: List<CustomLanguagePack>,
+        extraDefaults: Map<String, String> = emptyMap()
+    ): String {
+        val (resolvedStrings, resolvedExtra) = resolveStringsWithPacks(baseCode, customPacks)
+        val mergedExtra = LinkedHashMap<String, String>().apply {
+            putAll(extraDefaults)
+            putAll(resolvedExtra)
+        }
+        val effectiveCode = baseCode.trim().lowercase().let { if (it == "auto" || it.isBlank()) "en" else it }
+        val customPack = customPacks.firstOrNull { it.code.equals(effectiveCode, ignoreCase = true) }
+        val metaCode = if (effectiveCode == "en") "custom" else effectiveCode
+        val metaName = customPack?.name ?: if (effectiveCode == "en") "Custom Language" else effectiveCode.uppercase()
+        val map = resolvedStrings.toJsonMap(mergedExtra)
+        return JSONObject().apply {
+            put("_meta", JSONObject().apply {
+                put("code", metaCode)
+                put("name", metaName)
+                put("author", customPack?.author ?: "")
+            })
+            put("strings", JSONObject().apply {
+                map.forEach { (k, v) -> put(k, v) }
+            })
+        }.toString(2)
+    }
+}
+
+private fun builtInStringsForCode(code: String): AppStrings = when (code) {
+    "cs", "sk" -> StringsCS
+    "de" -> StringsDE
+    "pl" -> StringsPL
+    "es" -> StringsES
+    "fr" -> StringsFR
+    "zh" -> StringsZH
+    else -> StringsEN
+}
+
 fun resolveStrings(lang: AppLanguage): AppStrings {
     val code = if (lang == AppLanguage.AUTO) Locale.getDefault().language.lowercase() else lang.code
-    return when (code) {
-        "cs", "sk" -> StringsCS
-        "de" -> StringsDE
-        "pl" -> StringsPL
-        "es" -> StringsES
-        "fr" -> StringsFR
-        "zh" -> StringsZH
-        else -> StringsEN
+    return builtInStringsForCode(code)
+}
+
+fun resolveStringsWithPacks(
+    langCode: String,
+    customPacks: List<CustomLanguagePack> = emptyList()
+): Pair<AppStrings, Map<String, String>> {
+    val effective = langCode.trim().lowercase().let {
+        if (it.isBlank() || it == AppLanguage.AUTO.code) Locale.getDefault().language.lowercase() else it
+    }
+    val base = builtInStringsForCode(effective)
+    val pack = customPacks.firstOrNull { it.code.equals(effective, ignoreCase = true) }
+    return if (pack != null) {
+        applyStringOverrides(base, pack.strings) to pack.strings
+    } else {
+        base to emptyMap()
     }
 }
 
 val LocalStrings = compositionLocalOf { StringsEN }
+val LocalExtraStrings = compositionLocalOf<Map<String, String>> { emptyMap() }

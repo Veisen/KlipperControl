@@ -164,7 +164,18 @@ window.KLIPPER_I18N = {
     metadataFilament: "Filament",
     metadataTemps: "Teploty",
     metadataType: "Materiál",
-    metadataSlicer: "Slicer"
+    metadataSlicer: "Slicer",
+    externalLanguagesTitle: "Externí jazyky (JSON)",
+    externalLanguagesDesc: "Nahrajte vlastní překladový .json soubor nebo si stáhněte šablonu ke úpravě.",
+    downloadTemplateJson: "Stáhnout šablonu (en.json)",
+    downloadCurrentLangJson: "Exportovat aktuální jazyk",
+    uploadLanguageJson: "Nahrát jazyk (.json)",
+    noCustomLanguages: "Zatím nejsou nahrané žádné vlastní jazyky.",
+    languagePackSaved: "Jazykový balíček uložen",
+    languagePackDeleted: "Jazykový balíček smazán",
+    languageKeysCount: "klíčů",
+    activateLabel: "Aktivovat",
+    activeLabel: "Aktivní"
   },
   en: {
     tabPrinter: "Printer",
@@ -330,7 +341,18 @@ window.KLIPPER_I18N = {
     metadataFilament: "Filament",
     metadataTemps: "Temps",
     metadataType: "Material",
-    metadataSlicer: "Slicer"
+    metadataSlicer: "Slicer",
+    externalLanguagesTitle: "External Languages (JSON)",
+    externalLanguagesDesc: "Upload a custom .json translation file or download a base template to translate.",
+    downloadTemplateJson: "Download template (en.json)",
+    downloadCurrentLangJson: "Export current language",
+    uploadLanguageJson: "Upload language (.json)",
+    noCustomLanguages: "No custom language files uploaded yet.",
+    languagePackSaved: "Language pack saved",
+    languagePackDeleted: "Language pack deleted",
+    languageKeysCount: "keys",
+    activateLabel: "Activate",
+    activeLabel: "Active"
   },
   de: {
     tabPrinter: "Drucker",
@@ -536,10 +558,38 @@ window.KLIPPER_I18N = {
   }
 };
 
+window.KLIPPER_CUSTOM_I18N = {};
+
+window.setCustomLanguagePacks = function(packs) {
+  const map = {};
+  (packs || []).forEach(p => {
+    if (p && p.code && p.strings) {
+      map[String(p.code).toLowerCase()] = p;
+    }
+  });
+  window.KLIPPER_CUSTOM_I18N = map;
+};
+
 window.resolveWebStrings = function(langCode) {
   let code = (langCode || 'auto').toLowerCase();
   if (code === 'auto') {
     code = (navigator.language || 'en').slice(0, 2).toLowerCase();
   }
-  return Object.assign({}, window.KLIPPER_I18N.en, window.KLIPPER_I18N[code] || {});
+  const customStrings = (window.KLIPPER_CUSTOM_I18N[code] && window.KLIPPER_CUSTOM_I18N[code].strings) || {};
+  return Object.assign({}, window.KLIPPER_I18N.en, window.KLIPPER_I18N[code] || {}, customStrings);
+};
+
+window.buildWebLanguageTemplateJson = function(baseLangCode) {
+  const strings = window.resolveWebStrings(baseLangCode || 'en');
+  const code = (baseLangCode && baseLangCode !== 'auto') ? baseLangCode : 'custom';
+  const customPack = window.KLIPPER_CUSTOM_I18N[code];
+  const payload = {
+    _meta: {
+      code: code === 'en' ? 'custom' : code,
+      name: customPack?.name || (code === 'en' ? 'Custom Language' : code.toUpperCase()),
+      author: customPack?.author || ''
+    },
+    strings
+  };
+  return JSON.stringify(payload, null, 2);
 };

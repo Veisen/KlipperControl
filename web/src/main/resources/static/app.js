@@ -135,6 +135,7 @@
   const appState = {
     tab: 'printer',
     config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, mqtt: {}, dashboardCards: defaultDashboardCards() },
+    customLanguages: [],
     activeProfile: null,
     printer: {
       connected: false,
@@ -311,6 +312,10 @@
     if (data.config) {
       appState.config = data.config;
       appState.config.dashboardCards = normalizeDashboardCards(data.config.dashboardCards);
+    }
+    if (Array.isArray(data.customLanguages)) {
+      appState.customLanguages = data.customLanguages;
+      if (window.setCustomLanguagePacks) window.setCustomLanguagePacks(data.customLanguages);
     }
     appState.activeProfile = data.activeProfile || null;
     if (data.printer) appState.printer = data.printer;
@@ -3281,11 +3286,25 @@
           <form id="frmGlobalSettings" class="card col-stack">
             <h3 class="card-title">Globální nastavení & Energie</h3>
             <div class="row">
-              <div class="field"><label>Jazyk</label>
+              <div class="field"><label>${esc(s.languageLabel || 'Jazyk')}</label>
                 <select class="select" id="stLang">
-                  ${[['auto', 'Auto'], ['cs', 'Čeština'], ['en', 'English'], ['de', 'Deutsch'], ['pl', 'Polski'], ['es', 'Español'], ['fr', 'Français'], ['zh', '中文']].map(([c, l]) =>
-                    `<option value="${c}" ${cfg.language === c ? 'selected' : ''}>${l}</option>`
-                  ).join('')}
+                  ${(() => {
+                    const builtin = [['auto', 'Auto'], ['cs', 'Čeština'], ['en', 'English'], ['de', 'Deutsch'], ['pl', 'Polski'], ['es', 'Español'], ['fr', 'Français'], ['zh', '中文']];
+                    const customMap = new Map((appState.customLanguages || []).map(p => [String(p.code || '').toLowerCase(), p]));
+                    const opts = builtin.map(([c, l]) => {
+                      const ov = customMap.get(c);
+                      const label = ov ? `${l} (+ JSON)` : l;
+                      return `<option value="${esc(c)}" ${cfg.language === c ? 'selected' : ''}>${esc(label)}</option>`;
+                    });
+                    const builtinCodes = new Set(builtin.map(([c]) => c));
+                    (appState.customLanguages || []).forEach(p => {
+                      const c = String(p.code || '').toLowerCase();
+                      if (c && !builtinCodes.has(c)) {
+                        opts.push(`<option value="${esc(c)}" ${cfg.language === c ? 'selected' : ''}>${esc(p.name || c)} [${esc(c)}.json]</option>`);
+                      }
+                    });
+                    return opts.join('');
+                  })()}
                 </select>
               </div>
               <div class="field"><label>Snapshot interval (ms)</label><input class="input" type="number" id="stSnapMs" min="250" max="10000" value="${cfg.snapshotIntervalMs || 600}"/></div>
@@ -3344,6 +3363,41 @@
                 }).join('');
               })()}
             </div>
+          </div>
+
+          <div class="card col-stack">
+            <div>
+              <h3 class="card-title">${esc(s.externalLanguagesTitle || 'Externí jazyky (JSON)')}</h3>
+              <div class="subtext">${esc(s.externalLanguagesDesc || 'Nahrajte vlastní překladový .json soubor nebo si stáhněte šablonu ke úpravě.')}</div>
+            </div>
+            <div class="row" style="flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="btnDownloadLangTemplate">${esc(s.downloadTemplateJson || 'Stáhnout šablonu (en.json)')}</button>
+              <button type="button" class="btn btn-sm" id="btnDownloadCurrentLang">${esc(s.downloadCurrentLangJson || 'Exportovat aktuální jazyk')}</button>
+              <label class="btn btn-sm btn-tonal" style="cursor:pointer">
+                ${esc(s.uploadLanguageJson || 'Nahrát jazyk (.json)')}
+                <input type="file" id="inpUploadLangJson" accept=".json,application/json" class="hidden"/>
+              </label>
+            </div>
+            ${(appState.customLanguages || []).length === 0
+              ? `<div class="subtext">${esc(s.noCustomLanguages || 'Zatím nejsou nahrané žádné vlastní jazyky.')}</div>`
+              : `<div class="col-stack">
+                  ${(appState.customLanguages || []).map(p => {
+                    const isAct = cfg.language === p.code;
+                    return `
+                      <div class="file-row">
+                        <div class="file-meta">
+                          <div class="file-name">${esc(p.name || p.code)} <span class="badge">${esc(p.fileName || `${p.code}.json`)}</span></div>
+                          <div class="file-sub">${Number(p.keysCount || 0)} ${esc(s.languageKeysCount || 'klíčů')}${p.author ? ` • ${esc(p.author)}` : ''}</div>
+                        </div>
+                        <div class="row" style="gap:6px">
+                          <button type="button" class="btn btn-sm ${isAct ? 'btn-primary' : ''}" data-activate-lang="${esc(p.code)}">${isAct ? esc(s.activeLabel || 'Aktivní') : esc(s.activateLabel || 'Aktivovat')}</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-del-lang="${esc(p.code)}">✕</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>`
+            }
           </div>
 
           <div class="card col-stack">
@@ -3488,6 +3542,70 @@
           c.id === id ? { ...c, enabled: chk.checked } : c
         );
         saveDashCards(next);
+      };
+    });
+
+    document.getElementById('btnDownloadLangTemplate').onclick = () => {
+      const jsonStr = window.buildWebLanguageTemplateJson('en');
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'klippercontrol-web-lang-en.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    document.getElementById('btnDownloadCurrentLang').onclick = () => {
+      const lang = appState.config.language || 'en';
+      const jsonStr = window.buildWebLanguageTemplateJson(lang);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `klippercontrol-web-lang-${lang === 'auto' ? 'current' : lang}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    document.getElementById('inpUploadLangJson').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const res = await apiJson('/api/languages/upload', {
+          method: 'POST',
+          body: JSON.stringify({ fileName: f.name, content: text, activate: true })
+        });
+        applyBootstrap(res);
+        toast(S().languagePackSaved || 'Jazykový balíček uložen', f.name, 'success');
+        renderChrome();
+        renderSettingsTab();
+      } catch (err) {
+        toast('Chyba jazykového souboru', err.message, 'error');
+      }
+      e.target.value = '';
+    };
+
+    document.querySelectorAll('[data-activate-lang]').forEach(btn => {
+      btn.onclick = async () => {
+        const code = btn.dataset.activateLang;
+        const res = await apiJson('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({ language: code })
+        });
+        applyBootstrap(res);
+        renderChrome();
+        renderSettingsTab();
+      };
+    });
+
+    document.querySelectorAll('[data-del-lang]').forEach(btn => {
+      btn.onclick = async () => {
+        const code = btn.dataset.delLang;
+        const res = await apiJson(`/api/languages/${encodeURIComponent(code)}`, { method: 'DELETE' });
+        applyBootstrap(res);
+        toast(S().languagePackDeleted || 'Jazykový balíček smazán', code, 'info');
+        renderChrome();
+        renderSettingsTab();
       };
     });
 

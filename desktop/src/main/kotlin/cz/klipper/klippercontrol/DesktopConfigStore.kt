@@ -153,11 +153,14 @@ data class DesktopConfig(
     val profiles: List<PrinterProfile> = emptyList(),
     val activeProfileId: String = "",
     val mqttConfig: MqttConfig = MqttConfig(),
-    val language: AppLanguage = AppLanguage.AUTO,
+    val languageCode: String = "auto",
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
     val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards()
-)
+) {
+    val language: AppLanguage
+        get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
+}
 
 object DesktopDataPaths {
     fun dataDir(): File {
@@ -170,6 +173,22 @@ object DesktopDataPaths {
         if (!baseDir.exists()) baseDir.mkdirs()
         return baseDir
     }
+}
+
+object DesktopLanguageStore {
+    fun languagesDir(): File {
+        val dir = File(DesktopDataPaths.dataDir(), "languages")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun listPacks(): List<CustomLanguagePack> = LanguagePackHelper.listPacksFromDir(languagesDir())
+
+    fun savePack(rawJson: String, fileNameHint: String = ""): Result<CustomLanguagePack> =
+        LanguagePackHelper.savePackToDir(languagesDir(), rawJson, fileNameHint)
+
+    fun deletePack(code: String): Boolean =
+        LanguagePackHelper.deletePackFromDir(languagesDir(), code)
 }
 
 object DesktopFilamentStore {
@@ -314,7 +333,7 @@ object DesktopConfigStore {
                 put("user", cfg.mqttConfig.user)
                 put("pass", cfg.mqttConfig.pass)
             })
-            put("lang", cfg.language.code)
+            put("lang", cfg.languageCode)
             put("snapshot_interval_ms", cfg.snapshotIntervalMs)
             put("auto_switch_lan_cf", cfg.autoSwitchLanCf)
             put("filaments", filamentsArr)
@@ -367,7 +386,7 @@ object DesktopConfigStore {
             user = m?.optString("user", "") ?: "",
             pass = m?.optString("pass", "") ?: ""
         )
-        val lang = AppLanguage.entries.firstOrNull { it.code == root.optString("lang", "auto") } ?: AppLanguage.AUTO
+        val langCode = root.optString("lang", "auto").trim().ifBlank { "auto" }.lowercase()
         val snapMs = root.optLong("snapshot_interval_ms", 600L).coerceIn(250L, 10000L)
         val autoLanCf = if (root.has("auto_switch_lan_cf")) root.optBoolean("auto_switch_lan_cf", true) else true
 
@@ -433,7 +452,7 @@ object DesktopConfigStore {
             profiles = profiles,
             activeProfileId = activeId,
             mqttConfig = mqtt,
-            language = lang,
+            languageCode = langCode,
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
             dashboardCards = dashboardCards

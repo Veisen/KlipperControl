@@ -313,7 +313,7 @@ class KlipperWebBackend {
         return JSONObject().apply {
             put("config", JSONObject().apply {
                 put("activeProfileId", cfg.activeProfileId)
-                put("language", cfg.language.code)
+                put("language", cfg.languageCode)
                 put("snapshotIntervalMs", cfg.snapshotIntervalMs)
                 put("autoSwitchLanCf", cfg.autoSwitchLanCf)
                 put("mqtt", JSONObject().apply {
@@ -327,6 +327,7 @@ class KlipperWebBackend {
                 })
                 put("dashboardCards", WebConfigStore.dashboardCardsToJsonArray(cfg.dashboardCards))
             })
+            put("customLanguages", WebLanguageStore.toJsonArray())
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
             put("printer", moonraker.state.value.toJsonObject())
             put("power", powerController.state.value.toJsonObject())
@@ -680,8 +681,8 @@ fun main(args: Array<String>) {
                         )
                     }
                     if (o.has("language")) {
-                        val lang = AppLanguage.entries.firstOrNull { it.code == o.optString("language") } ?: AppLanguage.AUTO
-                        cfg = cfg.copy(language = lang)
+                        val langCode = o.optString("language", "auto").trim().ifBlank { "auto" }.lowercase()
+                        cfg = cfg.copy(languageCode = langCode)
                     }
                     if (o.has("snapshotIntervalMs")) {
                         cfg = cfg.copy(snapshotIntervalMs = o.optLong("snapshotIntervalMs", cfg.snapshotIntervalMs).coerceIn(250L, 10000L))
@@ -705,6 +706,51 @@ fun main(args: Array<String>) {
                     }
 
                     backend.updateConfig(cfg)
+                    call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/languages") {
+                    call.respondJson(JSONObject().put("languages", WebLanguageStore.toJsonArray()))
+                }
+
+                post("/languages/upload") {
+                    val rawText = call.receiveText()
+                    val parsedBody = runCatching { JSONObject(rawText) }.getOrNull()
+                    if (parsedBody == null) {
+                        call.respondJson(JSONObject().put("error", "Neplatný JSON"), HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val contentJson = if (parsedBody.has("content")) parsedBody.optString("content", "") else rawText
+                    val fileNameHint = parsedBody.optString("fileName", "")
+                    val codeOverride = parsedBody.optString("code", "")
+                    val nameOverride = parsedBody.optString("name", "")
+                    val activate = parsedBody.optBoolean("activate", false)
+                    WebLanguageStore.savePack(
+                        rawJson = contentJson,
+                        fileNameHint = fileNameHint,
+                        codeOverride = codeOverride,
+                        nameOverride = nameOverride
+                    ).onSuccess { pack ->
+                        if (activate) {
+                            backend.updateConfig(backend.config.copy(languageCode = pack.code))
+                        }
+                        call.respondJson(backend.buildBootstrapJson().apply {
+                            put("savedLanguageCode", pack.code)
+                        })
+                    }.onFailure { err ->
+                        call.respondJson(
+                            JSONObject().put("error", err.message ?: "Neplatný jazykový soubor"),
+                            HttpStatusCode.BadRequest
+                        )
+                    }
+                }
+
+                delete("/languages/{code}") {
+                    val code = call.parameters["code"].orEmpty()
+                    WebLanguageStore.deletePack(code)
+                    if (backend.config.languageCode.equals(code, ignoreCase = true)) {
+                        backend.updateConfig(backend.config.copy(languageCode = "auto"))
+                    }
                     call.respondJson(backend.buildBootstrapJson())
                 }
 

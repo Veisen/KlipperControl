@@ -325,10 +325,10 @@ fun U1ControlApp(
     }
     val activeProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 
-    var selectedLang by remember {
-        val saved = prefs.getString("lang", AppLanguage.AUTO.code)
-        mutableStateOf(AppLanguage.entries.firstOrNull { it.code == saved } ?: AppLanguage.AUTO)
+    var selectedLangCode by remember {
+        mutableStateOf(prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code)
     }
+    var customLanguagePacks by remember { mutableStateOf(AppLanguageStore.listPacks(context)) }
 
     var dashboardCards by remember {
         mutableStateOf(SettingsBackup.loadDashboardCards(context))
@@ -439,7 +439,7 @@ fun U1ControlApp(
     var lastPrintState by remember { mutableStateOf(state.printState) }
     LaunchedEffect(state.printState, state.printMessage) {
         if (!runInBackground && state.printState != lastPrintState) {
-            val strings = resolveStrings(selectedLang)
+            val strings = resolveStringsWithPacks(selectedLangCode, customLanguagePacks).first
             val file = state.filename.ifBlank { strings.notifUnknownFile }
             val pct = "${(state.progress * 100).toInt()}% ${strings.notifProgressSuffix}"
             val reason = state.printMessage.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
@@ -476,7 +476,14 @@ fun U1ControlApp(
         }
     }
 
-    CompositionLocalProvider(LocalStrings provides resolveStrings(selectedLang)) {
+    val (resolvedStrings, extraStrings) = remember(selectedLangCode, customLanguagePacks) {
+        resolveStringsWithPacks(selectedLangCode, customLanguagePacks)
+    }
+
+    CompositionLocalProvider(
+        LocalStrings provides resolvedStrings,
+        LocalExtraStrings provides extraStrings
+    ) {
         val s = LocalStrings.current
 
         val navItems = buildList {
@@ -539,7 +546,8 @@ fun U1ControlApp(
                     profiles = profiles,
                     activeProfile = activeProfile,
                     mqttConfig = mqttConfig,
-                    selectedLang = selectedLang,
+                    selectedLangCode = selectedLangCode,
+                    customLanguagePacks = customLanguagePacks,
                     runInBackground = runInBackground,
                     autoSwitchLanCf = autoSwitchLanCf,
                     onToggleAutoSwitchLanCf = { enabled ->
@@ -556,10 +564,13 @@ fun U1ControlApp(
                     statusText = state.statusText,
                     moonraker = moonraker,
                     isWide = isWide,
-                    onLanguageChange = { newLang ->
-                        selectedLang = newLang
-                        prefs.edit { putString("lang", newLang.code) }
+                    onLanguageCodeChange = { newCode ->
+                        selectedLangCode = newCode
+                        prefs.edit { putString("lang", newCode) }
                         cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
+                    },
+                    onReloadLanguagePacks = {
+                        customLanguagePacks = AppLanguageStore.listPacks(context)
                     },
                     snapshotIntervalMs = snapshotIntervalMs,
                     onSnapshotIntervalChange = { ms ->
@@ -611,7 +622,7 @@ fun U1ControlApp(
                         profiles = backup.profiles
                         activeProfileId = backup.activeProfileId
                         mqttConfig = backup.mqttConfig
-                        selectedLang = backup.language
+                        selectedLangCode = backup.languageCode
                         backup.runInBackground?.let { runInBackground = it }
                         backup.snapshotIntervalMs?.let { snapshotIntervalMs = it }
                         backup.autoSwitchLanCf?.let { autoSwitchLanCf = it }
@@ -624,7 +635,7 @@ fun U1ControlApp(
                         saveProfiles(context, backup.profiles, backup.activeProfileId)
                         saveMqttConfig(context, backup.mqttConfig)
                         prefs.edit {
-                            putString("lang", backup.language.code)
+                            putString("lang", backup.languageCode)
                             backup.runInBackground?.let { putBoolean("run_in_background", it) }
                             backup.snapshotIntervalMs?.let { putLong("snapshot_interval_ms", it) }
                             backup.autoSwitchLanCf?.let { putBoolean("auto_switch_lan_cf", it) }
@@ -2328,7 +2339,8 @@ fun SettingsTab(
     profiles: List<PrinterProfile>,
     activeProfile: PrinterProfile?,
     mqttConfig: MqttConfig,
-    selectedLang: AppLanguage,
+    selectedLangCode: String,
+    customLanguagePacks: List<CustomLanguagePack>,
     runInBackground: Boolean,
     autoSwitchLanCf: Boolean,
     onToggleAutoSwitchLanCf: (Boolean) -> Unit,
@@ -2340,7 +2352,8 @@ fun SettingsTab(
     statusText: String,
     moonraker: MoonrakerClient,
     isWide: Boolean,
-    onLanguageChange: (AppLanguage) -> Unit,
+    onLanguageCodeChange: (String) -> Unit,
+    onReloadLanguagePacks: () -> Unit,
     onToggleBackground: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
     onSaveProfile: (PrinterProfile) -> Unit,
@@ -2351,8 +2364,9 @@ fun SettingsTab(
     val s = LocalStrings.current
     val context = LocalContext.current
     var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
+    val selectedLang = AppLanguage.entries.firstOrNull { it.code == selectedLangCode } ?: AppLanguage.AUTO
 
-    var energySettings by remember(selectedLang) {
+    var energySettings by remember(selectedLangCode) {
         mutableStateOf(PrintEnergyTracker.loadSettings(context))
     }
     var showEnergyDialog by remember { mutableStateOf(false) }
@@ -2373,12 +2387,55 @@ fun SettingsTab(
                     runInBackground = runInBackground,
                     snapshotIntervalMs = snapshotIntervalMs,
                     autoSwitchLanCf = autoSwitchLanCf,
-                    dashboardCards = dashboardCards
+                    dashboardCards = dashboardCards,
+                    languageCode = selectedLangCode
                 )
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, s.backupExportSuccess, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val exportLangTemplateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = LanguagePackHelper.buildTemplateJson(
+                    baseCode = "en",
+                    customPacks = customLanguagePacks,
+                    extraDefaults = printerToolsDefaultStringsMap(isCzech = false)
+                )
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, s.backupExportSuccess, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importLangPackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Prázdný soubor")
+                AppLanguageStore.savePack(context, text, uri.lastPathSegment ?: "custom")
+                    .onSuccess { pack ->
+                        onReloadLanguagePacks()
+                        onLanguageCodeChange(pack.code)
+                        Toast.makeText(context, "${pack.name} (${pack.fileName})", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "${s.errorPrefix}: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             } catch (e: Exception) {
                 Toast.makeText(context, "${s.errorPrefix}: ${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -2743,14 +2800,76 @@ fun SettingsTab(
                 AppLanguage.entries.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         row.forEach { lang ->
+                            val hasOverride = customLanguagePacks.any { it.code.equals(lang.code, ignoreCase = true) }
+                            val label = if (hasOverride) "${lang.label} (+JSON)" else lang.label
                             FilterChip(
-                                selected = selectedLang == lang,
-                                onClick = { onLanguageChange(lang) },
-                                label = { Text(lang.label, maxLines = 1) },
+                                selected = selectedLangCode.equals(lang.code, ignoreCase = true),
+                                onClick = { onLanguageCodeChange(lang.code) },
+                                label = { Text(label, maxLines = 1) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+
+                val builtInLangCodes = remember { AppLanguage.entries.map { it.code.lowercase() }.toSet() }
+                val extraLangPacks = customLanguagePacks.filter { it.code.lowercase() !in builtInLangCodes }
+                if (extraLangPacks.isNotEmpty()) {
+                    extraLangPacks.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            row.forEach { pack ->
+                                FilterChip(
+                                    selected = selectedLangCode.equals(pack.code, ignoreCase = true),
+                                    onClick = { onLanguageCodeChange(pack.code) },
+                                    label = { Text("${pack.name} (${pack.code}.json)", maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(2 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { exportLangTemplateLauncher.launch("klippercontrol-lang-en.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (s.tabPrinter == "Tiskárna") "Šablona JSON" else "JSON Template")
+                    }
+                    OutlinedButton(
+                        onClick = { importLangPackLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (s.tabPrinter == "Tiskárna") "Nahrát jazyk (.json)" else "Load Lang (.json)")
+                    }
+                }
+
+                if (customLanguagePacks.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        customLanguagePacks.forEach { pack ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${pack.name} (${pack.fileName}) • ${pack.strings.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = {
+                                    AppLanguageStore.deletePack(context, pack.code)
+                                    onReloadLanguagePacks()
+                                    if (selectedLangCode.equals(pack.code, ignoreCase = true)) {
+                                        onLanguageCodeChange(AppLanguage.AUTO.code)
+                                    }
+                                }) {
+                                    Text(s.deleteAction, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
                 }
 

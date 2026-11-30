@@ -87,6 +87,7 @@ fun main() = application {
         baseIconImage?.let { BitmapPainter(it.toComposeImageBitmap()) }
     }
     var config by remember { mutableStateOf(DesktopConfigStore.load()) }
+    var customLanguagePacks by remember { mutableStateOf(DesktopLanguageStore.listPacks()) }
     val moonraker = remember { MoonrakerClient() }
     val powerController = remember { PowerController() }
     val printerState by moonraker.state.collectAsState()
@@ -157,7 +158,7 @@ fun main() = application {
     var lastPrintState by remember { mutableStateOf(printerState.printState) }
     LaunchedEffect(printerState.printState, printerState.printMessage) {
         if (printerState.printState != lastPrintState) {
-            val strings = resolveStrings(config.language)
+            val strings = resolveStringsWithPacks(config.languageCode, customLanguagePacks).first
             val profileName = activeProfile?.name ?: "Klipper"
             val file = printerState.filename.ifBlank { strings.notifUnknownFile }
             val pct = "${(printerState.progress * 100).toInt()}% ${strings.notifProgressSuffix}"
@@ -183,9 +184,9 @@ fun main() = application {
     // Sledování limitu příkonu + chytřejší Auto-OFF po vychladnutí pod 50 °C
     var cooledSinceMs by remember { mutableLongStateOf(0L) }
     var lastPowerAlertMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(autoPowerOff, printerState, powerState, config.language) {
+    LaunchedEffect(autoPowerOff, printerState, powerState, config.languageCode, customLanguagePacks) {
         val now = System.currentTimeMillis()
-        val strings = resolveStrings(config.language)
+        val strings = resolveStringsWithPacks(config.languageCode, customLanguagePacks).first
         val profileName = activeProfile?.name ?: "Klipper"
         val energyCfg = DesktopEnergyTracker.loadSettings(config.language)
 
@@ -274,12 +275,19 @@ fun main() = application {
             title = "KlipperControl — ${activeProfile?.name ?: "Desktop"}",
             icon = appIconPainter
         ) {
-            val strings = remember(config.language) { resolveStrings(config.language) }
-            CompositionLocalProvider(LocalStrings provides strings) {
+            val (strings, extraStrings) = remember(config.languageCode, customLanguagePacks) {
+                resolveStringsWithPacks(config.languageCode, customLanguagePacks)
+            }
+            CompositionLocalProvider(
+                LocalStrings provides strings,
+                LocalExtraStrings provides extraStrings
+            ) {
                 MaterialTheme(colorScheme = darkColorScheme()) {
                     DesktopAppRoot(
                         appIcon = appIconPainter,
                         config = config,
+                        customLanguagePacks = customLanguagePacks,
+                        onReloadLanguagePacks = { customLanguagePacks = DesktopLanguageStore.listPacks() },
                         activeProfile = activeProfile,
                         state = printerState,
                         power = powerState,
@@ -302,6 +310,8 @@ fun main() = application {
 private fun DesktopAppRoot(
     appIcon: Painter?,
     config: DesktopConfig,
+    customLanguagePacks: List<CustomLanguagePack>,
+    onReloadLanguagePacks: () -> Unit,
     activeProfile: PrinterProfile?,
     state: PrinterState,
     power: PowerState,
@@ -403,6 +413,8 @@ private fun DesktopAppRoot(
                     )
                     6 -> DesktopSettingsTab(
                         config = config,
+                        customLanguagePacks = customLanguagePacks,
+                        onReloadLanguagePacks = onReloadLanguagePacks,
                         activeProfile = activeProfile,
                         moonraker = moonraker,
                         connected = state.connected,

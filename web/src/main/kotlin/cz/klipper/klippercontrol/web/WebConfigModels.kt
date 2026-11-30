@@ -151,11 +151,14 @@ data class WebConfig(
     val profiles: List<PrinterProfile> = emptyList(),
     val activeProfileId: String = "",
     val mqttConfig: MqttConfig = MqttConfig(),
-    val language: AppLanguage = AppLanguage.AUTO,
+    val languageCode: String = "auto",
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
     val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards()
-)
+) {
+    val language: AppLanguage
+        get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
+}
 
 data class FilamentSlotInfo(
     val material: String = "PLA",
@@ -206,6 +209,133 @@ object WebDataPaths {
         }
         if (!baseDir.exists()) baseDir.mkdirs()
         return baseDir
+    }
+}
+
+data class CustomLanguagePack(
+    val code: String,
+    val name: String,
+    val author: String = "",
+    val fileName: String = "$code.json",
+    val strings: Map<String, String> = emptyMap()
+)
+
+object WebLanguageStore {
+    fun languagesDir(): File {
+        val dir = File(WebDataPaths.dataDir(), "languages")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun sanitizeCode(raw: String): String {
+        val cleaned = raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "")
+        return cleaned.take(24)
+    }
+
+    fun parseLanguageJson(
+        rawJson: String,
+        fileNameHint: String = "",
+        codeOverride: String = "",
+        nameOverride: String = ""
+    ): Result<CustomLanguagePack> = runCatching {
+        val root = JSONObject(rawJson)
+        val meta = root.optJSONObject("_meta")
+        val stringsObj = root.optJSONObject("strings") ?: root
+
+        val stem = fileNameHint.substringAfterLast('/').substringAfterLast('\\')
+            .substringBeforeLast('.').trim()
+        val rawCode = codeOverride.ifBlank {
+            meta?.optString("code", "")?.takeIf { it.isNotBlank() }
+                ?: root.optString("code", "").takeIf { it.isNotBlank() && root.has("strings") }
+                ?: stem
+        }
+        val code = sanitizeCode(rawCode).ifBlank { "custom" }
+        require(code != "auto") { "Kód jazyka nemůže být 'auto'" }
+
+        val name = nameOverride.ifBlank {
+            meta?.optString("name", "")?.takeIf { it.isNotBlank() }
+                ?: root.optString("name", "").takeIf { it.isNotBlank() && root.has("strings") }
+                ?: code.uppercase()
+        }.trim()
+        val author = (meta?.optString("author", "") ?: "").trim()
+
+        val map = linkedMapOf<String, String>()
+        val keys = stringsObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k == "_meta" || (stringsObj === root && (k == "code" || k == "name" || k == "author"))) continue
+            val v = stringsObj.opt(k)
+            if (v is String) {
+                map[k] = v
+            }
+        }
+        require(map.isNotEmpty()) { "Jazykový soubor neobsahuje žádné řetězce" }
+
+        CustomLanguagePack(
+            code = code,
+            name = name,
+            author = author,
+            fileName = "$code.json",
+            strings = map
+        )
+    }
+
+    @Synchronized
+    fun listPacks(): List<CustomLanguagePack> {
+        val dir = languagesDir()
+        val files = dir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?.sortedBy { it.name.lowercase() }
+            ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                parseLanguageJson(file.readText(Charsets.UTF_8), fileNameHint = file.nameWithoutExtension).getOrThrow()
+            }.getOrNull()
+        }
+    }
+
+    @Synchronized
+    fun savePack(
+        rawJson: String,
+        fileNameHint: String = "",
+        codeOverride: String = "",
+        nameOverride: String = ""
+    ): Result<CustomLanguagePack> = runCatching {
+        val pack = parseLanguageJson(rawJson, fileNameHint, codeOverride, nameOverride).getOrThrow()
+        val outObj = JSONObject().apply {
+            put("_meta", JSONObject().apply {
+                put("code", pack.code)
+                put("name", pack.name)
+                if (pack.author.isNotBlank()) put("author", pack.author)
+            })
+            put("strings", JSONObject().apply {
+                pack.strings.forEach { (k, v) -> put(k, v) }
+            })
+        }
+        File(languagesDir(), pack.fileName).writeText(outObj.toString(2), Charsets.UTF_8)
+        pack
+    }
+
+    @Synchronized
+    fun deletePack(code: String): Boolean {
+        val safe = sanitizeCode(code)
+        if (safe.isBlank()) return false
+        val target = File(languagesDir(), "$safe.json")
+        return target.exists() && target.delete()
+    }
+
+    fun toJsonArray(): JSONArray = JSONArray().apply {
+        listPacks().forEach { pack ->
+            put(JSONObject().apply {
+                put("code", pack.code)
+                put("name", pack.name)
+                put("author", pack.author)
+                put("fileName", pack.fileName)
+                put("keysCount", pack.strings.size)
+                put("strings", JSONObject().apply {
+                    pack.strings.forEach { (k, v) -> put(k, v) }
+                })
+            })
+        }
     }
 }
 
@@ -546,7 +676,7 @@ object WebConfigStore {
                 put("user", cfg.mqttConfig.user)
                 put("pass", cfg.mqttConfig.pass)
             })
-            put("lang", cfg.language.code)
+            put("lang", cfg.languageCode)
             put("snapshot_interval_ms", cfg.snapshotIntervalMs)
             put("auto_switch_lan_cf", cfg.autoSwitchLanCf)
             put("filaments", filamentsArr)
@@ -599,7 +729,7 @@ object WebConfigStore {
             user = m?.optString("user", "") ?: "",
             pass = m?.optString("pass", "") ?: ""
         )
-        val lang = AppLanguage.entries.firstOrNull { it.code == root.optString("lang", "auto") } ?: AppLanguage.AUTO
+        val langCode = root.optString("lang", "auto").trim().ifBlank { "auto" }.lowercase()
         val snapMs = root.optLong("snapshot_interval_ms", 600L).coerceIn(250L, 10000L)
         val autoLanCf = if (root.has("auto_switch_lan_cf")) root.optBoolean("auto_switch_lan_cf", true) else true
 
@@ -665,7 +795,7 @@ object WebConfigStore {
             profiles = profiles,
             activeProfileId = activeId,
             mqttConfig = mqtt,
-            language = lang,
+            languageCode = langCode,
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
             dashboardCards = dashboardCards
