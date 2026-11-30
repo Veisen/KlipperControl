@@ -856,6 +856,7 @@ private fun DesktopPrinterTab(
                 }
             }
 
+            DesktopThrottleWarningBanner(state)
             DesktopAnnouncementsBanner(state, moonraker)
         }
 

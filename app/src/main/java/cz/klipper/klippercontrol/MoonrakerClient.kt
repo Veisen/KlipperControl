@@ -181,7 +181,9 @@ data class PrinterState(
     val spoolmanConnected: Boolean = false,
     val spoolmanActiveId: Int? = null,
     val spoolmanSpools: List<SpoolmanSpool> = emptyList(),
-    val announcements: List<AnnouncementItem> = emptyList()
+    val announcements: List<AnnouncementItem> = emptyList(),
+    val throttledFlags: List<String> = emptyList(),
+    val throttledBits: Int = 0
 )
 
 data class MacroParam(
@@ -218,18 +220,39 @@ data class MoonrakerPowerDevice(
     val isOn: Boolean get() = status.equals("on", ignoreCase = true)
 }
 
+data class McuStatsInfo(
+    val name: String,
+    val chip: String = "",
+    val version: String = "",
+    val loadPercent: Double = 0.0,
+    val taskAvgUs: Double = 0.0,
+    val srttMs: Double = 0.0,
+    val freqMhz: Double = 0.0,
+    val bytesWrite: Long = 0L,
+    val bytesRead: Long = 0L,
+    val bytesRetransmit: Long = 0L,
+    val bytesInvalid: Long = 0L,
+    val stalledBytes: Long = 0L
+)
+
 data class SystemStatsInfo(
     val cpuPercent: Double = 0.0,
+    val cpuCount: Int = 0,
+    val cpuModel: String = "",
+    val hostLoad1m: Double? = null,
     val memUsedMb: Double = 0.0,
     val memTotalMb: Double = 0.0,
     val hostTempC: Double? = null,
     val diskFreeGb: Double = 0.0,
     val diskTotalGb: Double = 0.0,
     val throttledFlags: List<String> = emptyList(),
+    val throttledBits: Int = 0,
+    val websocketCount: Int = 0,
     val klipperVersion: String = "",
     val moonrakerVersion: String = "",
     val osDistro: String = "",
-    val services: List<String> = emptyList()
+    val services: List<String> = emptyList(),
+    val mcus: List<McuStatsInfo> = emptyList()
 )
 
 data class UpdateRepoInfo(
@@ -353,6 +376,7 @@ class MoonrakerClient {
     private var configQueryReqId = -1
     private var lastSampleTimeMs = 0L
     private var afcLaneNames: List<String> = emptyList()
+    @Volatile private var mcuObjectNames: List<String> = listOf("mcu")
     private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
     private val macroParamRegex = Regex("""params\.([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*default\(([^)]*)\))?""")
 
@@ -826,6 +850,7 @@ class MoonrakerClient {
                 fetchJobQueue()
                 fetchSpoolman()
                 fetchAnnouncements()
+                fetchThrottledState()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -1247,6 +1272,8 @@ class MoonrakerClient {
                 val foundSensors = mutableListOf<String>()
                 val foundFans = mutableListOf<String>()
                 val foundAfcLanes = mutableListOf<String>()
+                val foundLights = mutableListOf<String>()
+                val foundMcus = mutableListOf<String>()
                 var hasMotionReport = false
                 var hasFirmwareRetraction = false
                 var hasPrintTaskConfig = false
@@ -1265,6 +1292,7 @@ class MoonrakerClient {
                         name == "filament_detect" -> hasFilamentDetect = true
                         name == "bed_mesh" -> hasBedMesh = true
                         name == "probe" || name == "bltouch" || name.startsWith("probe ") -> hasProbeObj = true
+                        name == "mcu" || name.startsWith("mcu ") -> foundMcus.add(name)
                         name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
                         name == "extruder" || name.matches(Regex("^extruder\\d+$")) -> foundExtruders.add(name)
                         name.startsWith("ace") -> foundAce.add(name)
@@ -1298,6 +1326,7 @@ class MoonrakerClient {
 
                 val sortedAfcLanes = foundAfcLanes.sorted()
                 afcLaneNames = sortedAfcLanes
+                mcuObjectNames = foundMcus.sorted().ifEmpty { listOf("mcu") }
 
                 val lights = foundLights.sorted().map { objName ->
                     val isPin = objName.startsWith("output_pin ")
@@ -2287,6 +2316,67 @@ class MoonrakerClient {
         })
     }
 
+    fun fetchThrottledState() {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val req = Request.Builder().url("$base/machine/proc_stats").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {}
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    val procJson = runCatching { JSONObject(res.body?.string().orEmpty()).optJSONObject("result") }.getOrNull() ?: return
+                    val thrObj = procJson.optJSONObject("throttled_state") ?: return
+                    val bits = thrObj.optInt("bits", 0)
+                    val flags = thrObj.optJSONArray("flags")?.let { arr ->
+                        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+                    } ?: emptyList()
+                    _state.update { it.copy(throttledFlags = flags, throttledBits = bits) }
+                }
+            }
+        })
+    }
+
+    fun fetchLogTail(logName: String, onResult: (String?, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            mainHandler.post { onResult(null, "Offline") }
+            return
+        }
+        val cleanName = if (logName == "moonraker.log") "moonraker.log" else "klippy.log"
+        fun requestAt(path: String, allowFallback: Boolean) {
+            val req = Request.Builder()
+                .url("$base$path")
+                .header("Range", "bytes=-32768")
+                .get()
+                .build()
+            httpClient.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    mainHandler.post { onResult(null, e.localizedMessage) }
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (res.code == 404 && allowFallback) {
+                            requestAt("/server/files/logs/$cleanName", false)
+                            return
+                        }
+                        if (!res.isSuccessful && res.code != 206) {
+                            mainHandler.post { onResult(null, "HTTP ${res.code}") }
+                            return
+                        }
+                        val raw = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
+                        val tailLines = raw.lineSequence().toList().let { lines ->
+                            val trimmed = if (res.code == 206 && lines.size > 1) lines.drop(1) else lines
+                            trimmed.takeLast(160).joinToString("\n")
+                        }
+                        mainHandler.post { onResult(tailLines, null) }
+                    }
+                }
+            })
+        }
+        requestAt("/server/files/$cleanName", true)
+    }
+
     fun fetchSystemStats(onResult: (SystemStatsInfo?) -> Unit) {
         val base = baseHttpUrl()
         if (base.isBlank()) {
@@ -2295,6 +2385,12 @@ class MoonrakerClient {
         }
         val sysReq = Request.Builder().url("$base/machine/system_info").get().build()
         val procReq = Request.Builder().url("$base/machine/proc_stats").get().build()
+        val mcuSnapshot = mcuObjectNames.ifEmpty { listOf("mcu") }
+        val queryParts = (listOf("system_stats") + mcuSnapshot).joinToString("&") {
+            URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        }
+        val objReq = Request.Builder().url("$base/printer/objects/query?$queryParts").get().build()
+
         httpClient.newCall(sysReq).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { mainHandler.post { onResult(null) } }
             override fun onResponse(call: Call, sysRes: Response) {
@@ -2303,54 +2399,125 @@ class MoonrakerClient {
                     override fun onFailure(call: Call, e: IOException) { mainHandler.post { onResult(null) } }
                     override fun onResponse(call: Call, procRes: Response) {
                         val procJson = procRes.use { if (it.isSuccessful) runCatching { JSONObject(it.body?.string().orEmpty()).optJSONObject("result") }.getOrNull() else null }
-                        if (sysJson == null && procJson == null) {
-                            mainHandler.post { onResult(null) }
-                            return
-                        }
-                        val cpuInfo = sysJson?.optJSONObject("cpu_info")
-                        val memUnits = cpuInfo?.optString("memory_units", "kB").orEmpty()
-                        val totalMemKb = cpuInfo?.optDouble("total_memory", 0.0) ?: 0.0
-                        val totalMemMb = if (memUnits.equals("kB", true)) totalMemKb / 1024.0 else totalMemKb
-                        val sysUsage = procJson?.optJSONObject("system_cpu_usage")
-                        val cpuPct = sysUsage?.optDouble("cpu", 0.0) ?: 0.0
-                        val memPct = procJson?.optJSONObject("system_memory")?.let { sm ->
-                            val tot = sm.optDouble("total", 0.0)
-                            val avail = sm.optDouble("available", 0.0)
-                            if (tot > 0) (tot - avail) / 1024.0 else 0.0
-                        } ?: 0.0
-                        val memTotFromProc = procJson?.optJSONObject("system_memory")?.optDouble("total", 0.0)?.let { it / 1024.0 } ?: 0.0
-                        val finalMemTot = if (memTotFromProc > 0) memTotFromProc else totalMemMb
-                        val hostTemp = procJson?.optDouble("cpu_temp")?.takeIf { !it.isNaN() && it > 0 }
-                        val sdInfo = sysJson?.optJSONObject("sd_info")
-                        val availServices = sysJson?.optJSONObject("available_services")?.let { svcs ->
-                            svcs.keys().asSequence().toList().sorted()
-                        } ?: (sysJson?.optJSONArray("available_services")?.let { arr ->
-                            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.sorted()
-                        } ?: emptyList())
-                        val throttled = procJson?.optJSONObject("throttled_state")?.optJSONArray("flags")?.let { arr ->
-                            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-                        } ?: emptyList()
-                        val distInfo = sysJson?.optJSONObject("distribution")
-                        val osName = distInfo?.optString("name", "").orEmpty()
-                        val diskFs = sysJson?.optJSONObject("virtualization")
-                        val diskTotalGb = (sdInfo?.optDouble("total_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
-                        val diskFreeGb = (sdInfo?.optDouble("available_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
-                        val info = SystemStatsInfo(
-                            cpuPercent = cpuPct,
-                            memUsedMb = memPct,
-                            memTotalMb = finalMemTot,
-                            hostTempC = hostTemp,
-                            diskFreeGb = diskFreeGb,
-                            diskTotalGb = diskTotalGb,
-                            throttledFlags = throttled,
-                            klipperVersion = sysJson?.optString("python_version", "").orEmpty(),
-                            moonrakerVersion = diskFs?.optString("virt_type", "").orEmpty(),
-                            osDistro = osName,
-                            services = availServices
-                        )
-                        mainHandler.post { onResult(info) }
+                        httpClient.newCall(objReq).enqueue(object : Callback {
+                            override fun onFailure(call: Call, e: IOException) {
+                                buildAndPost(sysJson, procJson, null)
+                            }
+                            override fun onResponse(call: Call, objRes: Response) {
+                                val objStatus = objRes.use {
+                                    if (it.isSuccessful) runCatching {
+                                        JSONObject(it.body?.string().orEmpty()).optJSONObject("result")?.optJSONObject("status")
+                                    }.getOrNull() else null
+                                }
+                                buildAndPost(sysJson, procJson, objStatus)
+                            }
+                        })
                     }
                 })
+            }
+
+            private fun buildAndPost(sysJson: JSONObject?, procJson: JSONObject?, objStatus: JSONObject?) {
+                if (sysJson == null && procJson == null && objStatus == null) {
+                    mainHandler.post { onResult(null) }
+                    return
+                }
+                val cpuInfo = sysJson?.optJSONObject("cpu_info")
+                val cpuCount = cpuInfo?.optInt("cpu_count", 0) ?: 0
+                val cpuModel = cpuInfo?.optString("cpu_desc", "").orEmpty().ifBlank {
+                    cpuInfo?.optString("model", "").orEmpty().ifBlank {
+                        cpuInfo?.optString("processor", "").orEmpty()
+                    }
+                }
+                val memUnits = cpuInfo?.optString("memory_units", "kB").orEmpty()
+                val totalMemKb = cpuInfo?.optDouble("total_memory", 0.0) ?: 0.0
+                val totalMemMb = if (memUnits.equals("kB", true)) totalMemKb / 1024.0 else totalMemKb
+                val sysUsage = procJson?.optJSONObject("system_cpu_usage")
+                val cpuPct = sysUsage?.optDouble("cpu", 0.0) ?: 0.0
+                val memPct = procJson?.optJSONObject("system_memory")?.let { sm ->
+                    val tot = sm.optDouble("total", 0.0)
+                    val avail = sm.optDouble("available", 0.0)
+                    if (tot > 0) (tot - avail) / 1024.0 else 0.0
+                } ?: 0.0
+                val memTotFromProc = procJson?.optJSONObject("system_memory")?.optDouble("total", 0.0)?.let { it / 1024.0 } ?: 0.0
+                val finalMemTot = if (memTotFromProc > 0) memTotFromProc else totalMemMb
+                val hostTemp = procJson?.optDouble("cpu_temp")?.takeIf { !it.isNaN() && it > 0 }
+                val sdInfo = sysJson?.optJSONObject("sd_info")
+                val availServices = sysJson?.optJSONObject("available_services")?.let { svcs ->
+                    svcs.keys().asSequence().toList().sorted()
+                } ?: (sysJson?.optJSONArray("available_services")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.sorted()
+                } ?: emptyList())
+                val thrObj = procJson?.optJSONObject("throttled_state")
+                val throttledBits = thrObj?.optInt("bits", 0) ?: 0
+                val throttled = thrObj?.optJSONArray("flags")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+                } ?: emptyList()
+                _state.update { it.copy(throttledFlags = throttled, throttledBits = throttledBits) }
+
+                val websocketCount = procJson?.optInt("websocket_connections", 0) ?: 0
+                val distInfo = sysJson?.optJSONObject("distribution")
+                val osName = distInfo?.optString("name", "").orEmpty()
+                val diskFs = sysJson?.optJSONObject("virtualization")
+                val diskTotalGb = (sdInfo?.optDouble("total_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+                val diskFreeGb = (sdInfo?.optDouble("available_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+
+                val hostLoad = objStatus?.optJSONObject("system_stats")?.optDouble("sysload")
+                    ?.takeIf { !it.isNaN() && it >= 0.0 }
+
+                val mcus = buildList {
+                    if (objStatus != null) {
+                        val keys = objStatus.keys().asSequence().filter { it == "mcu" || it.startsWith("mcu ") }.sorted().toList()
+                        keys.forEach { mcuKey ->
+                            val mObj = objStatus.optJSONObject(mcuKey) ?: return@forEach
+                            val stats = mObj.optJSONObject("last_stats")
+                            val consts = mObj.optJSONObject("mcu_constants")
+                            val chip = consts?.optString("MCU", "").orEmpty()
+                            val version = mObj.optString("mcu_version", "").orEmpty()
+                            val awakeSec = stats?.optDouble("mcu_awake", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
+                            val loadPct = ((awakeSec / 5.0) * 100.0).coerceIn(0.0, 100.0)
+                            val taskAvgUs = (stats?.optDouble("mcu_task_avg", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1_000_000.0
+                            val srttMs = (stats?.optDouble("srtt", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1000.0
+                            val freqHz = stats?.optDouble("freq", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
+                            add(
+                                McuStatsInfo(
+                                    name = mcuKey,
+                                    chip = chip,
+                                    version = version,
+                                    loadPercent = loadPct,
+                                    taskAvgUs = taskAvgUs,
+                                    srttMs = srttMs,
+                                    freqMhz = freqHz / 1_000_000.0,
+                                    bytesWrite = stats?.optLong("bytes_write", 0L) ?: 0L,
+                                    bytesRead = stats?.optLong("bytes_read", 0L) ?: 0L,
+                                    bytesRetransmit = stats?.optLong("bytes_retransmit", 0L) ?: 0L,
+                                    bytesInvalid = stats?.optLong("bytes_invalid", 0L) ?: 0L,
+                                    stalledBytes = stats?.optLong("stalled_bytes", 0L) ?: 0L
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val info = SystemStatsInfo(
+                    cpuPercent = cpuPct,
+                    cpuCount = cpuCount,
+                    cpuModel = cpuModel,
+                    hostLoad1m = hostLoad,
+                    memUsedMb = memPct,
+                    memTotalMb = finalMemTot,
+                    hostTempC = hostTemp,
+                    diskFreeGb = diskFreeGb,
+                    diskTotalGb = diskTotalGb,
+                    throttledFlags = throttled,
+                    throttledBits = throttledBits,
+                    websocketCount = websocketCount,
+                    klipperVersion = sysJson?.optString("python_version", "").orEmpty(),
+                    moonrakerVersion = diskFs?.optString("virt_type", "").orEmpty(),
+                    osDistro = osName,
+                    services = availServices,
+                    mcus = mcus
+                )
+                mainHandler.post { onResult(info) }
             }
         })
     }

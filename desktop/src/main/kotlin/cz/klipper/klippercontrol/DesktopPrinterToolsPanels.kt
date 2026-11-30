@@ -80,7 +80,22 @@ internal data class DesktopPrinterToolsStrings(
     val metadataTemps: String,
     val freeLabel: String,
     val fullUpdateStarted: String,
-    val updatingPrefix: String
+    val updatingPrefix: String,
+    val unitDiagnosticsTitle: String,
+    val mcuUnitsTitle: String,
+    val mcuLoadLabel: String,
+    val mcuFreqLabel: String,
+    val mcuLatencyLabel: String,
+    val mcuTaskAvgLabel: String,
+    val mcuBusErrorsLabel: String,
+    val mcuNoBusErrors: String,
+    val hostLoadLabel: String,
+    val hostCoresLabel: String,
+    val throttleOkLabel: String,
+    val throttleAlertTitle: String,
+    val throttleAlertDesc: String,
+    val logsTitle: String,
+    val logEmpty: String
 )
 
 private fun detectDesktopPrinterToolsLang(tabPrinter: String): String = when (tabPrinter) {
@@ -120,8 +135,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Odebrat",
         announcementsTitle = "Oznámení Moonrakeru",
         dismissLabel = "Skrýt",
-        systemAndUpdatesBtn = "Systém hostitele, služby & aktualizace",
-        systemAndUpdatesTitle = "Systém, služby & Update Manager",
+        systemAndUpdatesBtn = "Diagnostika jednotek, služby & aktualizace",
+        systemAndUpdatesTitle = "Diagnostika jednotek, služby & Update Manager",
         hostHealthTitle = "Stav hostitele",
         servicesTitle = "Služby",
         updatesTitle = "Aktualizace (Update Manager)",
@@ -148,7 +163,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Teploty",
         freeLabel = "volné",
         fullUpdateStarted = "Spuštěna aktualizace všeho",
-        updatingPrefix = "Aktualizuji"
+        updatingPrefix = "Aktualizuji",
+        unitDiagnosticsTitle = "Diagnostika jednotek",
+        mcuUnitsTitle = "Klipper MCU jednotky",
+        mcuLoadLabel = "Zátěž MCU",
+        mcuFreqLabel = "Takt",
+        mcuLatencyLabel = "Odezva (SRTT)",
+        mcuTaskAvgLabel = "Prům. úloha",
+        mcuBusErrorsLabel = "Chyby sběrnice",
+        mcuNoBusErrors = "Sběrnice bez chyb",
+        hostLoadLabel = "Zátěž (1m)",
+        hostCoresLabel = "jader",
+        throttleOkLabel = "Napájení a chlazení OK",
+        throttleAlertTitle = "Varování napájení / přehřátí (Throttle)",
+        throttleAlertDesc = "Hostitel hlásí omezení výkonu nebo podpětí. Zkontroluj zdroj a chlazení.",
+        logsTitle = "Logy Klipper / Moonraker",
+        logEmpty = "Log je prázdný nebo nedostupný."
     )
     "de" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -173,8 +203,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Entfernen",
         announcementsTitle = "Moonraker-Ankündigungen",
         dismissLabel = "Ausblenden",
-        systemAndUpdatesBtn = "Host-System, Dienste & Updates",
-        systemAndUpdatesTitle = "System, Dienste & Update Manager",
+        systemAndUpdatesBtn = "Einheiten-Diagnose, Dienste & Updates",
+        systemAndUpdatesTitle = "Einheiten-Diagnose, Dienste & Update Manager",
         hostHealthTitle = "Host-Status",
         servicesTitle = "Dienste",
         updatesTitle = "Updates (Update Manager)",
@@ -201,7 +231,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Temperaturen",
         freeLabel = "frei",
         fullUpdateStarted = "Voll-Update gestartet",
-        updatingPrefix = "Aktualisiere"
+        updatingPrefix = "Aktualisiere",
+        unitDiagnosticsTitle = "Einheiten-Diagnose",
+        mcuUnitsTitle = "Klipper-MCU-Einheiten",
+        mcuLoadLabel = "MCU-Last",
+        mcuFreqLabel = "Takt",
+        mcuLatencyLabel = "Latenz (SRTT)",
+        mcuTaskAvgLabel = "Task-Ø",
+        mcuBusErrorsLabel = "Bus-Fehler",
+        mcuNoBusErrors = "Keine Bus-Fehler",
+        hostLoadLabel = "Last (1m)",
+        hostCoresLabel = "Kerne",
+        throttleOkLabel = "Strom & Kühlung OK",
+        throttleAlertTitle = "Netzteil- / Drosselungswarnung (Throttle)",
+        throttleAlertDesc = "Host meldet Drosselung oder Unterspannung. Netzteil und Kühlung prüfen.",
+        logsTitle = "Klipper / Moonraker Logs",
+        logEmpty = "Log ist leer oder nicht verfügbar."
     )
     "pl" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Mapa stołu)",
@@ -226,8 +271,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Usuń",
         announcementsTitle = "Ogłoszenia Moonraker",
         dismissLabel = "Ukryj",
-        systemAndUpdatesBtn = "System hosta, usługi i aktualizacje",
-        systemAndUpdatesTitle = "System, usługi i Update Manager",
+        systemAndUpdatesBtn = "Diagnostyka jednostek, usługi i aktualizacje",
+        systemAndUpdatesTitle = "Diagnostyka jednostek, usługi i Update Manager",
         hostHealthTitle = "Stan hosta",
         servicesTitle = "Usługi",
         updatesTitle = "Aktualizacje (Update Manager)",
@@ -254,7 +299,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Temperatury",
         freeLabel = "wolne",
         fullUpdateStarted = "Rozpoczęto pełną aktualizację",
-        updatingPrefix = "Aktualizuję"
+        updatingPrefix = "Aktualizuję",
+        unitDiagnosticsTitle = "Diagnostyka jednostek",
+        mcuUnitsTitle = "Jednostki MCU Klippera",
+        mcuLoadLabel = "Obciążenie MCU",
+        mcuFreqLabel = "Taktowanie",
+        mcuLatencyLabel = "Opóźnienie (SRTT)",
+        mcuTaskAvgLabel = "Śr. zadanie",
+        mcuBusErrorsLabel = "Błędy magistrali",
+        mcuNoBusErrors = "Brak błędów magistrali",
+        hostLoadLabel = "Obciążenie (1m)",
+        hostCoresLabel = "rdzeni",
+        throttleOkLabel = "Zasilanie i chłodzenie OK",
+        throttleAlertTitle = "Ostrzeżenie zasilania / throttlingu",
+        throttleAlertDesc = "Host zgłasza ograniczenie mocy lub spadek napięcia. Sprawdź zasilacz i chłodzenie.",
+        logsTitle = "Logi Klipper / Moonraker",
+        logEmpty = "Log jest pusty lub niedostępny."
     )
     "es" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Malla de cama)",
@@ -279,8 +339,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Quitar",
         announcementsTitle = "Anuncios de Moonraker",
         dismissLabel = "Ocultar",
-        systemAndUpdatesBtn = "Sistema host, servicios y actualizaciones",
-        systemAndUpdatesTitle = "Sistema, servicios y Update Manager",
+        systemAndUpdatesBtn = "Diagnóstico de unidades, servicios y actualizaciones",
+        systemAndUpdatesTitle = "Diagnóstico de unidades, servicios y Update Manager",
         hostHealthTitle = "Estado del host",
         servicesTitle = "Servicios",
         updatesTitle = "Actualizaciones (Update Manager)",
@@ -307,7 +367,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Temperaturas",
         freeLabel = "libre",
         fullUpdateStarted = "Actualización completa iniciada",
-        updatingPrefix = "Actualizando"
+        updatingPrefix = "Actualizando",
+        unitDiagnosticsTitle = "Diagnóstico de unidades",
+        mcuUnitsTitle = "Unidades MCU de Klipper",
+        mcuLoadLabel = "Carga MCU",
+        mcuFreqLabel = "Frecuencia",
+        mcuLatencyLabel = "Latencia (SRTT)",
+        mcuTaskAvgLabel = "Tarea prom.",
+        mcuBusErrorsLabel = "Errores de bus",
+        mcuNoBusErrors = "Sin errores de bus",
+        hostLoadLabel = "Carga (1m)",
+        hostCoresLabel = "núcleos",
+        throttleOkLabel = "Energía y temperatura OK",
+        throttleAlertTitle = "Alerta de energía / throttling",
+        throttleAlertDesc = "El host informa limitación térmica o bajo voltaje. Revisa fuente y refrigeración.",
+        logsTitle = "Logs de Klipper / Moonraker",
+        logEmpty = "El registro está vacío o no disponible."
     )
     "fr" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Maillage plateau)",
@@ -332,8 +407,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Retirer",
         announcementsTitle = "Annonces Moonraker",
         dismissLabel = "Masquer",
-        systemAndUpdatesBtn = "Système hôte, services & mises à jour",
-        systemAndUpdatesTitle = "Système, services & Update Manager",
+        systemAndUpdatesBtn = "Diagnostic des unités, services & mises à jour",
+        systemAndUpdatesTitle = "Diagnostic des unités, services & Update Manager",
         hostHealthTitle = "État de l'hôte",
         servicesTitle = "Services",
         updatesTitle = "Mises à jour (Update Manager)",
@@ -360,7 +435,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Températures",
         freeLabel = "libre",
         fullUpdateStarted = "Mise à jour complète lancée",
-        updatingPrefix = "Mise à jour"
+        updatingPrefix = "Mise à jour",
+        unitDiagnosticsTitle = "Diagnostic des unités",
+        mcuUnitsTitle = "Unités MCU Klipper",
+        mcuLoadLabel = "Charge MCU",
+        mcuFreqLabel = "Fréquence",
+        mcuLatencyLabel = "Latence (SRTT)",
+        mcuTaskAvgLabel = "Tâche moy.",
+        mcuBusErrorsLabel = "Erreurs bus",
+        mcuNoBusErrors = "Aucune erreur de bus",
+        hostLoadLabel = "Charge (1m)",
+        hostCoresLabel = "cœurs",
+        throttleOkLabel = "Alimentation & refroidissement OK",
+        throttleAlertTitle = "Alerte alimentation / throttling",
+        throttleAlertDesc = "L'hôte signale une sous-tension ou limitation thermique. Vérifiez l'alimentation.",
+        logsTitle = "Journaux Klipper / Moonraker",
+        logEmpty = "Journal vide ou indisponible."
     )
     "zh" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "热床网格 (Bed Mesh)",
@@ -385,8 +475,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "取消",
         announcementsTitle = "Moonraker 公告",
         dismissLabel = "隐藏",
-        systemAndUpdatesBtn = "主机系统、服务与更新",
-        systemAndUpdatesTitle = "系统、服务与 Update Manager",
+        systemAndUpdatesBtn = "设备诊断、服务与更新",
+        systemAndUpdatesTitle = "设备诊断、服务与 Update Manager",
         hostHealthTitle = "主机状态",
         servicesTitle = "服务",
         updatesTitle = "更新 (Update Manager)",
@@ -413,7 +503,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "温度",
         freeLabel = "可用",
         fullUpdateStarted = "已开始全部更新",
-        updatingPrefix = "正在更新"
+        updatingPrefix = "正在更新",
+        unitDiagnosticsTitle = "设备诊断",
+        mcuUnitsTitle = "Klipper MCU 单元",
+        mcuLoadLabel = "MCU 负载",
+        mcuFreqLabel = "频率",
+        mcuLatencyLabel = "延迟 (SRTT)",
+        mcuTaskAvgLabel = "平均任务",
+        mcuBusErrorsLabel = "总线错误",
+        mcuNoBusErrors = "总线无错误",
+        hostLoadLabel = "负载 (1m)",
+        hostCoresLabel = "核",
+        throttleOkLabel = "供电与散热正常",
+        throttleAlertTitle = "供电 / 降频警告 (Throttle)",
+        throttleAlertDesc = "主机报告降频或欠压。请检查电源适配器与散热。",
+        logsTitle = "Klipper / Moonraker 日志",
+        logEmpty = "日志为空或不可用。"
     )
     else -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -438,8 +543,8 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         spoolmanClear = "Unset",
         announcementsTitle = "Moonraker Announcements",
         dismissLabel = "Dismiss",
-        systemAndUpdatesBtn = "Host System, Services & Updates",
-        systemAndUpdatesTitle = "System, Services & Update Manager",
+        systemAndUpdatesBtn = "Unit Diagnostics, Services & Updates",
+        systemAndUpdatesTitle = "Unit Diagnostics, Services & Update Manager",
         hostHealthTitle = "Host Health",
         servicesTitle = "Services",
         updatesTitle = "Updates (Update Manager)",
@@ -466,7 +571,22 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         metadataTemps = "Temps",
         freeLabel = "free",
         fullUpdateStarted = "Full update started",
-        updatingPrefix = "Updating"
+        updatingPrefix = "Updating",
+        unitDiagnosticsTitle = "Unit Diagnostics",
+        mcuUnitsTitle = "Klipper MCU Units",
+        mcuLoadLabel = "MCU Load",
+        mcuFreqLabel = "Clock",
+        mcuLatencyLabel = "Latency (SRTT)",
+        mcuTaskAvgLabel = "Task avg",
+        mcuBusErrorsLabel = "Bus errors",
+        mcuNoBusErrors = "No bus errors",
+        hostLoadLabel = "Load (1m)",
+        hostCoresLabel = "cores",
+        throttleOkLabel = "Power & thermal OK",
+        throttleAlertTitle = "Power / Thermal Throttle Warning",
+        throttleAlertDesc = "Host reports throttling or under-voltage. Check PSU and cooling.",
+        logsTitle = "Klipper / Moonraker Logs",
+        logEmpty = "Log is empty or unavailable."
     )
 }
 
@@ -523,7 +643,22 @@ internal fun desktopPrinterToolsDefaultStringsMap(isCzech: Boolean): Map<String,
         "metadataTemps" to d.metadataTemps,
         "freeLabel" to d.freeLabel,
         "fullUpdateStarted" to d.fullUpdateStarted,
-        "updatingPrefix" to d.updatingPrefix
+        "updatingPrefix" to d.updatingPrefix,
+        "unitDiagnosticsTitle" to d.unitDiagnosticsTitle,
+        "mcuUnitsTitle" to d.mcuUnitsTitle,
+        "mcuLoadLabel" to d.mcuLoadLabel,
+        "mcuFreqLabel" to d.mcuFreqLabel,
+        "mcuLatencyLabel" to d.mcuLatencyLabel,
+        "mcuTaskAvgLabel" to d.mcuTaskAvgLabel,
+        "mcuBusErrorsLabel" to d.mcuBusErrorsLabel,
+        "mcuNoBusErrors" to d.mcuNoBusErrors,
+        "hostLoadLabel" to d.hostLoadLabel,
+        "hostCoresLabel" to d.hostCoresLabel,
+        "throttleOkLabel" to d.throttleOkLabel,
+        "throttleAlertTitle" to d.throttleAlertTitle,
+        "throttleAlertDesc" to d.throttleAlertDesc,
+        "logsTitle" to d.logsTitle,
+        "logEmpty" to d.logEmpty
     )
 }
 
@@ -586,7 +721,22 @@ internal fun rememberDesktopPrinterToolsStrings(): DesktopPrinterToolsStrings {
             metadataTemps = g("metadataTemps", base.metadataTemps),
             freeLabel = g("freeLabel", base.freeLabel),
             fullUpdateStarted = g("fullUpdateStarted", base.fullUpdateStarted),
-            updatingPrefix = g("updatingPrefix", base.updatingPrefix)
+            updatingPrefix = g("updatingPrefix", base.updatingPrefix),
+            unitDiagnosticsTitle = g("unitDiagnosticsTitle", base.unitDiagnosticsTitle),
+            mcuUnitsTitle = g("mcuUnitsTitle", base.mcuUnitsTitle),
+            mcuLoadLabel = g("mcuLoadLabel", base.mcuLoadLabel),
+            mcuFreqLabel = g("mcuFreqLabel", base.mcuFreqLabel),
+            mcuLatencyLabel = g("mcuLatencyLabel", base.mcuLatencyLabel),
+            mcuTaskAvgLabel = g("mcuTaskAvgLabel", base.mcuTaskAvgLabel),
+            mcuBusErrorsLabel = g("mcuBusErrorsLabel", base.mcuBusErrorsLabel),
+            mcuNoBusErrors = g("mcuNoBusErrors", base.mcuNoBusErrors),
+            hostLoadLabel = g("hostLoadLabel", base.hostLoadLabel),
+            hostCoresLabel = g("hostCoresLabel", base.hostCoresLabel),
+            throttleOkLabel = g("throttleOkLabel", base.throttleOkLabel),
+            throttleAlertTitle = g("throttleAlertTitle", base.throttleAlertTitle),
+            throttleAlertDesc = g("throttleAlertDesc", base.throttleAlertDesc),
+            logsTitle = g("logsTitle", base.logsTitle),
+            logEmpty = g("logEmpty", base.logEmpty)
         )
     }
 }
@@ -1050,6 +1200,37 @@ fun DesktopAnnouncementsBanner(state: PrinterState, moonraker: MoonrakerClient) 
     }
 }
 
+@Composable
+fun DesktopThrottleWarningBanner(state: PrinterState) {
+    if (!state.connected || (state.throttledFlags.isEmpty() && state.throttledBits == 0)) return
+    val f = rememberDesktopPrinterToolsStrings()
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "⚠ ${f.throttleAlertTitle} (0x${state.throttledBits.toString(16)})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            if (state.throttledFlags.isNotEmpty()) {
+                Text(
+                    state.throttledFlags.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            Text(
+                f.throttleAlertDesc,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DesktopSystemHealthAndUpdatesDialog(
@@ -1062,6 +1243,9 @@ fun DesktopSystemHealthAndUpdatesDialog(
     var updates by remember { mutableStateOf<List<UpdateRepoInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var actionMsg by remember { mutableStateOf<String?>(null) }
+    var activeLogName by remember { mutableStateOf<String?>(null) }
+    var logText by remember { mutableStateOf("") }
+    var logLoading by remember { mutableStateOf(false) }
 
     fun reloadAll() {
         loading = true
@@ -1070,6 +1254,16 @@ fun DesktopSystemHealthAndUpdatesDialog(
             loading = false
         }
         moonraker.fetchUpdateStatus { list, _ -> updates = list }
+    }
+
+    fun openLog(name: String) {
+        activeLogName = name
+        logLoading = true
+        logText = ""
+        moonraker.fetchLogTail(name) { txt, err ->
+            logText = txt ?: err?.let { "${s.errorPrefix}: $it" }.orEmpty()
+            logLoading = false
+        }
     }
 
     LaunchedEffect(Unit) { reloadAll() }
@@ -1083,15 +1277,21 @@ fun DesktopSystemHealthAndUpdatesDialog(
             }
         },
         text = {
-            Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (loading && stats == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 actionMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
                 stats?.let { st ->
                     Text(f.hostHealthTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    if (st.osDistro.isNotBlank()) Text(st.osDistro, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val hostSub = listOfNotNull(
+                        st.osDistro.takeIf { it.isNotBlank() },
+                        st.cpuModel.takeIf { it.isNotBlank() },
+                        st.cpuCount.takeIf { it > 0 }?.let { "$it ${f.hostCoresLabel}" }
+                    ).joinToString(" • ")
+                    if (hostSub.isNotBlank()) Text(hostSub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val cpuRatio = (st.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f)
-                    Text(String.format(Locale.US, "CPU: %.1f%% %s", st.cpuPercent, st.hostTempC?.let { String.format(Locale.US, "(%.1f °C)", it) }.orEmpty()), style = MaterialTheme.typography.bodySmall)
+                    val loadSuffix = st.hostLoad1m?.let { String.format(Locale.US, " • %s %.2f", f.hostLoadLabel, it) }.orEmpty()
+                    Text(String.format(Locale.US, "CPU: %.1f%% %s%s", st.cpuPercent, st.hostTempC?.let { String.format(Locale.US, "(%.1f °C)", it) }.orEmpty(), loadSuffix), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { cpuRatio }, modifier = Modifier.fillMaxWidth())
 
                     if (st.memTotalMb > 0) {
@@ -1105,8 +1305,81 @@ fun DesktopSystemHealthAndUpdatesDialog(
                         Text(String.format(Locale.US, "Disk: %.1f / %.1f GB (%s %.1f GB)", usedGb, st.diskTotalGb, f.freeLabel, st.diskFreeGb), style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(progress = { diskRatio }, modifier = Modifier.fillMaxWidth())
                     }
-                    if (st.throttledFlags.isNotEmpty()) {
-                        Text("⚠ ${st.throttledFlags.joinToString(", ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+
+                    val hasThrottle = st.throttledBits != 0 || st.throttledFlags.isNotEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (hasThrottle) MaterialTheme.colorScheme.errorContainer else Color(0x1810B981),
+                        border = BorderStroke(1.dp, if (hasThrottle) MaterialTheme.colorScheme.error else Color(0xFF10B981)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (hasThrottle) "⚠ ${f.throttleAlertTitle} (0x${st.throttledBits.toString(16)})"
+                                else "✓ ${f.throttleOkLabel} (0x0)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (hasThrottle) MaterialTheme.colorScheme.onErrorContainer else Color(0xFF10B981)
+                            )
+                            if (st.throttledFlags.isNotEmpty()) {
+                                Text(st.throttledFlags.joinToString(", "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                    }
+
+                    if (st.mcus.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(f.mcuUnitsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        st.mcus.forEach { mcu ->
+                            val hasBusErrors = mcu.bytesRetransmit > 0L || mcu.bytesInvalid > 0L || mcu.stalledBytes > 0L
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                tonalElevation = 2.dp,
+                                border = if (hasBusErrors) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(mcu.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                        val chipText = listOfNotNull(
+                                            mcu.chip.takeIf { it.isNotBlank() },
+                                            mcu.freqMhz.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.0f MHz", it) }
+                                        ).joinToString(" • ")
+                                        if (chipText.isNotBlank()) Text(chipText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    if (mcu.version.isNotBlank()) {
+                                        Text(mcu.version, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    val loadRatio = (mcu.loadPercent / 100.0).toFloat().coerceIn(0f, 1f)
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(String.format(Locale.US, "%s: %.1f%%", f.mcuLoadLabel, mcu.loadPercent), style = MaterialTheme.typography.labelSmall)
+                                        Text(String.format(Locale.US, "%s: %.0f µs • SRTT: %.2f ms", f.mcuTaskAvgLabel, mcu.taskAvgUs, mcu.srttMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { loadRatio },
+                                        color = if (mcu.loadPercent >= 75.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        if (hasBusErrors) "${f.mcuBusErrorsLabel}: retx=${mcu.bytesRetransmit}, inv=${mcu.bytesInvalid}, stall=${mcu.stalledBytes}"
+                                        else "✓ ${f.mcuNoBusErrors}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hasBusErrors) MaterialTheme.colorScheme.error else Color(0xFF10B981)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Text(f.logsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { openLog("klippy.log") }, modifier = Modifier.weight(1f)) {
+                            Text("klippy.log", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { openLog("moonraker.log") }, modifier = Modifier.weight(1f)) {
+                            Text("moonraker.log", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
 
                     if (st.services.isNotEmpty()) {
@@ -1175,6 +1448,33 @@ fun DesktopSystemHealthAndUpdatesDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(s.close) } }
     )
+
+    activeLogName?.let { logFile ->
+        AlertDialog(
+            onDismissRequest = { activeLogName = null },
+            title = {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(logFile, style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { openLog(logFile) }) { Icon(Icons.Default.Refresh, contentDescription = s.refresh) }
+                }
+            },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    if (logLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (logText.isBlank()) {
+                        Text(f.logEmpty, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(
+                            logText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp)
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { activeLogName = null }) { Text(s.close) } }
+        )
+    }
 }
 
 @Composable

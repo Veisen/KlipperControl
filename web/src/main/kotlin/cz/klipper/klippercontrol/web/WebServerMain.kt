@@ -1027,6 +1027,17 @@ fun main(args: Array<String>) {
                     }
                 }
 
+                get("/system/log") {
+                    val name = call.request.queryParameters["name"]?.trim().orEmpty()
+                    val clean = if (name == "moonraker.log") "moonraker.log" else "klippy.log"
+                    val (content, err) = backend.moonraker.fetchLogTail(clean)
+                    if (content == null) {
+                        call.respondJson(JSONObject().put("error", err ?: "Log není dostupný"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("name", clean).put("content", content))
+                    }
+                }
+
                 post("/system/service") {
                     val o = JSONObject(call.receiveText())
                     val service = o.optString("service", "")

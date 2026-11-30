@@ -1111,6 +1111,19 @@
         </div>
       `);
     }
+    const thrFlags = p.throttledFlags || [];
+    const thrBits = Number(p.throttledBits || 0);
+    if (p.connected && (thrFlags.length > 0 || thrBits !== 0)) {
+      bannersHtml.push(`
+        <div class="banner-error">
+          <div>
+            <strong>⚠ ${esc(s.throttleAlertTitle || 'Power / Thermal Throttle Warning')} (0x${thrBits.toString(16)})</strong>
+            ${thrFlags.length ? `<div class="subtext" style="color:#fecaca">${esc(thrFlags.join(', '))}</div>` : ''}
+            <div class="subtext" style="color:#fecaca;opacity:0.9">${esc(s.throttleAlertDesc || '')}</div>
+          </div>
+        </div>
+      `);
+    }
     const announcements = (p.announcements || []).filter(a => !a.dismissed).slice(0, 3);
     announcements.forEach(ann => {
       const isHigh = /^(high|critical)$/i.test(ann.priority || '');
@@ -4184,12 +4197,31 @@
 
   async function openSystemAndUpdatesModal() {
     const s = S();
+    let currentStats = null;
+    let currentUpdates = null;
+    let activeLogName = null;
+    let activeLogText = '';
+    let activeLogLoading = false;
+
     const renderModal = (stats, updates, loading, msg = '') => {
+      currentStats = stats;
+      currentUpdates = updates;
       const repos = updates?.repos || [];
       const anyUpdate = repos.some(r => r.hasUpdate);
+      const thrFlags = stats?.throttledFlags || [];
+      const thrBits = Number(stats?.throttledBits || 0);
+      const hasThrottle = thrBits !== 0 || thrFlags.length > 0;
+      const hostMeta = [
+        stats?.osDistro,
+        stats?.cpuModel,
+        (stats?.cpuCount || 0) > 0 ? `${stats.cpuCount} ${s.hostCoresLabel || 'cores'}` : ''
+      ].filter(Boolean).join(' • ');
+      const loadSuffix = stats?.hostLoad1m != null ? ` • ${s.hostLoadLabel || 'Load (1m)'} ${Number(stats.hostLoad1m).toFixed(2)}` : '';
+      const mcus = stats?.mcus || [];
+
       openModal(`
         <div class="card-header">
-          <h3 class="card-title">${esc(s.systemAndUpdatesTitle || 'Systém, služby & Update Manager')}</h3>
+          <h3 class="card-title">${esc(s.systemAndUpdatesTitle || 'Unit Diagnostics, Services & Update Manager')}</h3>
           <div class="row">
             <button class="btn btn-sm" id="mSysRefresh">${esc(s.refresh)}</button>
             <button class="btn btn-sm" id="mClose">✕</button>
@@ -4201,9 +4233,9 @@
           ${stats ? `
             <div class="col-stack">
               <div style="font-weight:700;font-size:14px">${esc(s.hostHealthTitle || 'Host Health')}</div>
-              ${stats.osDistro ? `<div class="subtext">${esc(stats.osDistro)}</div>` : ''}
+              ${hostMeta ? `<div class="subtext">${esc(hostMeta)}</div>` : ''}
               <div>
-                <div class="row-between subtext"><span>CPU</span><strong>${(stats.cpuPercent || 0).toFixed(1)}%${stats.hostTempC != null ? ` (${Number(stats.hostTempC).toFixed(1)} °C)` : ''}</strong></div>
+                <div class="row-between subtext"><span>CPU</span><strong>${(stats.cpuPercent || 0).toFixed(1)}%${stats.hostTempC != null ? ` (${Number(stats.hostTempC).toFixed(1)} °C)` : ''}${esc(loadSuffix)}</strong></div>
                 <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${Math.min(100, Math.round(stats.cpuPercent || 0))}%"></div></div>
               </div>
               ${(stats.memTotalMb || 0) > 0 ? `
@@ -4218,7 +4250,58 @@
                   <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${Math.min(100, Math.round(((stats.diskTotalGb - (stats.diskFreeGb || 0)) / stats.diskTotalGb) * 100))}%"></div></div>
                 </div>
               ` : ''}
-              ${(stats.throttledFlags && stats.throttledFlags.length > 0) ? `<div class="subtext" style="color:var(--danger)">⚠ ${esc(stats.throttledFlags.join(', '))}</div>` : ''}
+              <div style="padding:8px 10px;border-radius:8px;border:1px solid ${hasThrottle ? 'var(--danger)' : '#10b981'};background:${hasThrottle ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.1)'}">
+                <div style="font-weight:700;font-size:12px;color:${hasThrottle ? 'var(--danger)' : '#10b981'}">
+                  ${hasThrottle ? `⚠ ${esc(s.throttleAlertTitle || 'Throttle warning')} (0x${thrBits.toString(16)})` : `✓ ${esc(s.throttleOkLabel || 'Power & thermal OK')} (0x0)`}
+                </div>
+                ${thrFlags.length ? `<div class="subtext" style="color:var(--danger);margin-top:2px">${esc(thrFlags.join(', '))}</div>` : ''}
+              </div>
+            </div>
+            ${mcus.length > 0 ? `
+              <div class="col-stack">
+                <div style="font-weight:700;font-size:14px">${esc(s.mcuUnitsTitle || 'Klipper MCU Units')}</div>
+                ${mcus.map(m => {
+                  const busErr = (m.bytesRetransmit || 0) > 0 || (m.bytesInvalid || 0) > 0 || (m.stalledBytes || 0) > 0;
+                  const loadPct = Math.max(0, Math.min(100, Number(m.loadPercent || 0)));
+                  const chipMeta = [m.chip, (m.freqMhz || 0) > 0 ? `${Number(m.freqMhz).toFixed(0)} MHz` : ''].filter(Boolean).join(' • ');
+                  return `
+                    <div class="file-row" style="flex-direction:column;align-items:stretch;gap:6px;padding:10px;border:1px solid ${busErr ? 'var(--danger)' : 'var(--border)'}">
+                      <div class="row-between">
+                        <strong>${esc(m.name)}</strong>
+                        ${chipMeta ? `<span class="subtext" style="color:var(--primary)">${esc(chipMeta)}</span>` : ''}
+                      </div>
+                      ${m.version ? `<div class="subtext" style="word-break:break-all">${esc(m.version)}</div>` : ''}
+                      <div class="row-between subtext">
+                        <span>${esc(s.mcuLoadLabel || 'MCU Load')}: <strong>${loadPct.toFixed(1)}%</strong></span>
+                        <span>${esc(s.mcuTaskAvgLabel || 'Task avg')}: ${Number(m.taskAvgUs || 0).toFixed(0)} µs • SRTT: ${Number(m.srttMs || 0).toFixed(2)} ms</span>
+                      </div>
+                      <div class="progress-track"><div class="progress-fill" style="width:${Math.round(loadPct)}%;${loadPct >= 75 ? 'background:var(--danger)' : ''}"></div></div>
+                      <div class="subtext" style="color:${busErr ? 'var(--danger)' : '#10b981'}">
+                        ${busErr ? `${esc(s.mcuBusErrorsLabel || 'Bus errors')}: retx=${m.bytesRetransmit || 0}, inv=${m.bytesInvalid || 0}, stall=${m.stalledBytes || 0}` : `✓ ${esc(s.mcuNoBusErrors || 'No bus errors')}`}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+            <div class="col-stack">
+              <div style="font-weight:700;font-size:14px">${esc(s.logsTitle || 'Klipper / Moonraker Logs')}</div>
+              <div class="row">
+                <button class="btn btn-sm" data-sys-log="klippy.log">klippy.log</button>
+                <button class="btn btn-sm" data-sys-log="moonraker.log">moonraker.log</button>
+              </div>
+              ${activeLogName ? `
+                <div class="col-stack" style="border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--surface-2)">
+                  <div class="row-between">
+                    <strong>${esc(activeLogName)}</strong>
+                    <div class="row">
+                      <button class="btn btn-sm" id="mSysLogRefresh">${esc(s.refresh)}</button>
+                      <button class="btn btn-sm" id="mSysLogClose">✕</button>
+                    </div>
+                  </div>
+                  ${activeLogLoading ? `<div class="subtext">${esc(s.loading || 'Loading...')}</div>` : `<pre style="margin:0;max-height:240px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-word">${esc(activeLogText || s.logEmpty || 'Log is empty.')}</pre>`}
+                </div>
+              ` : ''}
             </div>
             ${(stats.services && stats.services.length > 0) ? `
               <div class="col-stack">
@@ -4250,6 +4333,16 @@
       `, true);
       document.getElementById('mClose').onclick = closeModal;
       document.getElementById('mSysRefresh').onclick = loadAll;
+      document.querySelectorAll('[data-sys-log]').forEach(b => {
+        b.onclick = () => openLogTail(b.dataset.sysLog);
+      });
+      document.getElementById('mSysLogRefresh')?.addEventListener('click', () => {
+        if (activeLogName) openLogTail(activeLogName);
+      });
+      document.getElementById('mSysLogClose')?.addEventListener('click', () => {
+        activeLogName = null;
+        renderModal(currentStats, currentUpdates, false);
+      });
       document.getElementById('mSysUpdateAll')?.addEventListener('click', async () => {
         try {
           await apiJson('/api/system/upgrade', { method: 'POST', body: JSON.stringify({ target: 'all' }) });
@@ -4278,6 +4371,20 @@
           }
         };
       });
+    };
+    const openLogTail = async (name) => {
+      activeLogName = name;
+      activeLogLoading = true;
+      activeLogText = '';
+      renderModal(currentStats, currentUpdates, false);
+      try {
+        const res = await apiJson(`/api/system/log?name=${encodeURIComponent(name)}`);
+        activeLogText = res.content || '';
+      } catch (e) {
+        activeLogText = `${S().errorTitle || 'Error'}: ${e.message}`;
+      }
+      activeLogLoading = false;
+      renderModal(currentStats, currentUpdates, false);
     };
     const loadAll = async () => {
       renderModal(null, null, true);

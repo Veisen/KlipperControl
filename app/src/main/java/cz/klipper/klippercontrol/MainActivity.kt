@@ -1925,6 +1925,7 @@ fun PrinterTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 headerRow()
+                ThrottleWarningBanner(state)
                 AnnouncementsBanner(state, moonraker)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1963,6 +1964,7 @@ fun PrinterTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             headerRow()
+            ThrottleWarningBanner(state)
             AnnouncementsBanner(state, moonraker)
             visibleCardIds.forEach { cardId ->
                 key(cardId) { renderDashboardCard(cardId, compactPrint = false) }
