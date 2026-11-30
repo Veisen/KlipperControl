@@ -984,7 +984,6 @@ fun PrinterTab(
     var showPowerOffConfirm by remember { mutableStateOf(false) }
     var showFleetDialog by remember { mutableStateOf(false) }
     var showKlipperErrorDialog by remember { mutableStateOf(false) }
-    var showPidDialog by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(activeProfile?.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
@@ -1512,48 +1511,16 @@ fun PrinterTab(
 
                     OutlinedButton(
                         enabled = !isPrinting,
-                        onClick = { moonraker.bedMeshCalibrate() },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Bed Mesh", maxLines = 1) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        enabled = !isPrinting,
-                        onClick = { moonraker.sendGcode("PROBE_EDDY_NG_TAP") },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("EDDYng Tap", maxLines = 1) }
-
-                    OutlinedButton(
-                        enabled = !isPrinting,
-                        onClick = { showPidDialog = true },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(s.pidTuningTitle, maxLines = 1) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (state.toolheads.size > 1) {
-                        OutlinedButton(
-                            enabled = !isPrinting,
-                            onClick = { moonraker.detachToolhead() },
-                            modifier = Modifier.weight(1f)
-                        ) { Text(s.detachHead, maxLines = 1) }
-                    }
-                    OutlinedButton(
-                        enabled = !isPrinting,
                         onClick = { moonraker.motorsOff() },
                         modifier = Modifier.weight(1f)
                     ) { Text(s.motorsOffAction, maxLines = 1) }
-
-                    FilledTonalButton(
+                }
+                if (state.toolheads.size > 1) {
+                    OutlinedButton(
                         enabled = !isPrinting,
-                        onClick = { moonraker.saveConfig() },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("SAVE_CONFIG", maxLines = 1) }
+                        onClick = { moonraker.detachToolhead() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(s.detachHead, maxLines = 1) }
                 }
             }
         }
@@ -2129,63 +2096,6 @@ fun PrinterTab(
             },
             dismissButton = {
                 TextButton(onClick = { showKlipperErrorDialog = false }) { Text(s.close) }
-            }
-        )
-    }
-
-    if (showPidDialog) {
-        val heaterOptions = buildList {
-            state.toolheads.forEach { add(it.objectName to "${it.label} (${it.objectName})") }
-            add("heater_bed" to "${s.bedLabel} (heater_bed)")
-        }
-        var selectedHeater by remember { mutableStateOf(heaterOptions.first().first) }
-        var targetInput by remember(selectedHeater) {
-            mutableStateOf(if (selectedHeater == "heater_bed") "60" else "210")
-        }
-
-        AppAlertDialog(
-            onDismissRequest = { showPidDialog = false },
-            title = { Text(s.pidTuningTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        heaterOptions.forEach { (obj, label) ->
-                            FilterChip(
-                                selected = selectedHeater == obj,
-                                onClick = { selectedHeater = obj },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = targetInput,
-                        onValueChange = { targetInput = it.filter { c -> c.isDigit() } },
-                        label = { Text(s.targetTemp) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        s.pidSaveHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val temp = targetInput.toIntOrNull() ?: 210
-                    moonraker.pidCalibrate(selectedHeater, temp)
-                    showPidDialog = false
-                }) { Text(s.send) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPidDialog = false }) { Text(s.cancel) }
             }
         )
     }

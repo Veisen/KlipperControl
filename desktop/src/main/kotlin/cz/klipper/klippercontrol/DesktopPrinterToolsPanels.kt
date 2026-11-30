@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -769,22 +770,33 @@ fun DesktopBedMeshCard(state: PrinterState, moonraker: MoonrakerClient) {
 fun DesktopCalibrationAndShaperCard(state: PrinterState, moonraker: MoonrakerClient) {
     val f = rememberDesktopPrinterToolsStrings()
     val s = LocalStrings.current
+    val isPrinting = state.printState == "printing"
     var showProbeWizard by remember { mutableStateOf(false) }
+    var showPidDialog by remember { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(f.calibrationTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(enabled = !isPrinting, onClick = { moonraker.bedMeshCalibrate() }) {
+                    Text("Bed Mesh", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(enabled = !isPrinting, onClick = { moonraker.sendGcode("PROBE_EDDY_NG_TAP") }) {
+                    Text("EDDYng Tap", style = MaterialTheme.typography.labelMedium)
+                }
                 if (state.hasProbe) {
-                    FilledTonalButton(onClick = { showProbeWizard = true }) {
+                    FilledTonalButton(enabled = !isPrinting, onClick = { showProbeWizard = true }) {
                         Text(f.probeWizardBtn, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                OutlinedButton(onClick = { moonraker.screwsTiltCalculate() }) {
+                OutlinedButton(enabled = !isPrinting, onClick = { moonraker.screwsTiltCalculate() }) {
                     Text(f.screwsTiltBtn, style = MaterialTheme.typography.labelMedium)
                 }
-                OutlinedButton(onClick = { moonraker.motorsOff() }) {
-                    Text(s.motorsOffAction, style = MaterialTheme.typography.labelMedium)
+                OutlinedButton(enabled = !isPrinting, onClick = { showPidDialog = true }) {
+                    Text(s.pidTuningTitle, style = MaterialTheme.typography.labelMedium)
+                }
+                FilledTonalButton(enabled = !isPrinting, onClick = { moonraker.saveConfig() }) {
+                    Text("SAVE_CONFIG", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -806,12 +818,56 @@ fun DesktopCalibrationAndShaperCard(state: PrinterState, moonraker: MoonrakerCli
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(onClick = { moonraker.shaperCalibrate() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                    OutlinedButton(enabled = !isPrinting, onClick = { moonraker.shaperCalibrate() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(f.shaperCalibrateBtn, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
         }
+    }
+
+    if (showPidDialog) {
+        val heaterOptions = buildList {
+            state.toolheads.forEach { add(it.objectName to "${it.label} (${it.objectName})") }
+            add("heater_bed" to "${s.bedLabel} (heater_bed)")
+        }
+        var selectedHeater by remember { mutableStateOf(heaterOptions.first().first) }
+        var targetInput by remember(selectedHeater) {
+            mutableStateOf(if (selectedHeater == "heater_bed") "60" else "210")
+        }
+
+        AlertDialog(
+            onDismissRequest = { showPidDialog = false },
+            title = { Text(s.pidTuningTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        heaterOptions.forEach { (obj, label) ->
+                            FilterChip(selected = selectedHeater == obj, onClick = { selectedHeater = obj }, label = { Text(label) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = targetInput,
+                        onValueChange = { targetInput = it.filter { c -> c.isDigit() } },
+                        label = { Text(s.targetTemp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(s.pidSaveHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val temp = targetInput.toIntOrNull() ?: 210
+                    moonraker.pidCalibrate(selectedHeater, temp)
+                    showPidDialog = false
+                }) { Text(s.send) }
+            },
+            dismissButton = { TextButton(onClick = { showPidDialog = false }) { Text(s.cancel) } }
+        )
     }
 
     if (showProbeWizard) {

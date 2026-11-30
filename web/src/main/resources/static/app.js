@@ -1609,7 +1609,7 @@
       tuningSlot.innerHTML = '';
     }
 
-    // 8. Quick Actions & Calibration Card
+    // 8. Quick Actions Card
     const quickSlot = slotMap.quick_actions;
     if (visibleSet.has('quick_actions')) {
       const isPrinting = p.printState === 'printing';
@@ -1617,28 +1617,18 @@
       quickSlot.innerHTML = `
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">${esc(s.cardQuickActions || 'Rychlé akce a kalibrace')}</h3>
+            <h3 class="card-title">${esc(s.cardQuickActions || 'Rychlé akce')}</h3>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-sm" id="qaHome" ${disAttr}>Home (G28)</button>
-            <button type="button" class="btn btn-sm" id="qaBedMesh" ${disAttr}>${esc(s.bedMesh)}</button>
-            <button type="button" class="btn btn-sm" id="qaEddyTap" ${disAttr}>EDDYng Tap</button>
-            <button type="button" class="btn btn-sm" id="qaPid" ${disAttr}>${esc(s.pidTune)}</button>
             ${(p.toolheads?.length || 0) > 1 ? `<button type="button" class="btn btn-sm" id="qaDetach" ${disAttr}>${esc(s.detachHead)}</button>` : ''}
             <button type="button" class="btn btn-sm" id="qaMotorsOff" ${disAttr}>${esc(s.motorsOff)}</button>
-            <button type="button" class="btn btn-sm btn-tonal" id="qaSaveConfig" ${disAttr}>SAVE_CONFIG</button>
           </div>
         </div>
       `;
       document.getElementById('qaHome').onclick = () => sendCmd('home', { axes: '' });
-      document.getElementById('qaBedMesh').onclick = () => sendCmd('bed_mesh');
-      document.getElementById('qaEddyTap').onclick = () => sendCmd('gcode', { script: 'PROBE_EDDY_NG_TAP' });
-      document.getElementById('qaPid').onclick = () => openPidModal();
       document.getElementById('qaDetach')?.addEventListener('click', () => sendCmd('detach_tool'));
       document.getElementById('qaMotorsOff').onclick = () => sendCmd('motors_off');
-      document.getElementById('qaSaveConfig').onclick = () => {
-        if (confirm(S().confirmSaveConfig || 'Run SAVE_CONFIG?')) sendCmd('save_config');
-      };
     } else {
       quickSlot.innerHTML = '';
     }
@@ -1669,43 +1659,6 @@
         });
       }
     }
-  }
-
-  function openPidModal() {
-    const s = S();
-    const p = appState.printer;
-    openModal(`
-      <div class="card-header"><h3 class="card-title">${esc(s.pidTune)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
-      <div class="col-stack">
-        <div class="field">
-          <label>Heater</label>
-          <select class="select" id="mPidHeater">
-            ${(p.toolheads || []).map(t => `<option value="${esc(t.objectName)}">${esc(t.label)}</option>`).join('')}
-            <option value="heater_bed">Bed</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>Target (°C)</label>
-          <input id="mPidTemp" class="input" type="number" value="210"/>
-        </div>
-        <div class="row" style="justify-content:flex-end">
-          <button class="btn btn-primary" id="mPidStart">${esc(s.pidTune)}</button>
-        </div>
-      </div>
-    `);
-    document.getElementById('mClose').onclick = closeModal;
-    document.getElementById('mPidHeater').onchange = (e) => {
-      const tempInp = document.getElementById('mPidTemp');
-      if (e.target.value === 'heater_bed' && tempInp.value === '210') tempInp.value = '60';
-      else if (e.target.value !== 'heater_bed' && tempInp.value === '60') tempInp.value = '210';
-    };
-    document.getElementById('mPidStart').onclick = () => {
-      sendCmd('pid_calibrate', {
-        heater: document.getElementById('mPidHeater').value,
-        target: parseInt(document.getElementById('mPidTemp').value, 10) || 210
-      });
-      closeModal();
-    };
   }
 
   function openVelocityLimitsModal() {
@@ -2789,14 +2742,16 @@
           ` : ''}
 
           <div class="card col-stack">
-            <div class="card-header"><h3 class="card-title">${esc(s.calibrationTitle || 'Kalibrace & Systém')}</h3></div>
+            <div class="card-header"><h3 class="card-title">${esc(s.calibrationTitle || 'Kalibrace & Input Shaper')}</h3></div>
+            ${(() => {
+              const disCal = p.printState === 'printing' ? 'disabled' : '';
+              return `
             <div class="row">
-              <button class="btn btn-sm" id="btnMotorsOff">${esc(s.motorsOff)}</button>
-              <button class="btn btn-tonal btn-sm" id="btnBedMesh">${esc(s.bedMesh)}</button>
-              ${p.hasProbe ? `<button class="btn btn-tonal btn-sm" id="btnProbeWizard">${esc(s.probeWizardBtn || 'Paper Test')}</button>` : ''}
-              <button class="btn btn-sm" id="btnScrewsTilt">${esc(s.screwsTiltBtn || 'SCREWS_TILT')}</button>
-              <button class="btn btn-sm" id="btnEddyTap">EDDYng Tap</button>
-              <button class="btn btn-primary btn-sm" id="btnSaveConfig">${esc(s.saveConfig)}</button>
+              <button class="btn btn-tonal btn-sm" id="btnBedMesh" ${disCal}>${esc(s.bedMesh)}</button>
+              <button class="btn btn-sm" id="btnEddyTap" ${disCal}>EDDYng Tap</button>
+              ${p.hasProbe ? `<button class="btn btn-tonal btn-sm" id="btnProbeWizard" ${disCal}>${esc(s.probeWizardBtn || 'Paper Test')}</button>` : ''}
+              <button class="btn btn-sm" id="btnScrewsTilt" ${disCal}>${esc(s.screwsTiltBtn || 'SCREWS_TILT')}</button>
+              <button class="btn btn-primary btn-sm" id="btnSaveConfig" ${disCal}>${esc(s.saveConfig)}</button>
             </div>
             ${p.hasInputShaper ? `
               <div class="row-between" style="padding:8px 10px;background:var(--surface-2);border-radius:10px;border:1px solid var(--border)">
@@ -2804,17 +2759,18 @@
                   <div style="font-weight:700;font-size:13px">${esc(s.inputShaperTitle || 'Input Shaper')}</div>
                   <div class="subtext">X: ${esc((p.shaperTypeX || '—').toUpperCase())} @ ${(Number(p.shaperFreqX) || 0).toFixed(1)} Hz • Y: ${esc((p.shaperTypeY || '—').toUpperCase())} @ ${(Number(p.shaperFreqY) || 0).toFixed(1)} Hz</div>
                 </div>
-                <button class="btn btn-sm" id="btnShaperCalibrate">${esc(s.shaperCalibrateBtn || 'Kalibrovat Shaper')}</button>
+                <button class="btn btn-sm" id="btnShaperCalibrate" ${disCal}>${esc(s.shaperCalibrateBtn || 'Kalibrovat Shaper')}</button>
               </div>
             ` : ''}
             <div class="row">
-              <select class="select input-inline" id="selPidHeater">
+              <select class="select input-inline" id="selPidHeater" ${disCal}>
                 ${(p.toolheads || []).map(t => `<option value="${esc(t.objectName)}">${esc(t.label)}</option>`).join('')}
                 <option value="heater_bed">Bed</option>
               </select>
-              <input class="input input-inline" id="inpPidTemp" type="number" value="210" style="width:90px"/>
-              <button class="btn btn-tonal btn-sm" id="btnPidRun">${esc(s.pidTune)}</button>
-            </div>
+              <input class="input input-inline" id="inpPidTemp" type="number" value="210" style="width:90px" ${disCal}/>
+              <button class="btn btn-tonal btn-sm" id="btnPidRun" ${disCal}>${esc(s.pidTune)}</button>
+            </div>`;
+            })()}
             <div class="row">
               <button class="btn btn-warning btn-sm" id="btnRestartKlipper">${esc(s.restartKlipper)}</button>
               <button class="btn btn-warning btn-sm" id="btnFwRestart">${esc(s.fwRestart)}</button>
@@ -2836,7 +2792,6 @@
     main.querySelectorAll('[data-ext-dist]').forEach(b => b.onclick = () => { appState.extrudeDist = Number(b.dataset.extDist); renderControlTab(); });
     document.getElementById('btnExtrude').onclick = () => sendCmd('extrude', { dist: appState.extrudeDist });
     document.getElementById('btnRetract').onclick = () => sendCmd('extrude', { dist: -appState.extrudeDist });
-    document.getElementById('btnMotorsOff').onclick = () => sendCmd('motors_off');
     document.getElementById('btnBedMesh').onclick = () => sendCmd('bed_mesh');
     document.getElementById('btnProbeWizard')?.addEventListener('click', openProbeWizardModal);
     document.getElementById('btnScrewsTilt')?.addEventListener('click', () => sendCmd('screws_tilt'));
