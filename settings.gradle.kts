@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "KlipperControl"
 include(":app")
+include(":slicer")
 include(":desktop")
 include(":wear")
 include(":web")

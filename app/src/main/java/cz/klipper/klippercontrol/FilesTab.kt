@@ -133,6 +133,7 @@ fun FilesTab(
     var playingVideoFile by remember { mutableStateOf<Pair<String, File>?>(null) }
     var viewingImage by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
     var previewGcodePath by remember { mutableStateOf<String?>(null) }
+    var showSlicerDialog by remember { mutableStateOf(false) }
     var pendingSave by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
 
     fun markAsDownloaded(root: String, path: String) {
@@ -396,6 +397,16 @@ fun FilesTab(
                     },
                     label = { Text(if (selectionMode) "${s.select} (${selectedPaths.size})" else s.select) }
                 )
+            }
+            if (currentRoot == "gcodes" && !LocalIsCarSurface.current) {
+                FilledTonalButton(
+                    onClick = { showSlicerDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Orca Slicer (STL / 3MF / OBJ / STEP → G-code)", maxLines = 1)
+                }
             }
         }
 
@@ -1110,6 +1121,17 @@ fun FilesTab(
             moonraker = moonraker,
             state = printerState,
             onDismiss = { previewGcodePath = null }
+        )
+    }
+
+    if (showSlicerDialog) {
+        SlicerDialog(
+            moonraker = moonraker,
+            onDismiss = { showSlicerDialog = false },
+            onPrintStarted = {
+                showSlicerDialog = false
+                onPrintStarted()
+            }
         )
     }
 

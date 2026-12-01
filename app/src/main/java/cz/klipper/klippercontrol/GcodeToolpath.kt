@@ -25,8 +25,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -465,15 +468,16 @@ fun GcodeToolpathPreviewDialog(
     filename: String,
     moonraker: MoonrakerClient,
     state: PrinterState,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    localGcodeFile: File? = null
 ) {
     val s = LocalStrings.current
     val gs = remember(s.tabPrinter) { resolveGcodePreviewStrings(s.tabPrinter) }
-    var model by remember(filename) { mutableStateOf<GcodeToolpathModel?>(null) }
-    var isLoading by remember(filename) { mutableStateOf(true) }
-    var errorMsg by remember(filename) { mutableStateOf<String?>(null) }
+    var model by remember(filename, localGcodeFile) { mutableStateOf<GcodeToolpathModel?>(null) }
+    var isLoading by remember(filename, localGcodeFile) { mutableStateOf(true) }
+    var errorMsg by remember(filename, localGcodeFile) { mutableStateOf<String?>(null) }
 
-    val isPrintingSameFile = state.filename.isNotBlank() && (
+    val isPrintingSameFile = localGcodeFile == null && state.filename.isNotBlank() && (
         state.filename.equals(filename, ignoreCase = true) ||
             state.filename.substringAfterLast("/").equals(filename.substringAfterLast("/"), ignoreCase = true)
     ) && (state.printState == "printing" || state.printState == "paused")
@@ -485,19 +489,36 @@ fun GcodeToolpathPreviewDialog(
     var zoom by remember(filename) { mutableFloatStateOf(1f) }
     var panOffset by remember(filename) { mutableStateOf(Offset.Zero) }
 
-    LaunchedEffect(filename) {
+    LaunchedEffect(filename, localGcodeFile) {
         isLoading = true
         errorMsg = null
         model = null
-        moonraker.streamGcodeToolpath(filename) { parsed, err ->
-            isLoading = false
-            if (parsed != null) {
-                model = parsed
-                if (!isPrintingSameFile && parsed.layers.isNotEmpty()) {
-                    selectedLayerIdx = 0
+        if (localGcodeFile != null) {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    localGcodeFile.inputStream().use { input ->
+                        GcodeToolpathParser.parse(filename, input)
+                    }
                 }
-            } else {
-                errorMsg = err ?: s.errorPrefix
+            }
+            isLoading = false
+            parsed.onSuccess {
+                model = it
+                if (it.layers.isNotEmpty()) selectedLayerIdx = 0
+            }.onFailure { err ->
+                errorMsg = err.message ?: s.errorPrefix
+            }
+        } else {
+            moonraker.streamGcodeToolpath(filename) { parsed, err ->
+                isLoading = false
+                if (parsed != null) {
+                    model = parsed
+                    if (!isPrintingSameFile && parsed.layers.isNotEmpty()) {
+                        selectedLayerIdx = 0
+                    }
+                } else {
+                    errorMsg = err ?: s.errorPrefix
+                }
             }
         }
     }
