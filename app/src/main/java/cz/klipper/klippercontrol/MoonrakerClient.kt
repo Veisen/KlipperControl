@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -55,11 +56,29 @@ data class FanState(
     val rpm: Double? = null
 )
 
+enum class WebcamProtocol {
+    WEBRTC,
+    MJPEG,
+    ADAPTIVE_MJPEG,
+    HLS,
+    RTSP,
+    VIDEO_STREAM,
+    SNAPSHOT,
+    REMOTE_SCREEN
+}
+
 data class WebcamInfo(
     val name: String,
     val streamUrl: String,
     val service: String,
-    val snapshotUrl: String = ""
+    val snapshotUrl: String = "",
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val rotation: Int = 0,
+    val targetFps: Int = 15,
+    val aspectRatio: String = "16:9",
+    val location: String = "",
+    val source: String = ""
 ) {
     val isRemoteScreen: Boolean
         get() {
@@ -80,13 +99,62 @@ data class WebcamInfo(
                 snap.contains("/screen")
         }
 
+    val detectedProtocol: WebcamProtocol
+        get() {
+            if (isRemoteScreen) return WebcamProtocol.REMOTE_SCREEN
+            val svc = service.trim().lowercase()
+            val u = streamUrl.trim().lowercase()
+            val snap = snapshotUrl.trim().lowercase()
+            return when {
+                u.startsWith("rtsp://") || u.startsWith("rtsps://") || svc == "rtsp" -> WebcamProtocol.RTSP
+                svc.contains("hls") || u.contains(".m3u8") -> WebcamProtocol.HLS
+                svc.contains("webrtc") ||
+                    svc.contains("janus") ||
+                    svc.contains("go2rtc") ||
+                    svc.contains("mediamtx") ||
+                    u.contains("webrtc") ||
+                    u.contains("whep") ||
+                    u.contains("/api/ws") -> WebcamProtocol.WEBRTC
+                svc == "mjpegstreamer-adaptive" -> WebcamProtocol.ADAPTIVE_MJPEG
+                svc.contains("mjpeg") ||
+                    svc.contains("uv4l-mjpeg") ||
+                    u.contains("action=stream") ||
+                    u.endsWith(".mjpg") ||
+                    u.endsWith(".mjpeg") ||
+                    u.contains("/stream.mjpeg") -> WebcamProtocol.MJPEG
+                svc.contains("ipstream") ||
+                    u.contains(".mp4") ||
+                    u.contains(".webm") ||
+                    u.contains(".mkv") ||
+                    u.contains("/api/stream.mp4") -> WebcamProtocol.VIDEO_STREAM
+                u.isBlank() && snap.isNotBlank() -> WebcamProtocol.SNAPSHOT
+                u.isNotBlank() -> WebcamProtocol.MJPEG
+                else -> WebcamProtocol.SNAPSHOT
+            }
+        }
+
     val isWebRtc: Boolean
-        get() = service.contains("webrtc", ignoreCase = true) || streamUrl.contains("webrtc", ignoreCase = true)
+        get() = detectedProtocol == WebcamProtocol.WEBRTC
+
     val webrtcMode: WebRtcMode
-        get() = if (service.contains("go2rtc", ignoreCase = true) || service.contains("mediamtx", ignoreCase = true) || streamUrl.contains("whep", ignoreCase = true)) {
-            WebRtcMode.WHEP
-        } else {
-            WebRtcMode.CAMERA_STREAMER
+        get() {
+            val svc = service.trim().lowercase()
+            val u = streamUrl.trim().lowercase()
+            return when {
+                svc.contains("janus") || u.contains("/janus") -> WebRtcMode.JANUS
+                svc.contains("uv4l") || u.contains("/stream/webrtc") -> WebRtcMode.UV4L
+                (svc.contains("go2rtc") || u.contains(":1984") || u.contains("/api/ws")) &&
+                    (u.startsWith("ws://") || u.startsWith("wss://") || u.contains("/api/ws")) -> WebRtcMode.GO2RTC_WS
+                svc.contains("go2rtc") ||
+                    svc.contains("mediamtx") ||
+                    u.contains("whep") ||
+                    u.contains("/api/webrtc") ||
+                    u.contains("webrtc.html") ||
+                    u.contains("stream.html") ||
+                    u.contains(":8889") ||
+                    u.contains(":1984") -> WebRtcMode.WHEP
+                else -> WebRtcMode.CAMERA_STREAMER
+            }
         }
 }
 
@@ -408,6 +476,295 @@ class MoonrakerClient {
         if (clean.isBlank()) return ""
         val scheme = if (isHttps) "https" else "http"
         return "$scheme://$clean"
+    }
+
+    private fun camBaseUrl(): String {
+        val clean = lastHostAndPort
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("wss://")
+            .removePrefix("ws://")
+            .trimEnd('/')
+        if (clean.isBlank()) return ""
+        val authority = clean.substringBefore("/")
+        val hostPart = authority.substringBefore(":")
+        val portNum = authority.substringAfter(":", "").toIntOrNull()
+        return if (isHttps) {
+            if (portNum != null && portNum !in 7125..7135 && portNum != 443) "https://$hostPart:$portNum" else "https://$hostPart"
+        } else {
+            if (portNum != null && portNum !in 7125..7135 && portNum != 80) "http://$hostPart:$portNum" else "http://$hostPart"
+        }
+    }
+
+    private fun isLanCamHost(h: String?): Boolean {
+        val low = h?.lowercase()?.trim().orEmpty()
+        if (low.isBlank()) return false
+        return low == "localhost" ||
+            low == "127.0.0.1" ||
+            low == "::1" ||
+            low.endsWith(".local") ||
+            (currentHost.isNotBlank() && low == currentHost.lowercase()) ||
+            low.startsWith("192.168.") ||
+            low.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(low)
+    }
+
+    private fun normalizeWebcamUrl(rawUrl: String): String {
+        val u = rawUrl.trim()
+        if (u.isBlank()) return ""
+        if (u.startsWith("//")) return (if (isHttps) "https:" else "http:") + u
+        val camBase = camBaseUrl()
+        if (u.startsWith("/")) return if (camBase.isNotBlank()) "$camBase$u" else u
+        if (!u.contains("://")) return if (camBase.isNotBlank()) "$camBase/$u" else u
+
+        val uri = runCatching { URI(u) }.getOrNull() ?: return u
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val uHost = uri.host.orEmpty()
+        if (scheme == "rtsp" || scheme == "rtsps") {
+            if ((uHost.equals("localhost", true) || uHost == "127.0.0.1") &&
+                currentHost.isNotBlank() && !currentHost.equals("localhost", true) && currentHost != "127.0.0.1"
+            ) {
+                val portPart = if (uri.port > 0) ":${uri.port}" else ""
+                val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+                val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+                return "$scheme://$currentHost$portPart$path$q"
+            }
+            return u
+        }
+
+        if (scheme in listOf("http", "https", "ws", "wss")) {
+            val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+            val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+            if (isHttps && isLanCamHost(uHost) && camBase.isNotBlank()) {
+                val outScheme = if (scheme.startsWith("ws")) "wss" else "https"
+                val baseAuth = camBase.substringAfter("://")
+                return "$outScheme://$baseAuth$path$q"
+            }
+            if ((uHost.equals("localhost", true) || uHost == "127.0.0.1") &&
+                currentHost.isNotBlank() && !currentHost.equals("localhost", true) && currentHost != "127.0.0.1"
+            ) {
+                val portPart = if (uri.port > 0 && uri.port !in 7125..7135) ":${uri.port}" else ""
+                return "$scheme://$currentHost$portPart$path$q"
+            }
+        }
+        return u
+    }
+
+    private fun parseWebcamObject(c: JSONObject, fallbackIndex: Int, source: String): WebcamInfo? {
+        if (!c.optBoolean("enabled", true)) return null
+        val name = c.optString("name", "").ifBlank { "Camera ${fallbackIndex + 1}" }
+        val service = c.optString("service", "").ifBlank { c.optString("type", "") }
+        val rawStream = c.optString("stream_url", "")
+            .ifBlank { c.optString("urlStream", "") }
+            .ifBlank { c.optString("url", "") }
+        val rawSnap = c.optString("snapshot_url", "")
+            .ifBlank { c.optString("urlSnapshot", "") }
+            .ifBlank { c.optString("snapUrl", "") }
+        val streamUrl = normalizeWebcamUrl(rawStream)
+        val snapUrl = normalizeWebcamUrl(rawSnap)
+        if (streamUrl.isBlank() && snapUrl.isBlank()) return null
+        val flipH = c.optBoolean("flip_horizontal", c.optBoolean("flipHorizontal", c.optBoolean("flipX", false)))
+        val flipV = c.optBoolean("flip_vertical", c.optBoolean("flipVertical", c.optBoolean("flipY", false)))
+        val rot = c.optInt("rotation", 0).let { if (it in listOf(0, 90, 180, 270)) it else 0 }
+        val fps = c.optInt("target_fps", c.optInt("targetFps", 15)).coerceIn(1, 120)
+        val ar = c.optString("aspect_ratio", c.optString("aspectRatio", "16:9")).ifBlank { "16:9" }
+        val loc = c.optString("location", "")
+        return WebcamInfo(
+            name = name,
+            streamUrl = streamUrl,
+            service = service,
+            snapshotUrl = snapUrl,
+            flipHorizontal = flipH,
+            flipVertical = flipV,
+            rotation = rot,
+            targetFps = fps,
+            aspectRatio = ar,
+            location = loc,
+            source = source
+        )
+    }
+
+    private fun parseWebcamsArray(arr: JSONArray?, source: String): List<WebcamInfo> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<WebcamInfo>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            parseWebcamObject(obj, list.size, source)?.let { list.add(it) }
+        }
+        return list
+    }
+
+    private fun parseWebcamsDbValue(valueAny: Any?, source: String): List<WebcamInfo> {
+        return when (valueAny) {
+            is JSONArray -> parseWebcamsArray(valueAny, source)
+            is JSONObject -> {
+                val arr = valueAny.optJSONArray("webcams") ?: valueAny.optJSONArray("cameras")
+                if (arr != null) {
+                    parseWebcamsArray(arr, source)
+                } else {
+                    val list = mutableListOf<WebcamInfo>()
+                    val keys = valueAny.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val item = valueAny.optJSONObject(k) ?: continue
+                        parseWebcamObject(item, list.size, source)?.let { list.add(it) }
+                    }
+                    list
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun discoverWebcamsFallbackAsync(epochHost: String) {
+        val baseApi = baseHttpUrl()
+        val camBase = camBaseUrl()
+        val hostSnapshot = currentHost
+        val httpsSnapshot = isHttps
+        if (baseApi.isBlank()) return
+
+        reconnectExecutor.execute {
+            if (lastHostAndPort != epochHost) return@execute
+            val probeClient = httpClient.newBuilder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .writeTimeout(2, TimeUnit.SECONDS)
+                .build()
+
+            fun getJson(url: String): JSONObject? = runCatching {
+                probeClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    JSONObject(res.body?.string() ?: "{}")
+                }
+            }.getOrNull()
+
+            // 1. REST /server/webcams/list
+            val restWebcams = getJson("$baseApi/server/webcams/list")
+                ?.optJSONObject("result")
+                ?.optJSONArray("webcams")
+                ?.let { parseWebcamsArray(it, "moonraker-rest") }
+                .orEmpty()
+            if (restWebcams.isNotEmpty()) {
+                if (lastHostAndPort == epochHost) _state.update { it.copy(webcams = restWebcams) }
+                return@execute
+            }
+
+            // 2. Moonraker DB namespaces (webcams, mainsail, fluidd)
+            val dbSources = listOf(
+                Triple("$baseApi/server/database/item?namespace=webcams", "moonraker-db", true),
+                Triple("$baseApi/server/database/item?namespace=mainsail&key=webcams", "mainsail-db", false),
+                Triple("$baseApi/server/database/item?namespace=fluidd&key=cameras", "fluidd-db", false)
+            )
+            for ((url, src, _) in dbSources) {
+                val valueAny = getJson(url)?.optJSONObject("result")?.opt("value")
+                val parsed = parseWebcamsDbValue(valueAny, src)
+                if (parsed.isNotEmpty()) {
+                    if (lastHostAndPort == epochHost) _state.update { it.copy(webcams = parsed) }
+                    return@execute
+                }
+            }
+
+            // 3. go2rtc /api/streams auto-discovery
+            val go2rtcBases = buildList {
+                if (camBase.isNotBlank()) add(camBase)
+                if (!httpsSnapshot && hostSnapshot.isNotBlank()) add("http://$hostSnapshot:1984")
+            }
+            for (gBase in go2rtcBases) {
+                val streamsObj = getJson("$gBase/api/streams")
+                if (streamsObj != null && streamsObj.length() > 0) {
+                    val discovered = mutableListOf<WebcamInfo>()
+                    val keys = streamsObj.keys()
+                    while (keys.hasNext()) {
+                        val sName = keys.next()
+                        if (sName.startsWith("_")) continue
+                        val enc = URLEncoder.encode(sName, "UTF-8").replace("+", "%20")
+                        discovered.add(
+                            WebcamInfo(
+                                name = sName,
+                                streamUrl = "$gBase/api/webrtc?src=$enc",
+                                service = "webrtc-go2rtc",
+                                snapshotUrl = "$gBase/api/frame.jpeg?src=$enc",
+                                source = "go2rtc"
+                            )
+                        )
+                    }
+                    if (discovered.isNotEmpty()) {
+                        if (lastHostAndPort == epochHost) _state.update { it.copy(webcams = discovered) }
+                        return@execute
+                    }
+                }
+            }
+
+            // 4. Probing common Klipper/Crowsnest/MJPEG/HLS endpoints
+            if (camBase.isBlank()) return@execute
+            val probed = mutableListOf<WebcamInfo>()
+            val snapCandidates = listOf("$camBase/webcam/?action=snapshot", "$camBase/webcam/snapshot.jpg")
+            var foundSnap = ""
+            for (sc in snapCandidates) {
+                val ok = runCatching {
+                    probeClient.newCall(Request.Builder().url(sc).get().build()).execute().use { res ->
+                        res.isSuccessful && (res.header("Content-Type")?.contains("image", true) == true)
+                    }
+                }.getOrDefault(false)
+                if (ok) {
+                    foundSnap = sc
+                    break
+                }
+            }
+
+            // WebRTC camera-streamer probe
+            val webrtcOk = runCatching {
+                val body = JSONObject().put("type", "request").toString().toRequestBody("application/json".toMediaType())
+                probeClient.newCall(Request.Builder().url("$camBase/webcam/webrtc").post(body).build()).execute().use { res ->
+                    res.isSuccessful && (res.body?.string()?.contains("\"sdp\"") == true)
+                }
+            }.getOrDefault(false)
+            if (webrtcOk) {
+                probed.add(WebcamInfo("Camera", "$camBase/webcam/webrtc", "webrtc-camerastreamer", foundSnap, source = "probe"))
+            } else {
+                // MJPEG probe
+                val mjpegCandidates = buildList {
+                    add("$camBase/webcam/?action=stream")
+                    if (!httpsSnapshot && hostSnapshot.isNotBlank()) add("http://$hostSnapshot:8080/?action=stream")
+                }
+                var mjpegFound = ""
+                for (mc in mjpegCandidates) {
+                    val ok = runCatching {
+                        probeClient.newCall(Request.Builder().url(mc).get().build()).execute().use { res ->
+                            val ct = res.header("Content-Type").orEmpty()
+                            res.isSuccessful && (ct.contains("multipart", true) || ct.contains("image", true))
+                        }
+                    }.getOrDefault(false)
+                    if (ok) {
+                        mjpegFound = mc
+                        break
+                    }
+                }
+                if (mjpegFound.isNotBlank()) {
+                    val snap = foundSnap.ifBlank { mjpegFound.replace("action=stream", "action=snapshot") }
+                    probed.add(WebcamInfo("Camera", mjpegFound, "mjpegstreamer", snap, source = "probe"))
+                } else {
+                    // HLS probe
+                    val hlsCandidates = listOf("$camBase/webcam/index.m3u8", "$camBase/webcam/stream.m3u8")
+                    val hlsFound = hlsCandidates.firstOrNull { hc ->
+                        runCatching {
+                            probeClient.newCall(Request.Builder().url(hc).get().build()).execute().use { res ->
+                                res.isSuccessful && (res.body?.string()?.contains("#EXTM3U") == true)
+                            }
+                        }.getOrDefault(false)
+                    }
+                    if (!hlsFound.isNullOrBlank()) {
+                        probed.add(WebcamInfo("Camera", hlsFound, "hlsstream", foundSnap, source = "probe"))
+                    } else if (foundSnap.isNotBlank()) {
+                        probed.add(WebcamInfo("Camera", "", "mjpegstreamer-adaptive", foundSnap, source = "probe"))
+                    }
+                }
+            }
+
+            if (probed.isNotEmpty() && lastHostAndPort == epochHost) {
+                _state.update { if (it.webcams.isEmpty()) it.copy(webcams = probed) else it }
+            }
+        }
     }
 
     private fun encodeFilePath(path: String): String {
@@ -1144,40 +1501,34 @@ class MoonrakerClient {
                 return
             }
 
+            // 0b. Živá změna kamer v Moonrakeru
+            if (method == "notify_webcams_changed") {
+                val pArr = json.optJSONArray("params")
+                val firstObj = pArr?.optJSONObject(0)
+                val directCams = parseWebcamsArray(firstObj?.optJSONArray("webcams"), "moonraker-notify")
+                if (directCams.isNotEmpty()) {
+                    _state.value = _state.value.copy(webcams = directCams)
+                } else {
+                    webcamsReqId = sendRpc("server.webcams.list")
+                }
+                return
+            }
+
             val foundLights = mutableListOf<String>()
 
             // 1. Seznam kamer z Moonrakeru
-            if (id == webcamsReqId && json.has("result")) {
-                val camsArr = json.getJSONObject("result").optJSONArray("webcams")
-                val cams = mutableListOf<WebcamInfo>()
-                if (camsArr != null) {
-                    for (i in 0 until camsArr.length()) {
-                        val c = camsArr.optJSONObject(i) ?: continue
-                        if (!c.optBoolean("enabled", true)) continue
-                        val name = c.optString("name", "Camera ${i + 1}")
-                        val service = c.optString("service", "")
-                        var url = c.optString("stream_url", "")
-                        if (url.startsWith("/")) {
-                            url = if (isHttps) {
-                                "${baseHttpUrl()}$url"
-                            } else {
-                                "http://$currentHost$url"
-                            }
-                        }
-                        var snapUrl = c.optString("snapshot_url", "")
-                        if (snapUrl.startsWith("/")) {
-                            snapUrl = if (isHttps) {
-                                "${baseHttpUrl()}$snapUrl"
-                            } else {
-                                "http://$currentHost$snapUrl"
-                            }
-                        }
-                        if (url.isNotBlank() || snapUrl.isNotBlank()) {
-                            cams.add(WebcamInfo(name, url, service, snapUrl))
-                        }
-                    }
+            if (id == webcamsReqId) {
+                val cams = if (json.has("result")) {
+                    parseWebcamsArray(json.getJSONObject("result").optJSONArray("webcams"), "moonraker")
+                } else {
+                    emptyList()
                 }
-                _state.value = _state.value.copy(webcams = cams)
+                if (cams.isNotEmpty()) {
+                    _state.value = _state.value.copy(webcams = cams)
+                } else {
+                    _state.value = _state.value.copy(webcams = emptyList())
+                    discoverWebcamsFallbackAsync(lastHostAndPort)
+                }
                 return
             }
 

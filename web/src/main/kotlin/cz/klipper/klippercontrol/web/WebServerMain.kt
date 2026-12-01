@@ -62,6 +62,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -353,21 +354,77 @@ class KlipperWebBackend {
         put("power", powerController.state.value.toJsonObject())
     }
 
+    private val cachedFfmpegPath: String? by lazy {
+        val candidates = listOf(
+            "ffmpeg",
+            "ffmpeg.exe",
+            "C:\\ffmpeg\\bin\\ffmpeg.exe",
+            "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
+            "/usr/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/opt/homebrew/bin/ffmpeg"
+        )
+        for (c in candidates) {
+            if (c.contains(File.separator) && !File(c).exists()) continue
+            val ok = runCatching {
+                val p = ProcessBuilder(c, "-version").redirectErrorStream(true).start()
+                val finished = p.waitFor(2, TimeUnit.SECONDS)
+                if (!finished) {
+                    p.destroyForcibly()
+                    false
+                } else {
+                    p.exitValue() == 0
+                }
+            }.getOrDefault(false)
+            if (ok) return@lazy c
+        }
+        null
+    }
+
+    fun ffmpegPath(): String? = cachedFfmpegPath
+
+    fun resolveCamBase(profile: PrinterProfile?): String {
+        if (profile == null) return ""
+        if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
+            return profile.effectiveEndpoint().trimEnd('/')
+        }
+        val cleanHost = profile.host
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .trim()
+            .trimEnd('/')
+            .substringBefore("/")
+        val hostPart = cleanHost.substringBefore(":")
+        if (hostPart.isBlank()) return ""
+        val portNum = cleanHost.substringAfter(":", profile.port).toIntOrNull()
+        return if (portNum != null && portNum !in 7125..7135 && portNum != 80) {
+            "http://$hostPart:$portNum"
+        } else {
+            "http://$hostPart"
+        }
+    }
+
     fun resolveWebcamList(profile: PrinterProfile?): List<WebcamInfo> {
         val cams = moonraker.state.value.webcams
         if (cams.isNotEmpty()) return cams
         val fallback = profile?.fallbackCamUrl?.trim().orEmpty()
         if (fallback.isBlank()) return emptyList()
-        val svc = if (profile?.fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
+        val svc = when (profile?.fallbackCamMode) {
+            WebRtcMode.WHEP, WebRtcMode.GO2RTC_WS -> "webrtc-go2rtc"
+            WebRtcMode.JANUS -> "webrtc-janus"
+            WebRtcMode.UV4L -> "webrtc-uv4l"
+            else -> "webrtc-camerastreamer"
+        }
         return listOf(WebcamInfo("Camera", fallback, svc, ""))
     }
 
     fun resolveCamSnapshotUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
-        val base = profile?.effectiveEndpoint().orEmpty().trimEnd('/')
+        val base = resolveCamBase(profile)
         val raw = cam.snapshotUrl.ifBlank {
             when {
                 cam.streamUrl.contains("action=stream") -> cam.streamUrl.replace("action=stream", "action=snapshot")
-                base.isNotBlank() -> "$base/webcam/snapshot.jpg"
+                cam.streamUrl.contains("/api/webrtc") -> cam.streamUrl.replace("/api/webrtc", "/api/frame.jpeg")
+                base.isNotBlank() && cam.detectedProtocol != WebcamProtocol.RTSP -> "$base/webcam/?action=snapshot"
                 else -> ""
             }
         }
@@ -375,10 +432,12 @@ class KlipperWebBackend {
     }
 
     fun resolveCamMjpegUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
-        val base = profile?.effectiveEndpoint().orEmpty().trimEnd('/')
+        val base = resolveCamBase(profile)
         val raw = when {
-            !cam.isWebRtc -> cam.streamUrl
+            cam.detectedProtocol == WebcamProtocol.MJPEG || cam.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG ->
+                cam.streamUrl.ifBlank { if (base.isNotBlank()) "$base/webcam/?action=stream" else "" }
             cam.streamUrl.contains("/webrtc") -> cam.streamUrl.substringBefore("/webrtc") + "/?action=stream"
+            cam.streamUrl.contains("/api/webrtc") -> cam.streamUrl.replace("/api/webrtc", "/api/stream.mjpeg")
             base.isNotBlank() -> "$base/webcam/?action=stream"
             else -> cam.streamUrl
         }
@@ -389,10 +448,70 @@ class KlipperWebBackend {
         return rewriteLanUrlIfRemote(cam.streamUrl, profile)
     }
 
+    fun resolveWhepUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        val u = rewriteLanUrlIfRemote(cam.streamUrl, profile)
+        val uri = runCatching { URI(u) }.getOrNull() ?: return u
+        val path = uri.rawPath.orEmpty()
+        val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+        val scheme = uri.scheme ?: "http"
+        val auth = uri.rawAuthority ?: return u
+        if (path.endsWith("/webrtc.html", true) || path.endsWith("/stream.html", true)) {
+            val prefix = path.substringBeforeLast("/")
+            return "$scheme://$auth$prefix/api/webrtc$q"
+        }
+        if (uri.port == 8889 && !path.trimEnd('/').endsWith("/whep", true)) {
+            return "$scheme://$auth${path.trimEnd('/')}/whep$q"
+        }
+        return u
+    }
+
+    fun resolveCamWsUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        val u = rewriteLanUrlIfRemote(cam.streamUrl, profile)
+        val uri = runCatching { URI(u) }.getOrNull() ?: return ""
+        val scheme = when (uri.scheme?.lowercase()) {
+            "https", "wss" -> "wss"
+            "http", "ws" -> "ws"
+            else -> return ""
+        }
+        val auth = uri.rawAuthority ?: return ""
+        val path = uri.rawPath.orEmpty()
+        val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+        val outPath = if (cam.webrtcMode == WebRtcMode.UV4L) {
+            path.ifBlank { "/stream/webrtc" }
+        } else {
+            when {
+                path.endsWith("/api/ws", true) -> path
+                path.endsWith("/api/webrtc", true) -> path.replace("/api/webrtc", "/api/ws", true)
+                path.endsWith("/webrtc.html", true) -> path.replace("/webrtc.html", "/api/ws", true)
+                path.endsWith("/stream.html", true) -> path.replace("/stream.html", "/api/ws", true)
+                else -> "${path.trimEnd('/')}/api/ws"
+            }
+        }
+        return "$scheme://$auth$outPath$q"
+    }
+
+    fun resolveCamDirectUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+        val raw = cam.streamUrl.trim()
+        if (raw.startsWith("rtsp://", true) || raw.startsWith("rtsps://", true)) {
+            val uri = runCatching { URI(raw) }.getOrNull()
+            if (uri != null && (uri.host.equals("localhost", true) || uri.host == "127.0.0.1") && profile != null) {
+                val pHost = profile.host.removePrefix("http://").removePrefix("https://").trim().substringBefore(":")
+                if (pHost.isNotBlank() && !pHost.equals("localhost", true) && pHost != "127.0.0.1") {
+                    val portPart = if (uri.port > 0) ":${uri.port}" else ""
+                    val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+                    val q = uri.rawQuery?.let { "?$it" }.orEmpty()
+                    return "${uri.scheme}://$pHost$portPart$path$q"
+                }
+            }
+            return raw
+        }
+        return rewriteLanUrlIfRemote(raw, profile)
+    }
+
     private fun rewriteLanUrlIfRemote(rawUrl: String, profile: PrinterProfile?): String {
         val u = rawUrl.trim()
         if (u.isBlank() || profile == null) return u
-        val base = profile.effectiveEndpoint().trimEnd('/')
+        val base = resolveCamBase(profile)
         if (u.startsWith("/")) return "$base$u"
         if (profile.useRemote && profile.remoteUrl.isNotBlank() && u.startsWith("http", true)) {
             val uri = runCatching { URI(u) }.getOrNull()
@@ -635,11 +754,9 @@ fun main(args: Array<String>) {
                         useRemote = o.optBoolean("use_remote", o.optBoolean("useRemote", false)),
                         remoteToken = o.optString("remote_token", o.optString("remoteToken", "")).trim(),
                         fallbackCamUrl = o.optString("cam_url", o.optString("fallbackCamUrl", "")).trim(),
-                        fallbackCamMode = if (o.optString("cam_mode", o.optString("fallbackCamMode", "")) == "WHEP") {
-                            WebRtcMode.WHEP
-                        } else {
-                            WebRtcMode.CAMERA_STREAMER
-                        },
+                        fallbackCamMode = WebRtcMode.entries.firstOrNull {
+                            it.name == o.optString("cam_mode", o.optString("fallbackCamMode", ""))
+                        } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull {
                             it.name == o.optString("power_mode", o.optString("powerMode", "NONE"))
                         } ?: PowerMode.NONE,
@@ -1464,6 +1581,29 @@ fun main(args: Array<String>) {
                         return@get
                     }
                     val snapUrl = backend.resolveCamSnapshotUrl(cam, profile)
+                    if (snapUrl.isBlank() && cam.detectedProtocol == WebcamProtocol.RTSP) {
+                        val ffmpeg = backend.ffmpegPath()
+                        val rtspUrl = backend.resolveCamDirectUrl(cam, profile)
+                        if (ffmpeg != null && rtspUrl.isNotBlank()) {
+                            val bytes = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val p = ProcessBuilder(
+                                        ffmpeg, "-nostdin", "-loglevel", "error",
+                                        "-rtsp_transport", "tcp", "-i", rtspUrl,
+                                        "-frames:v", "1", "-f", "image2", "pipe:1"
+                                    ).start()
+                                    val data = p.inputStream.readBytes()
+                                    p.waitFor(4, TimeUnit.SECONDS)
+                                    p.destroyForcibly()
+                                    data
+                                }.getOrNull()
+                            }
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                call.respondBytes(bytes, ContentType.Image.JPEG)
+                                return@get
+                            }
+                        }
+                    }
                     if (snapUrl.isBlank()) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
@@ -1493,6 +1633,38 @@ fun main(args: Array<String>) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
                     }
+                    if (cam.detectedProtocol == WebcamProtocol.RTSP || call.request.queryParameters["mode"] == "rtsp") {
+                        val ffmpeg = backend.ffmpegPath()
+                        val rtspUrl = backend.resolveCamDirectUrl(cam, profile)
+                        if (ffmpeg == null || rtspUrl.isBlank()) {
+                            call.respondJson(
+                                JSONObject().put("error", if (ffmpeg == null) "ffmpeg_missing" else "missing_rtsp_url"),
+                                HttpStatusCode.NotImplemented
+                            )
+                            return@get
+                        }
+                        call.respondOutputStream(contentType = ContentType.parse("multipart/x-mixed-replace; boundary=ffmpeg")) {
+                            val proc = ProcessBuilder(
+                                ffmpeg, "-nostdin", "-loglevel", "error",
+                                "-rtsp_transport", "tcp", "-i", rtspUrl,
+                                "-an", "-f", "mpjpeg", "-q:v", "5", "-r", "15", "pipe:1"
+                            ).start()
+                            try {
+                                proc.inputStream.use { input ->
+                                    val buf = ByteArray(8192)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        write(buf, 0, n)
+                                        flush()
+                                    }
+                                }
+                            } finally {
+                                runCatching { proc.destroyForcibly() }
+                            }
+                        }
+                        return@get
+                    }
                     val mjpegUrl = backend.resolveCamMjpegUrl(cam, profile)
                     if (mjpegUrl.isBlank()) {
                         call.respond(HttpStatusCode.NotFound)
@@ -1512,6 +1684,120 @@ fun main(args: Array<String>) {
                         upstreamRes.use { resp ->
                             resp.body.byteStream().use { input ->
                                 val buf = ByteArray(8192)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    write(buf, 0, n)
+                                    flush()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                get("/cam/hls") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val baseTarget = backend.resolveCamDirectUrl(cam, profile)
+                    val targetParam = call.request.queryParameters["target"]?.trim().orEmpty()
+                    val targetUrl = if (targetParam.isNotBlank()) targetParam else baseTarget
+                    if (targetUrl.isBlank()) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val req = backend.buildTargetRequest(targetUrl, profile).get().build()
+                    val upstreamRes = withContext(Dispatchers.IO) {
+                        runCatching { backend.streamClient().newCall(req).execute() }.getOrNull()
+                    }
+                    if (upstreamRes == null || !upstreamRes.isSuccessful) {
+                        upstreamRes?.close()
+                        call.respond(HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val ctype = upstreamRes.header("Content-Type").orEmpty()
+                    val isPlaylist = ctype.contains("mpegurl", true) ||
+                        targetUrl.substringBefore("?").endsWith(".m3u8", true)
+                    if (isPlaylist) {
+                        val playlistText = upstreamRes.use { it.body.string() }
+                        val baseUri = runCatching { URI(targetUrl) }.getOrNull()
+                        val uriAttrRegex = Regex("""URI="([^"]+)"""")
+                        val rewritten = playlistText.lines().joinToString("\n") { line ->
+                            val t = line.trim()
+                            when {
+                                t.isBlank() -> line
+                                t.startsWith("#") -> uriAttrRegex.replace(line) { m ->
+                                    val rawRef = m.groupValues[1]
+                                    val abs = runCatching { baseUri?.resolve(rawRef)?.toString() }.getOrNull() ?: rawRef
+                                    val enc = java.net.URLEncoder.encode(abs, "UTF-8")
+                                    """URI="/api/cam/hls?index=$idx&target=$enc""""
+                                }
+                                else -> {
+                                    val abs = runCatching { baseUri?.resolve(t)?.toString() }.getOrNull() ?: t
+                                    val enc = java.net.URLEncoder.encode(abs, "UTF-8")
+                                    "/api/cam/hls?index=$idx&target=$enc"
+                                }
+                            }
+                        }
+                        call.response.header(HttpHeaders.CacheControl, "no-cache")
+                        call.respondText(rewritten, ContentType.parse("application/vnd.apple.mpegurl"))
+                    } else {
+                        val outType = runCatching { ContentType.parse(ctype) }.getOrDefault(ContentType.Application.OctetStream)
+                        call.respondOutputStream(contentType = outType) {
+                            upstreamRes.use { resp ->
+                                resp.body.byteStream().use { input ->
+                                    val buf = ByteArray(16384)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        write(buf, 0, n)
+                                        flush()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                get("/cam/video") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val videoUrl = backend.resolveCamDirectUrl(cam, profile)
+                    if (videoUrl.isBlank()) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    val reqB = backend.buildTargetRequest(videoUrl, profile).get()
+                    call.request.headers[HttpHeaders.Range]?.let { reqB.header("Range", it) }
+                    val upstreamRes = withContext(Dispatchers.IO) {
+                        runCatching { backend.streamClient().newCall(reqB.build()).execute() }.getOrNull()
+                    }
+                    if (upstreamRes == null || (!upstreamRes.isSuccessful && upstreamRes.code != 206)) {
+                        upstreamRes?.close()
+                        call.respond(HttpStatusCode.BadGateway)
+                        return@get
+                    }
+                    val ctype = upstreamRes.header("Content-Type") ?: "video/mp4"
+                    upstreamRes.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
+                    upstreamRes.header("Accept-Ranges")?.let { call.response.header(HttpHeaders.AcceptRanges, it) }
+                    call.respondOutputStream(
+                        contentType = runCatching { ContentType.parse(ctype) }.getOrDefault(ContentType.Video.MP4),
+                        status = HttpStatusCode.fromValue(upstreamRes.code)
+                    ) {
+                        upstreamRes.use { resp ->
+                            resp.body.byteStream().use { input ->
+                                val buf = ByteArray(16384)
                                 while (true) {
                                     val n = input.read(buf)
                                     if (n <= 0) break
@@ -1598,7 +1884,7 @@ fun main(args: Array<String>) {
                     }
                     val payload = JSONObject(call.receiveText())
                     val offerSdp = payload.optString("sdp", "")
-                    val url = backend.resolveWebRtcUrl(cam, profile)
+                    val url = backend.resolveWhepUrl(cam, profile)
                     val req = backend.buildTargetRequest(url, profile)
                         .post(offerSdp.toRequestBody("application/sdp".toMediaType()))
                         .build()
@@ -1614,6 +1900,76 @@ fun main(args: Array<String>) {
                     } else {
                         call.respondJson(JSONObject().put("error", "WHEP HTTP ${result.first}: ${result.second}"), HttpStatusCode.fromValue(result.first))
                     }
+                }
+
+                post("/cam/webrtc/janus") {
+                    val profile = backend.activeProfile()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    if (cam == null) {
+                        call.respondJson(JSONObject().put("error", "Kamera nenalezena"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val payload = JSONObject(call.receiveText())
+                    val method = payload.optString("method", "POST").uppercase()
+                    val suffix = payload.optString("suffix", "")
+                    val bodyStr = payload.opt("body")?.toString().orEmpty()
+                    val baseJanus = backend.resolveWebRtcUrl(cam, profile).substringBefore("?").trimEnd('/')
+                    val targetUrl = if (suffix.isBlank()) baseJanus else "$baseJanus/${suffix.trimStart('/')}"
+                    val reqB = backend.buildTargetRequest(targetUrl, profile)
+                    if (method == "GET") {
+                        reqB.get()
+                    } else {
+                        reqB.post(bodyStr.toRequestBody("application/json".toMediaType()))
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            backend.httpClient().newCall(reqB.build()).execute().use { res ->
+                                res.code to res.body.string()
+                            }
+                        }.getOrElse { 502 to JSONObject().put("error", it.message ?: "Janus chyba").toString() }
+                    }
+                    call.respondText(result.second.ifBlank { "{}" }, ContentType.Application.Json, HttpStatusCode.fromValue(result.first))
+                }
+            }
+
+            webSocket("/api/cam/ws") {
+                val profile = backend.activeProfile()
+                val cams = backend.resolveWebcamList(profile)
+                val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                val cam = cams.getOrNull(idx)
+                val wsUrl = if (cam != null) backend.resolveCamWsUrl(cam, profile) else ""
+                if (wsUrl.isBlank()) {
+                    close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "No WebRTC WS URL"))
+                    return@webSocket
+                }
+                val reqBuilder = backend.buildTargetRequest(
+                    wsUrl.replaceFirst("wss://", "https://").replaceFirst("ws://", "http://"),
+                    profile
+                ).url(wsUrl)
+                val session: DefaultWebSocketServerSession = this
+                val upstreamWs = backend.streamClient().newWebSocket(reqBuilder.build(), object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        launch { runCatching { session.send(Frame.Text(text)) } }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        launch { runCatching { session.close() } }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        launch { runCatching { session.close() } }
+                    }
+                })
+                try {
+                    incoming.consumeEach { frame ->
+                        if (frame is Frame.Text) {
+                            upstreamWs.send(frame.readText())
+                        }
+                    }
+                } finally {
+                    upstreamWs.close(1000, "Client closed")
                 }
             }
 

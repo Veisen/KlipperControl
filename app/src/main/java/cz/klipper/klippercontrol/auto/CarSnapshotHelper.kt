@@ -14,6 +14,7 @@ import cz.klipper.klippercontrol.PrinterProfile
 import cz.klipper.klippercontrol.PrinterSession
 import cz.klipper.klippercontrol.PrinterState
 import cz.klipper.klippercontrol.WebcamInfo
+import cz.klipper.klippercontrol.WebcamProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -98,7 +99,9 @@ object CarSnapshotHelper {
                 return resolveCandidateUrl(rawSnap, camOrigin, profile)
             }
             val rawStream = cam.streamUrl.trim()
-            if (rawStream.isNotBlank() && !rawStream.contains("webrtc", true)) {
+            if (rawStream.isNotBlank() &&
+                cam.detectedProtocol in listOf(WebcamProtocol.MJPEG, WebcamProtocol.ADAPTIVE_MJPEG, WebcamProtocol.SNAPSHOT)
+            ) {
                 return resolveCandidateUrl(rawStream, camOrigin, profile)
             }
         }

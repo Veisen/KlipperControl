@@ -206,7 +206,8 @@
     energySettings: { pricePerKwh: 6, estimatedAvgWatts: 150, currency: 'Kč', maxWattsAlert: 0 },
     // Camera UI state
     camIndex: null,
-    camMode: null, // 'WEBRTC' | 'MJPEG' | 'SNAPSHOT' | 'REMOTE_SCREEN'
+    camMode: null, // 'WEBRTC' | 'HLS' | 'RTSP' | 'VIDEO' | 'MJPEG' | 'SNAPSHOT' | 'REMOTE_SCREEN'
+    camAutoFallback: null,
     camRunning: true,
     camStatus: '',
     // Files state
@@ -237,8 +238,12 @@
     fwPage: 'firmware-config',
     // Settings profile draft
     editingProfileId: null,
-    // Active WebRTC connection
+    // Active WebRTC / HLS / WS camera connection
     rtcPc: null,
+    rtcWs: null,
+    hlsInstance: null,
+    janusCleanup: null,
+    rtcFailCount: 0,
     rtcSessionSeq: 0,
     rtcReconnectTimer: null,
     snapshotTimer: null,
@@ -664,22 +669,74 @@
     if (cams.length > 0) return cams;
     const prof = appState.activeProfile;
     if (prof && prof.cam_url) {
+      const mode = prof.cam_mode || 'CAMERA_STREAMER';
+      const svc = (mode === 'WHEP' || mode === 'GO2RTC_WS') ? 'webrtc-go2rtc'
+        : mode === 'JANUS' ? 'webrtc-janus'
+        : mode === 'UV4L' ? 'webrtc-uv4l'
+        : 'webrtc-camerastreamer';
+      const lower = prof.cam_url.toLowerCase();
+      const detectedProtocol = (lower.startsWith('rtsp://') || lower.startsWith('rtsps://')) ? 'RTSP'
+        : lower.includes('.m3u8') ? 'HLS'
+        : (lower.includes('.mp4') || lower.includes('.webm') || lower.includes('.mkv')) ? 'VIDEO_STREAM'
+        : (lower.includes('action=stream') || lower.endsWith('.mjpg') || lower.endsWith('.mjpeg')) ? 'MJPEG'
+        : 'WEBRTC';
       return [{
         name: 'Camera',
         streamUrl: prof.cam_url,
-        service: prof.cam_mode === 'WHEP' ? 'webrtc-go2rtc' : 'webrtc-camerastreamer',
+        service: svc,
         snapshotUrl: '',
+        flipHorizontal: false,
+        flipVertical: false,
+        rotation: 0,
+        targetFps: 15,
         isRemoteScreen: false,
-        isWebRtc: true,
-        webrtcMode: prof.cam_mode || 'CAMERA_STREAMER'
+        detectedProtocol,
+        isWebRtc: detectedProtocol === 'WEBRTC',
+        webrtcMode: mode
       }];
     }
     return [];
   }
 
+  function availableCamModes(cam) {
+    if (!cam) return ['SNAPSHOT'];
+    if (cam.isRemoteScreen) return ['REMOTE_SCREEN'];
+    const proto = cam.detectedProtocol || (cam.isWebRtc ? 'WEBRTC' : 'MJPEG');
+    const out = [];
+    if (cam.isWebRtc || proto === 'WEBRTC') out.push('WEBRTC');
+    if (proto === 'HLS') out.push('HLS');
+    if (proto === 'RTSP') out.push('RTSP');
+    if (proto === 'VIDEO_STREAM') out.push('VIDEO');
+    if (proto !== 'RTSP') out.push('MJPEG');
+    out.push('SNAPSHOT');
+    return out;
+  }
+
+  function camModeLabel(m) {
+    switch (m) {
+      case 'WEBRTC': return 'WebRTC';
+      case 'HLS': return 'HLS';
+      case 'RTSP': return 'RTSP';
+      case 'VIDEO': return 'Video';
+      case 'MJPEG': return 'MJPEG';
+      case 'SNAPSHOT': return 'Snapshot';
+      case 'REMOTE_SCREEN': return S().remoteScreen || 'Screen';
+      default: return m;
+    }
+  }
+
+  function camTransformStyle(cam) {
+    if (!cam) return '';
+    const sx = cam.flipHorizontal ? -1 : 1;
+    const sy = cam.flipVertical ? -1 : 1;
+    const rot = ((Number(cam.rotation) || 0) % 360 + 360) % 360;
+    if (sx === 1 && sy === 1 && rot === 0) return '';
+    return `transform:scale(${sx},${sy}) rotate(${rot}deg);`;
+  }
+
   function resolveCamSelection() {
     const cams = getEffectiveCams();
-    if (cams.length === 0) return { cams, idx: 0, cam: null, mode: 'SNAPSHOT' };
+    if (cams.length === 0) return { cams, idx: 0, cam: null, mode: 'SNAPSHOT', modes: ['SNAPSHOT'] };
     let idx = appState.camIndex;
     if (idx === null || idx < 0 || idx >= cams.length) {
       const realIdx = cams.findIndex(c => !c.isRemoteScreen);
@@ -687,13 +744,29 @@
     }
     const cam = cams[idx];
     const prof = appState.activeProfile;
-    const defMode = cam.isRemoteScreen
-      ? 'REMOTE_SCREEN'
-      : (prof?.use_remote ? 'SNAPSHOT' : (cam.isWebRtc ? 'WEBRTC' : 'MJPEG'));
-    let mode = appState.camMode || defMode;
-    if (mode === 'WEBRTC' && !cam.isWebRtc) mode = 'MJPEG';
-    if (mode === 'REMOTE_SCREEN' && !cam.isRemoteScreen) mode = defMode;
-    return { cams, idx, cam, mode };
+    const proto = cam.detectedProtocol || (cam.isWebRtc ? 'WEBRTC' : 'MJPEG');
+    let defMode;
+    if (cam.isRemoteScreen) {
+      defMode = 'REMOTE_SCREEN';
+    } else if (prof?.use_remote && proto !== 'WEBRTC' && proto !== 'HLS') {
+      defMode = 'SNAPSHOT';
+    } else if (proto === 'WEBRTC') {
+      defMode = 'WEBRTC';
+    } else if (proto === 'HLS') {
+      defMode = 'HLS';
+    } else if (proto === 'RTSP') {
+      defMode = 'RTSP';
+    } else if (proto === 'VIDEO_STREAM') {
+      defMode = 'VIDEO';
+    } else if (proto === 'SNAPSHOT' || proto === 'ADAPTIVE_MJPEG') {
+      defMode = 'SNAPSHOT';
+    } else {
+      defMode = 'MJPEG';
+    }
+    const modes = availableCamModes(cam);
+    let mode = appState.camMode || appState.camAutoFallback || defMode;
+    if (!modes.includes(mode)) mode = defMode;
+    return { cams, idx, cam, mode, modes };
   }
 
   function stopCameraMedia(clearKey = true) {
@@ -706,11 +779,32 @@
       clearTimeout(appState.rtcReconnectTimer);
       appState.rtcReconnectTimer = null;
     }
+    if (appState.janusCleanup) {
+      try { appState.janusCleanup(); } catch {}
+      appState.janusCleanup = null;
+    }
+    if (appState.rtcWs) {
+      const oldWs = appState.rtcWs;
+      appState.rtcWs = null;
+      try {
+        oldWs.onopen = null;
+        oldWs.onmessage = null;
+        oldWs.onclose = null;
+        oldWs.onerror = null;
+        oldWs.close();
+      } catch {}
+    }
+    if (appState.hlsInstance) {
+      const oldHls = appState.hlsInstance;
+      appState.hlsInstance = null;
+      try { oldHls.destroy(); } catch {}
+    }
     if (appState.rtcPc) {
       const oldPc = appState.rtcPc;
       appState.rtcPc = null;
       try {
         oldPc.ontrack = null;
+        oldPc.onicecandidate = null;
         oldPc.oniceconnectionstatechange = null;
         oldPc.onconnectionstatechange = null;
         oldPc.onicegatheringstatechange = null;
@@ -718,19 +812,96 @@
       } catch {}
     }
     document.querySelectorAll('#camViewport video, #modalCamViewport video').forEach(v => {
-      try { v.srcObject = null; } catch {}
+      try { v.srcObject = null; v.removeAttribute('src'); } catch {}
     });
     if (clearKey) {
       appState.activeCamKey = '';
     }
   }
 
-  async function startWebRtcStream(videoEl, idx, mode, statusEl) {
+  function triggerCamFallback(nextMode, reason) {
+    appState.camAutoFallback = nextMode;
+    appState.camStatus = reason;
+    appState.activeCamKey = '';
+    if (appState.tab === 'printer' && !appState.camModalOpen) {
+      const camSlot = document.querySelector('#printerGrid [data-card-id="camera"]');
+      if (camSlot) camSlot.dataset.controlsKey = '';
+      renderPrinterTab(false);
+    } else if (appState.camModalOpen) {
+      const vp = document.getElementById('modalCamViewport');
+      if (vp) mountCameraViewport(vp, null);
+    }
+  }
+
+  function loadHlsScript() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (loadHlsScript._promise) return loadHlsScript._promise;
+    loadHlsScript._promise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
+      s.async = true;
+      s.onload = () => (window.Hls ? resolve(window.Hls) : reject(new Error('Hls not loaded')));
+      s.onerror = () => reject(new Error('Failed to load hls.js'));
+      document.head.appendChild(s);
+    });
+    return loadHlsScript._promise;
+  }
+
+  async function startHlsStream(videoEl, idx, cam, statusEl) {
     stopCameraMedia(false);
     const sessionId = ++appState.rtcSessionSeq;
+    const hlsUrl = `/api/cam/hls?index=${idx}`;
+    const setStatus = (msg) => {
+      if (sessionId !== appState.rtcSessionSeq || !videoEl.isConnected) return;
+      appState.camStatus = msg;
+      if (statusEl && statusEl.isConnected) statusEl.textContent = msg;
+    };
+    const fallbackOnErr = (reason) => {
+      if (sessionId !== appState.rtcSessionSeq || !videoEl.isConnected) return;
+      triggerCamFallback(cam?.detectedProtocol === 'HLS' && cam?.snapshotUrl ? 'SNAPSHOT' : 'MJPEG', reason);
+    };
+
+    setStatus('HLS: connecting...');
+    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+      videoEl.src = hlsUrl;
+      videoEl.onplaying = () => setStatus('HLS OK');
+      videoEl.onerror = () => fallbackOnErr('HLS error → fallback');
+      videoEl.play().catch(() => {});
+      return;
+    }
+    try {
+      const Hls = await loadHlsScript();
+      if (sessionId !== appState.rtcSessionSeq || !videoEl.isConnected) return;
+      if (!Hls || !Hls.isSupported()) {
+        fallbackOnErr('HLS unsupported → fallback');
+        return;
+      }
+      const hls = new Hls({ lowLatencyMode: true, enableWorker: true });
+      appState.hlsInstance = hls;
+      hls.loadSource(hlsUrl);
+      hls.attachMedia(videoEl);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (sessionId !== appState.rtcSessionSeq) return;
+        videoEl.play().catch(() => {});
+        setStatus('HLS OK');
+      });
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (data && data.fatal) {
+          fallbackOnErr('HLS error → fallback');
+        }
+      });
+    } catch {
+      fallbackOnErr('HLS error → fallback');
+    }
+  }
+
+  async function startWebRtcStream(videoEl, idx, cam, modeOverride, statusEl) {
+    stopCameraMedia(false);
+    const sessionId = ++appState.rtcSessionSeq;
+    const mode = modeOverride || cam?.webrtcMode || 'CAMERA_STREAMER';
     const useRemote = !!appState.activeProfile?.use_remote;
     const pc = new RTCPeerConnection({
-      iceServers: useRemote ? [{ urls: 'stun:stun.l.google.com:19302' }] : []
+      iceServers: useRemote ? [{ urls: 'stun:stun.l.google.com:19302' }] : [{ urls: 'stun:stun.l.google.com:19302' }]
     });
     appState.rtcPc = pc;
 
@@ -751,6 +922,13 @@
 
     const scheduleReconnect = (delayMs, msg) => {
       if (isStale() || !appState.camRunning) return;
+      appState.rtcFailCount = (appState.rtcFailCount || 0) + 1;
+      if (appState.rtcFailCount >= 2) {
+        const fb = useRemote ? 'SNAPSHOT' : 'MJPEG';
+        appState.rtcFailCount = 0;
+        triggerCamFallback(fb, `${msg} → ${camModeLabel(fb)}`);
+        return;
+      }
       if (appState.rtcReconnectTimer) return;
       setStatus(msg);
       appState.rtcReconnectTimer = setTimeout(() => {
@@ -758,7 +936,7 @@
         if (isStale() || !appState.camRunning) return;
         const container = videoEl.parentElement;
         if (!container || !container.isConnected) return;
-        startWebRtcStream(videoEl, idx, mode, statusEl);
+        startWebRtcStream(videoEl, idx, cam, mode, statusEl);
       }, delayMs);
     };
 
@@ -767,6 +945,7 @@
     pc.ontrack = (ev) => {
       if (isStale()) return;
       clearDisconnectTimer();
+      appState.rtcFailCount = 0;
       const stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
       if (videoEl.srcObject !== stream) {
         videoEl.srcObject = stream;
@@ -780,6 +959,7 @@
       const st = pc.iceConnectionState;
       if (st === 'connected' || st === 'completed') {
         clearDisconnectTimer();
+        appState.rtcFailCount = 0;
         if (appState.rtcReconnectTimer) {
           clearTimeout(appState.rtcReconnectTimer);
           appState.rtcReconnectTimer = null;
@@ -826,9 +1006,151 @@
         });
         if (isStale()) return;
         if (res.error || !res.sdp) {
+          const u = String(cam?.streamUrl || '').toLowerCase();
+          if (u.includes('go2rtc') || u.includes(':1984') || u.includes('webrtc.html') || u.includes('stream.html') || u.includes('/api/webrtc')) {
+            return startWebRtcStream(videoEl, idx, cam, 'GO2RTC_WS', statusEl);
+          }
           throw new Error(res.error || S().webrtcMissingSdp || 'Missing WHEP SDP answer');
         }
         await pc.setRemoteDescription({ type: 'answer', sdp: res.sdp });
+      } else if (mode === 'GO2RTC_WS' || mode === 'UV4L') {
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProto}//${location.host}/api/cam/ws?index=${idx}`);
+        appState.rtcWs = ws;
+        if (mode === 'GO2RTC_WS') {
+          pc.addTransceiver('video', { direction: 'recvonly' });
+          pc.onicecandidate = (ev) => {
+            if (!isStale() && ev.candidate && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'webrtc/candidate', value: ev.candidate.candidate }));
+            }
+          };
+          ws.onopen = async () => {
+            if (isStale()) return;
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            if (!isStale() && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
+            }
+          };
+          ws.onmessage = async (ev) => {
+            if (isStale()) return;
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'webrtc/answer' && msg.value) {
+                await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
+              } else if (msg.type === 'webrtc/candidate' && msg.value) {
+                await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0', sdpMLineIndex: 0 }).catch(() => {});
+              } else if (msg.type === 'error') {
+                scheduleReconnect(2500, `go2rtc: ${msg.value || 'error'}`);
+              }
+            } catch {}
+          };
+        } else {
+          pc.onicecandidate = (ev) => {
+            if (!isStale() && ev.candidate && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                what: 'addIceCandidate',
+                data: JSON.stringify({
+                  candidate: ev.candidate.candidate,
+                  sdpMid: ev.candidate.sdpMid || '0',
+                  sdpMLineIndex: ev.candidate.sdpMLineIndex ?? 0
+                })
+              }));
+            }
+          };
+          ws.onopen = () => {
+            if (!isStale()) {
+              ws.send(JSON.stringify({ what: 'call', options: { force_hw_vcodec: false, vformat: 60 } }));
+            }
+          };
+          ws.onmessage = async (ev) => {
+            if (isStale()) return;
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.what === 'offer' && msg.data) {
+                const j = typeof msg.data === 'string' ? JSON.parse(msg.data) : msg.data;
+                await pc.setRemoteDescription({ type: 'offer', sdp: j.sdp });
+                const ans = await pc.createAnswer();
+                await pc.setLocalDescription(ans);
+                ws.send(JSON.stringify({ what: 'answer', data: JSON.stringify({ type: 'answer', sdp: ans.sdp }) }));
+              } else if (msg.what === 'iceCandidate' && msg.data) {
+                const c = typeof msg.data === 'string' ? JSON.parse(msg.data) : msg.data;
+                if (c?.candidate) await pc.addIceCandidate(c).catch(() => {});
+              }
+            } catch {}
+          };
+        }
+        ws.onerror = () => scheduleReconnect(2500, 'WebRTC WS error');
+      } else if (mode === 'JANUS') {
+        const janusPost = (suffix, bodyObj) => apiJson(`/api/cam/webrtc/janus?index=${idx}`, {
+          method: 'POST',
+          body: JSON.stringify({ method: 'POST', suffix, body: bodyObj })
+        });
+        const janusGet = (suffix) => apiJson(`/api/cam/webrtc/janus?index=${idx}`, {
+          method: 'POST',
+          body: JSON.stringify({ method: 'GET', suffix })
+        });
+        const tx = () => Math.random().toString(36).slice(2, 12);
+        const created = await janusPost('', { janus: 'create', transaction: tx() });
+        if (isStale()) return;
+        const janusSessionId = created?.data?.id;
+        if (!janusSessionId) throw new Error('Janus session error');
+        const attached = await janusPost(`${janusSessionId}`, { janus: 'attach', plugin: 'janus.plugin.streaming', transaction: tx() });
+        if (isStale()) return;
+        const handleId = attached?.data?.id;
+        if (!handleId) throw new Error('Janus plugin attach error');
+
+        let janusStopped = false;
+        const keepAlive = setInterval(() => {
+          if (!janusStopped && !isStale()) {
+            janusPost(`${janusSessionId}`, { janus: 'keepalive', transaction: tx() }).catch(() => {});
+          }
+        }, 25000);
+        appState.janusCleanup = () => {
+          janusStopped = true;
+          clearInterval(keepAlive);
+          janusPost(`${janusSessionId}`, { janus: 'destroy', transaction: tx() }).catch(() => {});
+        };
+
+        pc.onicecandidate = (ev) => {
+          if (!isStale() && ev.candidate) {
+            janusPost(`${janusSessionId}/${handleId}`, {
+              janus: 'trickle',
+              transaction: tx(),
+              candidate: { candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex }
+            }).catch(() => {});
+          }
+        };
+
+        const streamIdMatch = String(cam?.streamUrl || '').match(/[?&]id=(\d+)/);
+        const streamId = streamIdMatch ? Number(streamIdMatch[1]) : 1;
+        await janusPost(`${janusSessionId}/${handleId}`, {
+          janus: 'message',
+          transaction: tx(),
+          body: { request: 'watch', id: streamId }
+        });
+
+        let jsepOffer = null;
+        for (let attempt = 0; attempt < 15 && !jsepOffer && !isStale() && !janusStopped; attempt++) {
+          const ev = await janusGet(`${janusSessionId}?rid=${Date.now()}&maxev=5`).catch(() => null);
+          const list = Array.isArray(ev) ? ev : (ev ? [ev] : []);
+          for (const item of list) {
+            if (item?.jsep?.type === 'offer') jsepOffer = item.jsep;
+          }
+        }
+        if (isStale()) return;
+        if (!jsepOffer?.sdp) throw new Error('Janus missing JSEP offer');
+        await pc.setRemoteDescription({ type: 'offer', sdp: jsepOffer.sdp });
+        if (isStale()) return;
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        if (isStale()) return;
+        await janusPost(`${janusSessionId}/${handleId}`, {
+          janus: 'message',
+          transaction: tx(),
+          body: { request: 'start' },
+          jsep: { type: 'answer', sdp: ans.sdp }
+        });
       } else {
         const offerJson = await apiJson(`/api/cam/webrtc/request?index=${idx}`, { method: 'POST', body: '{}' });
         if (isStale()) return;
@@ -882,7 +1204,8 @@
   function mountCameraViewport(containerEl, statusEl) {
     const { cam, idx, mode } = resolveCamSelection();
     const profId = appState.activeProfile?.id || '';
-    const key = `${profId}|${idx}|${mode}|${appState.camRunning}|${appState.activeProfile?.use_remote}`;
+    const tfCss = camTransformStyle(cam);
+    const key = `${profId}|${idx}|${mode}|${appState.camRunning}|${appState.activeProfile?.use_remote}|${tfCss}`;
     if (appState.activeCamKey === key && containerEl.childElementCount > 0) return;
 
     stopCameraMedia();
@@ -904,14 +1227,33 @@
       containerEl.innerHTML = `<iframe src="${src}" allowfullscreen></iframe>`;
       if (statusEl) statusEl.textContent = S().remoteScreen;
     } else if (mode === 'WEBRTC') {
-      containerEl.innerHTML = `<video autoplay muted playsinline></video>`;
+      containerEl.innerHTML = `<video autoplay muted playsinline style="${tfCss}"></video>`;
       const video = containerEl.querySelector('video');
-      startWebRtcStream(video, idx, cam.webrtcMode, statusEl);
+      startWebRtcStream(video, idx, cam, cam.webrtcMode, statusEl);
+    } else if (mode === 'HLS') {
+      containerEl.innerHTML = `<video autoplay muted playsinline controls style="${tfCss}"></video>`;
+      const video = containerEl.querySelector('video');
+      startHlsStream(video, idx, cam, statusEl);
+    } else if (mode === 'VIDEO') {
+      containerEl.innerHTML = `<video src="/api/cam/video?index=${idx}" autoplay muted playsinline loop controls style="${tfCss}"></video>`;
+      const video = containerEl.querySelector('video');
+      if (statusEl) statusEl.textContent = 'Video';
+      video.onplaying = () => { if (statusEl) statusEl.textContent = 'Video OK'; };
+      video.onerror = () => triggerCamFallback('SNAPSHOT', 'Video error → Snapshot');
+    } else if (mode === 'RTSP') {
+      containerEl.innerHTML = `<img src="/api/cam/stream?index=${idx}&mode=rtsp&_t=${Date.now()}" alt="RTSP" style="${tfCss}" />`;
+      const img = containerEl.querySelector('img');
+      if (statusEl) statusEl.textContent = 'RTSP (ffmpeg)...';
+      img.onload = () => { if (statusEl) statusEl.textContent = 'RTSP OK'; };
+      img.onerror = () => triggerCamFallback('SNAPSHOT', 'RTSP error → Snapshot');
     } else if (mode === 'MJPEG') {
-      containerEl.innerHTML = `<img src="/api/cam/stream?index=${idx}&_t=${Date.now()}" alt="Camera" />`;
+      containerEl.innerHTML = `<img src="/api/cam/stream?index=${idx}&_t=${Date.now()}" alt="Camera" style="${tfCss}" />`;
+      const img = containerEl.querySelector('img');
       if (statusEl) statusEl.textContent = 'MJPEG';
+      img.onload = () => { if (statusEl) statusEl.textContent = 'MJPEG OK'; };
+      img.onerror = () => triggerCamFallback('SNAPSHOT', 'MJPEG error → Snapshot');
     } else {
-      containerEl.innerHTML = `<img alt="Snapshot" />`;
+      containerEl.innerHTML = `<img alt="Snapshot" style="${tfCss}" />`;
       const img = containerEl.querySelector('img');
       const loadSnap = () => {
         const nextUrl = `/api/cam/snapshot?index=${idx}&_t=${Date.now()}`;
@@ -926,7 +1268,10 @@
         tmp.src = nextUrl;
       };
       loadSnap();
-      const interval = Math.max(250, Number(appState.config.snapshotIntervalMs || 600));
+      const fpsInterval = cam?.targetFps > 0 ? Math.round(1000 / Math.min(30, Math.max(1, cam.targetFps))) : 0;
+      const interval = cam?.detectedProtocol === 'ADAPTIVE_MJPEG' && fpsInterval > 0
+        ? Math.max(200, fpsInterval)
+        : Math.max(250, Number(appState.config.snapshotIntervalMs || 600));
       appState.snapshotTimer = setInterval(loadSnap, interval);
     }
   }
@@ -1438,13 +1783,10 @@
     // 6. Camera Card (keep viewport intact unless controls/cam changed)
     const camSlot = slotMap.camera;
     if (visibleSet.has('camera')) {
-      const { cams, idx, cam, mode } = resolveCamSelection();
-      const camControlsKey = `${cams.map(c => c.name).join(',')}|${idx}|${mode}|${appState.camRunning}`;
+      const { cams, idx, cam, mode, modes } = resolveCamSelection();
+      const camControlsKey = `${cams.map(c => `${c.name}:${c.detectedProtocol || ''}:${c.flipHorizontal}:${c.flipVertical}:${c.rotation}`).join(',')}|${idx}|${mode}|${appState.camRunning}`;
       if (camSlot.dataset.controlsKey !== camControlsKey) {
         camSlot.dataset.controlsKey = camControlsKey;
-        const modes = cam?.isRemoteScreen
-          ? ['REMOTE_SCREEN']
-          : [...(cam?.isWebRtc ? ['WEBRTC'] : []), 'MJPEG', 'SNAPSHOT'];
         camSlot.innerHTML = `
           <div class="card">
             <div class="cam-viewport" id="camViewport"></div>
@@ -1464,7 +1806,7 @@
                   <button class="chip ${i === idx ? 'active' : ''}" data-cam-idx="${i}">${esc(c.name)}</button>
                 `).join('') : ''}
                 ${modes.length > 1 ? modes.map(m => `
-                  <button class="chip ${m === mode ? 'active' : ''}" data-cam-mode="${m}">${m}</button>
+                  <button class="chip ${m === mode ? 'active' : ''}" data-cam-mode="${m}">${esc(camModeLabel(m))}</button>
                 `).join('') : ''}
               </div>
             ` : ''}
@@ -1476,10 +1818,21 @@
         };
         document.getElementById('btnCamFullscreen').onclick = openCameraFullscreenModal;
         camSlot.querySelectorAll('[data-cam-idx]').forEach(b => {
-          b.onclick = () => { appState.camIndex = Number(b.dataset.camIdx); appState.camMode = null; renderPrinterTab(false); };
+          b.onclick = () => {
+            appState.camIndex = Number(b.dataset.camIdx);
+            appState.camMode = null;
+            appState.camAutoFallback = null;
+            appState.rtcFailCount = 0;
+            renderPrinterTab(false);
+          };
         });
         camSlot.querySelectorAll('[data-cam-mode]').forEach(b => {
-          b.onclick = () => { appState.camMode = b.dataset.camMode; renderPrinterTab(false); };
+          b.onclick = () => {
+            appState.camMode = b.dataset.camMode;
+            appState.camAutoFallback = null;
+            appState.rtcFailCount = 0;
+            renderPrinterTab(false);
+          };
         });
       }
       const vp = document.getElementById('camViewport');
@@ -3514,8 +3867,11 @@
                 <div class="field"><label>${esc(s.fallbackCamUrl)}</label><input class="input" id="pfCamUrl" value="${esc(editing?.cam_url || '')}"/></div>
                 <div class="field" style="max-width:190px"><label>${esc(s.webrtcModeLabel)}</label>
                   <select class="select" id="pfCamMode">
-                    <option value="CAMERA_STREAMER" ${editing?.cam_mode !== 'WHEP' ? 'selected' : ''}>CAMERA_STREAMER</option>
-                    <option value="WHEP" ${editing?.cam_mode === 'WHEP' ? 'selected' : ''}>WHEP (go2rtc)</option>
+                    <option value="CAMERA_STREAMER" ${(!editing?.cam_mode || editing?.cam_mode === 'CAMERA_STREAMER') ? 'selected' : ''}>CAMERA_STREAMER (Crowsnest)</option>
+                    <option value="WHEP" ${editing?.cam_mode === 'WHEP' ? 'selected' : ''}>WHEP (go2rtc / MediaMTX)</option>
+                    <option value="GO2RTC_WS" ${editing?.cam_mode === 'GO2RTC_WS' ? 'selected' : ''}>go2rtc WebSocket</option>
+                    <option value="JANUS" ${editing?.cam_mode === 'JANUS' ? 'selected' : ''}>Janus WebRTC</option>
+                    <option value="UV4L" ${editing?.cam_mode === 'UV4L' ? 'selected' : ''}>UV4L WebRTC</option>
                   </select>
                 </div>
               </div>

@@ -28,6 +28,7 @@ RUN gradle :web:installDist --no-daemon
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /src/web/build/install/web ./
 
 ENV KLIPPER_WEB_PORT=8080

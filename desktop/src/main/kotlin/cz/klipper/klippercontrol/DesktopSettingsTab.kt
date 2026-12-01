@@ -32,6 +32,7 @@ internal fun dashboardCardLabel(id: String, s: AppStrings): String = when (id) {
     else -> id
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DesktopSettingsTab(
     config: DesktopConfig,
@@ -638,9 +639,12 @@ fun DesktopSettingsTab(
                         Switch(checked = editUseRemote, enabled = editRemoteUrl.isNotBlank(), onCheckedChange = { editUseRemote = it })
                     }
                     OutlinedTextField(value = editCam, onValueChange = { editCam = it }, label = { Text("${s.webrtcUrl} (${s.optionalSuffix})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterChip(selected = editMode == WebRtcMode.CAMERA_STREAMER, onClick = { editMode = WebRtcMode.CAMERA_STREAMER }, label = { Text("Crowsnest") })
                         FilterChip(selected = editMode == WebRtcMode.WHEP, onClick = { editMode = WebRtcMode.WHEP }, label = { Text("WHEP / go2rtc") })
+                        FilterChip(selected = editMode == WebRtcMode.GO2RTC_WS, onClick = { editMode = WebRtcMode.GO2RTC_WS }, label = { Text("go2rtc WS") })
+                        FilterChip(selected = editMode == WebRtcMode.JANUS, onClick = { editMode = WebRtcMode.JANUS }, label = { Text("Janus") })
+                        FilterChip(selected = editMode == WebRtcMode.UV4L, onClick = { editMode = WebRtcMode.UV4L }, label = { Text("UV4L") })
                     }
                     HorizontalDivider()
                     Text(s.powerSectionTitle, style = MaterialTheme.typography.labelLarge)

@@ -139,7 +139,7 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
                         host = o.optString("host", ""),
                         port = o.optString("port", "7125"),
                         fallbackCamUrl = o.optString("cam_url", ""),
-                        fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
+                        fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         mqttPrefix = o.optString("mqtt_prefix", ""),
@@ -160,7 +160,7 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
         if (oldHost.isNotBlank()) {
             val oldPort = prefs.getString("port", "7125") ?: "7125"
             val oldCam = prefs.getString("cam_url", "") ?: ""
-            val oldMode = if (prefs.getString("cam_mode", "CAMERA_STREAMER") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER
+            val oldMode = WebRtcMode.entries.firstOrNull { it.name == prefs.getString("cam_mode", "CAMERA_STREAMER") } ?: WebRtcMode.CAMERA_STREAMER
             return listOf(
                 PrinterProfile(
                     id = "default",
@@ -921,7 +921,12 @@ fun PrinterTab(
         if (state.webcams.isNotEmpty()) {
             state.webcams
         } else if (fallbackCamUrl.isNotBlank()) {
-            val svc = if (fallbackCamMode == WebRtcMode.WHEP) "webrtc-go2rtc" else "webrtc-camerastreamer"
+            val svc = when (fallbackCamMode) {
+                WebRtcMode.WHEP, WebRtcMode.GO2RTC_WS -> "webrtc-go2rtc"
+                WebRtcMode.JANUS -> "webrtc-janus"
+                WebRtcMode.UV4L -> "webrtc-uv4l"
+                else -> "webrtc-camerastreamer"
+            }
             listOf(
                 WebcamInfo(
                     name = "Camera",
@@ -937,6 +942,7 @@ fun PrinterTab(
 
     var selectedCamIndex by rememberSaveable(activeProfile?.id) { mutableStateOf<Int?>(null) }
     var selectedCamMode by rememberSaveable(activeProfile?.id, activeProfile?.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
+    var autoFallbackMode by remember(activeProfile?.id, selectedCamIndex, activeProfile?.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
     var webReloadTrigger by remember { mutableIntStateOf(0) }
 
     val defaultCamIndex = remember(effectiveCams) {
@@ -947,22 +953,36 @@ fun PrinterTab(
         .coerceIn(0, (effectiveCams.size - 1).coerceAtLeast(0))
     val detectedCam = effectiveCams.getOrNull(safeCamIndex)
 
+    LaunchedEffect(detectedCam?.streamUrl, detectedCam?.snapshotUrl, detectedCam?.service) {
+        autoFallbackMode = null
+    }
+
     val isCarSurface = LocalIsCarSurface.current
     val useRemote = activeProfile?.useRemote == true
+    val activeToken = if (useRemote) activeProfile?.remoteToken.orEmpty() else ""
+
     val defaultCamMode = remember(detectedCam, useRemote, isCarSurface) {
         when {
             detectedCam?.isRemoteScreen == true -> AndroidCamMode.REMOTE_SCREEN
             isCarSurface -> AndroidCamMode.SNAPSHOT
             useRemote -> AndroidCamMode.SNAPSHOT
+            detectedCam?.detectedProtocol == WebcamProtocol.HLS -> AndroidCamMode.HLS
+            detectedCam?.detectedProtocol == WebcamProtocol.RTSP -> AndroidCamMode.RTSP
+            detectedCam?.detectedProtocol == WebcamProtocol.VIDEO_STREAM -> AndroidCamMode.VIDEO
             detectedCam?.isWebRtc == true -> AndroidCamMode.WEBRTC
+            detectedCam?.detectedProtocol == WebcamProtocol.SNAPSHOT ||
+                detectedCam?.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG -> AndroidCamMode.SNAPSHOT
             else -> AndroidCamMode.MJPEG
         }
     }
-    val activeCamMode = remember(selectedCamMode, defaultCamMode, detectedCam) {
-        val chosen = selectedCamMode ?: defaultCamMode
+    val activeCamMode = remember(selectedCamMode, autoFallbackMode, defaultCamMode, detectedCam) {
+        val chosen = selectedCamMode ?: autoFallbackMode ?: defaultCamMode
         when {
-            chosen == AndroidCamMode.WEBRTC && detectedCam?.isWebRtc != true -> AndroidCamMode.MJPEG
+            chosen == AndroidCamMode.WEBRTC && detectedCam?.isWebRtc != true -> defaultCamMode
             chosen == AndroidCamMode.REMOTE_SCREEN && detectedCam?.isRemoteScreen != true -> defaultCamMode
+            chosen == AndroidCamMode.HLS && detectedCam?.detectedProtocol != WebcamProtocol.HLS -> defaultCamMode
+            chosen == AndroidCamMode.RTSP && detectedCam?.detectedProtocol != WebcamProtocol.RTSP -> defaultCamMode
+            chosen == AndroidCamMode.VIDEO && detectedCam?.detectedProtocol != WebcamProtocol.VIDEO_STREAM -> defaultCamMode
             else -> chosen
         }
     }
@@ -992,14 +1012,14 @@ fun PrinterTab(
             webrtcClient = null
         }
     }
-    DisposableEffect(lifecycleOwner, webrtcClient, activeCamMode, effectiveCamUrl, effectiveWebRtcMode) {
+    DisposableEffect(lifecycleOwner, webrtcClient, activeCamMode, effectiveCamUrl, effectiveWebRtcMode, activeToken) {
         val observer = LifecycleEventObserver { _, event ->
             val client = webrtcClient ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_STOP -> client.stop()
                 Lifecycle.Event.ON_START -> {
                     if (activeCamMode == AndroidCamMode.WEBRTC && !showFullscreenCam && effectiveCamUrl.isNotBlank()) {
-                        client.start(effectiveCamUrl, effectiveWebRtcMode)
+                        client.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
                     }
                 }
                 else -> Unit
@@ -1009,27 +1029,89 @@ fun PrinterTab(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val profileEndpoint = activeProfile?.effectiveEndpoint().orEmpty()
+    val profileCamBase = remember(
+        activeProfile?.id,
+        activeProfile?.useRemote,
+        activeProfile?.host,
+        activeProfile?.port,
+        activeProfile?.remoteUrl
+    ) {
+        if (activeProfile == null) "" else if (activeProfile.useRemote && activeProfile.remoteUrl.isNotBlank()) {
+            activeProfile.effectiveEndpoint().trimEnd('/')
+        } else {
+            val cleanHost = activeProfile.host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
+            val portNum = activeProfile.port.trim().toIntOrNull()
+            if (cleanHost.isBlank()) ""
+            else if (portNum != null && portNum !in 7125..7135 && portNum != 80) "http://$cleanHost:$portNum"
+            else "http://$cleanHost"
+        }
+    }
     val effectiveSnapshotUrl = detectedCam?.snapshotUrl?.ifBlank {
         when {
             effectiveCamUrl.contains("action=stream") -> effectiveCamUrl.replace("action=stream", "action=snapshot")
-            profileEndpoint.isNotBlank() -> "$profileEndpoint/webcam/snapshot.jpg"
+            effectiveCamUrl.contains("/api/webrtc") -> effectiveCamUrl.replace("/api/webrtc", "/api/frame.jpeg")
+            profileCamBase.isNotBlank() -> "$profileCamBase/webcam/?action=snapshot"
             else -> ""
         }
-    } ?: if (profileEndpoint.isNotBlank()) "$profileEndpoint/webcam/snapshot.jpg" else ""
+    } ?: if (profileCamBase.isNotBlank()) "$profileCamBase/webcam/?action=snapshot" else ""
 
     val effectiveMjpegUrl = when {
-        !effectiveIsWebRtc -> effectiveCamUrl
+        detectedCam?.detectedProtocol == WebcamProtocol.MJPEG || detectedCam?.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG ->
+            effectiveCamUrl.ifBlank { if (profileCamBase.isNotBlank()) "$profileCamBase/webcam/?action=stream" else "" }
         effectiveCamUrl.contains("/webrtc") -> effectiveCamUrl.substringBefore("/webrtc") + "/?action=stream"
-        profileEndpoint.isNotBlank() -> "$profileEndpoint/webcam/?action=stream"
-        else -> effectiveCamUrl
+        effectiveCamUrl.contains("/api/webrtc") -> effectiveCamUrl.replace("/api/webrtc", "/api/stream.mjpeg")
+        profileCamBase.isNotBlank() -> "$profileCamBase/webcam/?action=stream"
+        else -> ""
     }
+
+    val effectiveSnapIntervalMs = remember(detectedCam, snapshotIntervalMs, useRemote) {
+        if (!useRemote && detectedCam?.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG) {
+            (1000L / detectedCam.targetFps.coerceIn(1, 30)).coerceIn(150L, 1000L)
+        } else {
+            snapshotIntervalMs
+        }
+    }
+
+    val camFlipH = detectedCam?.flipHorizontal == true
+    val camFlipV = detectedCam?.flipVertical == true
+    val camRotation = detectedCam?.rotation ?: 0
 
     val hasCameraContent = when (activeCamMode) {
         AndroidCamMode.REMOTE_SCREEN -> remoteScreenUrl.isNotBlank()
         AndroidCamMode.SNAPSHOT -> effectiveSnapshotUrl.isNotBlank()
-        AndroidCamMode.WEBRTC -> effectiveCamUrl.isNotBlank()
+        AndroidCamMode.WEBRTC, AndroidCamMode.HLS, AndroidCamMode.RTSP, AndroidCamMode.VIDEO -> effectiveCamUrl.isNotBlank()
         AndroidCamMode.MJPEG -> effectiveMjpegUrl.isNotBlank()
+    }
+
+    val availableCamModes = remember(detectedCam, effectiveMjpegUrl, effectiveSnapshotUrl, effectiveCamUrl) {
+        buildList {
+            if (detectedCam?.isRemoteScreen == true) {
+                add(AndroidCamMode.REMOTE_SCREEN)
+            } else {
+                if (detectedCam?.isWebRtc == true) add(AndroidCamMode.WEBRTC)
+                if (detectedCam?.detectedProtocol == WebcamProtocol.HLS && effectiveCamUrl.isNotBlank()) add(AndroidCamMode.HLS)
+                if (detectedCam?.detectedProtocol == WebcamProtocol.RTSP && effectiveCamUrl.isNotBlank()) add(AndroidCamMode.RTSP)
+                if (detectedCam?.detectedProtocol == WebcamProtocol.VIDEO_STREAM && effectiveCamUrl.isNotBlank()) add(AndroidCamMode.VIDEO)
+                if (effectiveMjpegUrl.isNotBlank()) add(AndroidCamMode.MJPEG)
+                if (effectiveSnapshotUrl.isNotBlank()) add(AndroidCamMode.SNAPSHOT)
+            }
+        }
+    }
+
+    val triggerCamAutoFallback: (String) -> Unit = { _ ->
+        if (selectedCamMode == null) {
+            when {
+                activeCamMode != AndroidCamMode.MJPEG && activeCamMode != AndroidCamMode.SNAPSHOT &&
+                    detectedCam?.detectedProtocol != WebcamProtocol.RTSP &&
+                    detectedCam?.detectedProtocol != WebcamProtocol.HLS &&
+                    effectiveMjpegUrl.isNotBlank() && effectiveMjpegUrl != effectiveCamUrl -> {
+                    autoFallbackMode = AndroidCamMode.MJPEG
+                }
+                activeCamMode != AndroidCamMode.SNAPSHOT && effectiveSnapshotUrl.isNotBlank() -> {
+                    autoFallbackMode = AndroidCamMode.SNAPSHOT
+                }
+            }
+        }
     }
 
     @OptIn(ExperimentalLayoutApi::class)
@@ -1044,9 +1126,13 @@ fun PrinterTab(
         effectiveIsWebRtc,
         effectiveWebRtcMode,
         useRemote,
-        activeProfile?.remoteToken,
-        snapshotIntervalMs,
-        webReloadTrigger
+        activeToken,
+        effectiveSnapIntervalMs,
+        webReloadTrigger,
+        camFlipH,
+        camFlipV,
+        camRotation,
+        availableCamModes
     ) {
         movableContentOf {
             if (hasCameraContent || effectiveCams.isNotEmpty()) {
@@ -1063,7 +1149,6 @@ fun PrinterTab(
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
-                            val activeToken = if (activeProfile != null && activeProfile.useRemote) activeProfile.remoteToken else ""
                             when (activeCamMode) {
                                 AndroidCamMode.REMOTE_SCREEN -> {
                                     if (!showFullscreenCam && remoteScreenUrl.isNotBlank()) {
@@ -1085,7 +1170,10 @@ fun PrinterTab(
                                     SnapshotCameraView(
                                         snapshotUrl = effectiveSnapshotUrl,
                                         remoteToken = activeToken,
-                                        intervalMs = snapshotIntervalMs,
+                                        intervalMs = effectiveSnapIntervalMs,
+                                        flipHorizontal = camFlipH,
+                                        flipVertical = camFlipV,
+                                        rotation = camRotation,
                                         modifier = Modifier.fillMaxSize(),
                                         onStatus = { cameraStatus = it }
                                     )
@@ -1094,19 +1182,74 @@ fun PrinterTab(
                                     AndroidView(
                                         factory = { ctx ->
                                             SurfaceViewRenderer(ctx).also { renderer ->
+                                                renderer.setMirror(camFlipH)
                                                 webrtcClient?.release()
-                                                val client = WebRtcClient(ctx, renderer) { status ->
-                                                    cameraStatus = status
-                                                }
+                                                val client = WebRtcClient(
+                                                    context = ctx,
+                                                    renderer = renderer,
+                                                    onStatus = { status -> cameraStatus = status },
+                                                    onFatalError = triggerCamAutoFallback
+                                                )
                                                 webrtcClient = client
-                                                client.start(effectiveCamUrl, effectiveWebRtcMode)
+                                                client.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
                                             }
+                                        },
+                                        update = { renderer ->
+                                            renderer.setMirror(camFlipH)
                                         },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
+                                AndroidCamMode.HLS -> {
+                                    Media3StreamView(
+                                        url = effectiveCamUrl,
+                                        protocol = WebcamProtocol.HLS,
+                                        remoteToken = activeToken,
+                                        flipHorizontal = camFlipH,
+                                        flipVertical = camFlipV,
+                                        rotation = camRotation,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it },
+                                        onFatalError = triggerCamAutoFallback
+                                    )
+                                }
+                                AndroidCamMode.RTSP -> {
+                                    Media3StreamView(
+                                        url = effectiveCamUrl,
+                                        protocol = WebcamProtocol.RTSP,
+                                        remoteToken = activeToken,
+                                        flipHorizontal = camFlipH,
+                                        flipVertical = camFlipV,
+                                        rotation = camRotation,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it },
+                                        onFatalError = triggerCamAutoFallback
+                                    )
+                                }
+                                AndroidCamMode.VIDEO -> {
+                                    Media3StreamView(
+                                        url = effectiveCamUrl,
+                                        protocol = WebcamProtocol.VIDEO_STREAM,
+                                        remoteToken = activeToken,
+                                        flipHorizontal = camFlipH,
+                                        flipVertical = camFlipV,
+                                        rotation = camRotation,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it },
+                                        onFatalError = triggerCamAutoFallback
+                                    )
+                                }
                                 AndroidCamMode.MJPEG -> {
-                                    MjpegStreamView(url = effectiveMjpegUrl, modifier = Modifier.fillMaxSize())
+                                    MjpegStreamView(
+                                        url = effectiveMjpegUrl,
+                                        remoteToken = activeToken,
+                                        flipHorizontal = camFlipH,
+                                        flipVertical = camFlipV,
+                                        rotation = camRotation,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it },
+                                        onFatalError = triggerCamAutoFallback
+                                    )
                                 }
                             }
                         }
@@ -1118,9 +1261,8 @@ fun PrinterTab(
                         ) {
                             val label = when (activeCamMode) {
                                 AndroidCamMode.REMOTE_SCREEN -> "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})"
-                                AndroidCamMode.SNAPSHOT -> cameraStatus
-                                AndroidCamMode.WEBRTC -> cameraStatus
-                                AndroidCamMode.MJPEG -> "MJPEG (${detectedCam?.name?.ifBlank { "Cam" } ?: "Cam"})"
+                                AndroidCamMode.MJPEG -> "$cameraStatus • ${detectedCam?.name?.ifBlank { "Cam" } ?: "Cam"}"
+                                else -> cameraStatus
                             }
                             Text(
                                 text = label,
@@ -1141,7 +1283,7 @@ fun PrinterTab(
                                     OutlinedButton(onClick = { webrtcClient?.stop(); cameraStatus = s.stop }) {
                                         Text(s.stop)
                                     }
-                                    Button(onClick = { webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode) }) {
+                                    Button(onClick = { webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken) }) {
                                         Text(s.connectCamera)
                                     }
                                 }
@@ -1154,7 +1296,7 @@ fun PrinterTab(
                             }
                         }
 
-                        if (effectiveCams.size > 1 || detectedCam?.isRemoteScreen == true || detectedCam?.isWebRtc == true) {
+                        if (effectiveCams.size > 1 || availableCamModes.size > 1) {
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1168,37 +1310,29 @@ fun PrinterTab(
                                             onClick = {
                                                 selectedCamIndex = idx
                                                 selectedCamMode = null
+                                                autoFallbackMode = null
                                             },
                                             label = { Text(chipLabel, maxLines = 1) }
                                         )
                                     }
                                 }
-                                if (detectedCam?.isRemoteScreen == true) {
+                                availableCamModes.forEach { m ->
+                                    val mLabel = when (m) {
+                                        AndroidCamMode.REMOTE_SCREEN -> s.remoteScreen
+                                        AndroidCamMode.WEBRTC -> "WebRTC"
+                                        AndroidCamMode.HLS -> "HLS"
+                                        AndroidCamMode.RTSP -> "RTSP"
+                                        AndroidCamMode.VIDEO -> "Video"
+                                        AndroidCamMode.MJPEG -> "MJPEG"
+                                        AndroidCamMode.SNAPSHOT -> "Snapshot"
+                                    }
                                     FilterChip(
-                                        selected = activeCamMode == AndroidCamMode.REMOTE_SCREEN,
-                                        onClick = { selectedCamMode = AndroidCamMode.REMOTE_SCREEN },
-                                        label = { Text(s.remoteScreen, maxLines = 1) }
-                                    )
-                                }
-                                if (detectedCam?.isWebRtc == true) {
-                                    FilterChip(
-                                        selected = activeCamMode == AndroidCamMode.WEBRTC,
-                                        onClick = { selectedCamMode = AndroidCamMode.WEBRTC },
-                                        label = { Text("WebRTC", maxLines = 1) }
-                                    )
-                                }
-                                if (effectiveMjpegUrl.isNotBlank()) {
-                                    FilterChip(
-                                        selected = activeCamMode == AndroidCamMode.MJPEG,
-                                        onClick = { selectedCamMode = AndroidCamMode.MJPEG },
-                                        label = { Text("MJPEG", maxLines = 1) }
-                                    )
-                                }
-                                if (effectiveSnapshotUrl.isNotBlank()) {
-                                    FilterChip(
-                                        selected = activeCamMode == AndroidCamMode.SNAPSHOT,
-                                        onClick = { selectedCamMode = AndroidCamMode.SNAPSHOT },
-                                        label = { Text("Snapshot", maxLines = 1) }
+                                        selected = activeCamMode == m,
+                                        onClick = {
+                                            selectedCamMode = m
+                                            autoFallbackMode = null
+                                        },
+                                        label = { Text(mLabel, maxLines = 1) }
                                     )
                                 }
                             }
@@ -2048,7 +2182,6 @@ fun PrinterTab(
     }
 
     if (showFullscreenCam && hasCameraContent) {
-        val activeToken = if (useRemote) activeProfile?.remoteToken.orEmpty() else ""
         when (activeCamMode) {
             AndroidCamMode.REMOTE_SCREEN -> {
                 FullscreenRemoteScreenDialog(
@@ -2062,20 +2195,27 @@ fun PrinterTab(
                 FullscreenSnapshotDialog(
                     snapshotUrl = effectiveSnapshotUrl,
                     remoteToken = activeToken,
-                    intervalMs = snapshotIntervalMs,
+                    intervalMs = effectiveSnapIntervalMs,
+                    flipHorizontal = camFlipH,
+                    flipVertical = camFlipV,
+                    rotation = camRotation,
                     onDismiss = { showFullscreenCam = false }
                 )
             }
-            AndroidCamMode.WEBRTC, AndroidCamMode.MJPEG -> {
-                val fsUrl = if (activeCamMode == AndroidCamMode.WEBRTC) effectiveCamUrl else effectiveMjpegUrl
+            else -> {
+                val fsUrl = if (activeCamMode == AndroidCamMode.MJPEG) effectiveMjpegUrl else effectiveCamUrl
                 FullscreenCameraDialog(
                     cameraUrl = fsUrl,
                     webrtcMode = effectiveWebRtcMode,
-                    isWebRtc = activeCamMode == AndroidCamMode.WEBRTC,
+                    camMode = activeCamMode,
+                    remoteToken = activeToken,
+                    flipHorizontal = camFlipH,
+                    flipVertical = camFlipV,
+                    rotation = camRotation,
                     onDismiss = {
                         showFullscreenCam = false
                         if (activeCamMode == AndroidCamMode.WEBRTC) {
-                            webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode)
+                            webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
                         }
                     }
                 )
@@ -2289,6 +2429,7 @@ private fun androidDashboardCardLabel(id: String, s: AppStrings): String = when 
     else -> id
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsTab(
     profiles: List<PrinterProfile>,
@@ -3228,7 +3369,10 @@ fun SettingsTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         FilterChip(
                             selected = editMode == WebRtcMode.CAMERA_STREAMER,
                             onClick = { editMode = WebRtcMode.CAMERA_STREAMER },
@@ -3238,6 +3382,21 @@ fun SettingsTab(
                             selected = editMode == WebRtcMode.WHEP,
                             onClick = { editMode = WebRtcMode.WHEP },
                             label = { Text("WHEP / go2rtc") }
+                        )
+                        FilterChip(
+                            selected = editMode == WebRtcMode.GO2RTC_WS,
+                            onClick = { editMode = WebRtcMode.GO2RTC_WS },
+                            label = { Text("go2rtc WS") }
+                        )
+                        FilterChip(
+                            selected = editMode == WebRtcMode.JANUS,
+                            onClick = { editMode = WebRtcMode.JANUS },
+                            label = { Text("Janus") }
+                        )
+                        FilterChip(
+                            selected = editMode == WebRtcMode.UV4L,
+                            onClick = { editMode = WebRtcMode.UV4L },
+                            label = { Text("UV4L") }
                         )
                     }
 
@@ -3435,6 +3594,9 @@ fun SnapshotCameraView(
     snapshotUrl: String,
     remoteToken: String = "",
     intervalMs: Long = 600L,
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
+    rotation: Int = 0,
     modifier: Modifier = Modifier,
     onStatus: (String) -> Unit
 ) {
@@ -3458,10 +3620,11 @@ fun SnapshotCameraView(
             while (isActive) {
                 try {
                     val bmp = withContext(Dispatchers.IO) {
+                        val sep = if (snapshotUrl.contains("?")) "&" else "?"
                         val reqBuilder = okhttp3.Request.Builder()
-                            .url("$snapshotUrl?t=${System.currentTimeMillis()}")
+                            .url("$snapshotUrl${sep}_t=${System.currentTimeMillis()}")
                             .header("Cache-Control", "no-cache")
-                        if (authValue.isNotBlank()) {
+                        if (snapshotUrl.startsWith("https://", true) && authValue.isNotBlank()) {
                             reqBuilder.header("Authorization", authValue)
                         }
                         sharedSnapshotOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
@@ -3490,7 +3653,9 @@ fun SnapshotCameraView(
                 bitmap = currentBmp.asImageBitmap(),
                 contentDescription = "Kamera",
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .cameraTransform(flipHorizontal, flipVertical, rotation)
             )
         } else {
             Text(
@@ -3507,6 +3672,9 @@ fun FullscreenSnapshotDialog(
     snapshotUrl: String,
     remoteToken: String,
     intervalMs: Long,
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
+    rotation: Int = 0,
     onDismiss: () -> Unit
 ) {
     var statusText by remember { mutableStateOf("") }
@@ -3546,6 +3714,9 @@ fun FullscreenSnapshotDialog(
                 snapshotUrl = snapshotUrl,
                 remoteToken = remoteToken,
                 intervalMs = intervalMs,
+                flipHorizontal = flipHorizontal,
+                flipVertical = flipVertical,
+                rotation = rotation,
                 modifier = Modifier.fillMaxSize(),
                 onStatus = { statusText = it }
             )
@@ -3574,7 +3745,7 @@ fun FullscreenSnapshotDialog(
     }
 }
 
-enum class AndroidCamMode { WEBRTC, MJPEG, SNAPSHOT, REMOTE_SCREEN }
+enum class AndroidCamMode { WEBRTC, HLS, RTSP, VIDEO, MJPEG, SNAPSHOT, REMOTE_SCREEN }
 
 private fun resolveAndroidExtendedFwUrl(profile: PrinterProfile?, page: String): String {
     if (profile == null) return ""

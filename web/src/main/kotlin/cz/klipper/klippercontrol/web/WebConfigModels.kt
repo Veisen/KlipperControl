@@ -10,7 +10,7 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
 
-enum class WebRtcMode { CAMERA_STREAMER, WHEP }
+enum class WebRtcMode { CAMERA_STREAMER, WHEP, GO2RTC_WS, JANUS, UV4L }
 
 enum class PowerMode { NONE, SHELLY_HTTP, MQTT }
 
@@ -947,7 +947,7 @@ object WebConfigStore {
                         useRemote = o.optBoolean("use_remote", false),
                         remoteToken = o.optString("remote_token", ""),
                         fallbackCamUrl = o.optString("cam_url", ""),
-                        fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
+                        fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", ""),

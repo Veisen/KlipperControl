@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import android.view.ViewGroup
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -40,6 +42,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.webrtc.SurfaceViewRenderer
 import java.util.Locale
 import kotlin.math.hypot
@@ -1218,61 +1227,358 @@ private fun isPointInPolygon(x: Float, y: Float, poly: List<Pair<Float, Float>>)
     return inside
 }
 
-@Composable
-fun MjpegStreamView(url: String, modifier: Modifier = Modifier) {
-    val holder = remember { mutableStateOf<android.webkit.WebView?>(null) }
+fun Modifier.cameraTransform(
+    flipHorizontal: Boolean,
+    flipVertical: Boolean,
+    rotation: Int
+): Modifier = if (!flipHorizontal && !flipVertical && (rotation % 360 == 0)) {
+    this
+} else {
+    this.graphicsLayer {
+        scaleX = if (flipHorizontal) -1f else 1f
+        scaleY = if (flipVertical) -1f else 1f
+        rotationZ = rotation.toFloat()
+    }
+}
 
-    DisposableEffect(Unit) {
-        onDispose {
-            holder.value?.let { wv ->
-                wv.stopLoading()
-                wv.destroy()
+private val mjpegOkHttpClient: okhttp3.OkHttpClient by lazy {
+    okhttp3.OkHttpClient.Builder()
+        .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+}
+
+private fun decodeMjpegBitmap(bytes: ByteArray, maxWidth: Int = 1280): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    if (bounds.outWidth > maxWidth) {
+        while ((bounds.outWidth / sample) > maxWidth) {
+            sample *= 2
+        }
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+    }
+    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+@Composable
+fun MjpegStreamView(
+    url: String,
+    remoteToken: String = "",
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
+    rotation: Int = 0,
+    modifier: Modifier = Modifier,
+    onStatus: (String) -> Unit = {},
+    onFatalError: ((String) -> Unit)? = null
+) {
+    val s = LocalStrings.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var statusText by remember(url) { mutableStateOf("MJPEG...") }
+
+    LaunchedEffect(url, remoteToken, lifecycleOwner) {
+        val cleanToken = remoteToken.trim()
+        val authValue = if (cleanToken.isNotBlank()) {
+            if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
+                cleanToken
+            } else {
+                "Bearer $cleanToken"
             }
-            holder.value = null
+        } else {
+            ""
+        }
+
+        var consecutiveErrors = 0
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                try {
+                    statusText = "MJPEG..."
+                    onStatus("MJPEG...")
+                    val reqBuilder = okhttp3.Request.Builder().url(url).get()
+                    if (url.startsWith("https://", true) && authValue.isNotBlank()) {
+                        reqBuilder.header("Authorization", authValue)
+                    }
+                    withContext(Dispatchers.IO) {
+                        mjpegOkHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                            if (!res.isSuccessful) {
+                                val msg = "MJPEG HTTP ${res.code}"
+                                withContext(Dispatchers.Main) {
+                                    statusText = msg
+                                    onStatus(msg)
+                                }
+                                consecutiveErrors++
+                                if (consecutiveErrors >= 2) {
+                                    withContext(Dispatchers.Main) { onFatalError?.invoke(msg) }
+                                }
+                                return@use
+                            }
+                            val input = res.body?.byteStream() ?: throw Exception(s.emptyResponse)
+                            val buf = ByteArray(8192)
+                            val jpegOut = java.io.ByteArrayOutputStream(65536)
+                            var inJpeg = false
+                            var prevByte = 0
+                            while (isActive) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                for (i in 0 until read) {
+                                    val b = buf[i].toInt() and 0xFF
+                                    if (!inJpeg) {
+                                        if (prevByte == 0xFF && b == 0xD8) {
+                                            jpegOut.reset()
+                                            jpegOut.write(0xFF)
+                                            jpegOut.write(0xD8)
+                                            inJpeg = true
+                                        }
+                                    } else {
+                                        jpegOut.write(b)
+                                        if (prevByte == 0xFF && b == 0xD9) {
+                                            val bytes = jpegOut.toByteArray()
+                                            val bmp = runCatching { decodeMjpegBitmap(bytes) }.getOrNull()
+                                            if (bmp != null) {
+                                                consecutiveErrors = 0
+                                                withContext(Dispatchers.Main) {
+                                                    bitmap = bmp
+                                                    statusText = "MJPEG OK"
+                                                    onStatus("MJPEG OK")
+                                                }
+                                            }
+                                            inJpeg = false
+                                        }
+                                    }
+                                    prevByte = b
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    val msg = "MJPEG: ${e.message ?: "error"}"
+                    statusText = msg
+                    onStatus(msg)
+                    consecutiveErrors++
+                    if (consecutiveErrors >= 2) {
+                        onFatalError?.invoke(msg)
+                    }
+                }
+                delay(1500L)
+            }
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            android.webkit.WebView(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                settings.loadWithOverviewMode = true
-                settings.useWideViewPort = true
-                holder.value = this
-                loadDataWithBaseURL(
-                    null,
-                    "<html><body style='margin:0;padding:0;background:black;display:flex;justify-content:center;align-items:center;height:100vh;'>" +
-                            "<img src='$url' style='width:100%;height:100%;object-fit:contain;'/></body></html>",
-                    "text/html",
-                    "UTF-8",
-                    null
-                )
-            }
-        },
-        update = { webView ->
-            holder.value = webView
-            webView.loadDataWithBaseURL(
-                null,
-                "<html><body style='margin:0;padding:0;background:black;display:flex;justify-content:center;align-items:center;height:100vh;'>" +
-                        "<img src='$url' style='width:100%;height:100%;object-fit:contain;'/></body></html>",
-                "text/html",
-                "UTF-8",
-                null
+    Box(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        val cur = bitmap
+        if (cur != null) {
+            androidx.compose.foundation.Image(
+                bitmap = cur.asImageBitmap(),
+                contentDescription = "MJPEG",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .cameraTransform(flipHorizontal, flipVertical, rotation)
             )
-        },
-        modifier = modifier
-    )
+        } else {
+            Text(
+                text = statusText,
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun Media3StreamView(
+    url: String,
+    protocol: WebcamProtocol,
+    remoteToken: String = "",
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
+    rotation: Int = 0,
+    modifier: Modifier = Modifier,
+    onStatus: (String) -> Unit = {},
+    onFatalError: ((String) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val label = when (protocol) {
+        WebcamProtocol.HLS -> "HLS"
+        WebcamProtocol.RTSP -> "RTSP"
+        else -> "Video"
+    }
+    var statusText by remember(url, protocol) { mutableStateOf("$label: připojuji...") }
+    var hasVideoFrame by remember(url, protocol) { mutableStateOf(false) }
+
+    val exoPlayer = remember(url, protocol, remoteToken) {
+        val cleanToken = remoteToken.trim()
+        val okClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.isHttps && cleanToken.isNotBlank() && req.header("Authorization") == null) {
+                    val value = if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
+                        cleanToken
+                    } else {
+                        "Bearer $cleanToken"
+                    }
+                    chain.proceed(req.newBuilder().header("Authorization", value).build())
+                } else {
+                    chain.proceed(req)
+                }
+            }
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        val dsFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient)
+        val msFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(dsFactory)
+
+        androidx.media3.exoplayer.ExoPlayer.Builder(context)
+            .setMediaSourceFactory(msFactory)
+            .build()
+            .apply {
+                volume = 0f
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+                playWhenReady = true
+            }
+    }
+
+    DisposableEffect(exoPlayer, url, protocol) {
+        onStatus("$label: připojuji...")
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    androidx.media3.common.Player.STATE_BUFFERING -> {
+                        val m = "$label: buffering..."
+                        statusText = m
+                        onStatus(m)
+                    }
+                    androidx.media3.common.Player.STATE_READY -> {
+                        val m = "$label OK"
+                        statusText = m
+                        onStatus(m)
+                    }
+                    androidx.media3.common.Player.STATE_ENDED -> {
+                        exoPlayer.seekToDefaultPosition()
+                        exoPlayer.prepare()
+                    }
+                    else -> Unit
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasVideoFrame = true
+                statusText = "$label OK"
+                onStatus("$label OK")
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val m = "$label chyba: ${error.errorCodeName}"
+                statusText = m
+                onStatus(m)
+                onFatalError?.invoke(m)
+            }
+        }
+        exoPlayer.addListener(listener)
+
+        runCatching {
+            if (protocol == WebcamProtocol.RTSP) {
+                val rtspFactory = androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory()
+                    .setForceUseRtpTcp(true)
+                exoPlayer.setMediaSource(
+                    rtspFactory.createMediaSource(androidx.media3.common.MediaItem.fromUri(url))
+                )
+            } else {
+                exoPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
+            }
+            exoPlayer.prepare()
+        }.onFailure { err ->
+            val m = "$label chyba: ${err.message}"
+            statusText = m
+            onStatus(m)
+            onFatalError?.invoke(m)
+        }
+
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> exoPlayer.playWhenReady = false
+                Lifecycle.Event.ON_START -> exoPlayer.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Box(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                val aspectLayout = androidx.media3.ui.AspectRatioFrameLayout(ctx).apply {
+                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                }
+                val textureView = android.view.TextureView(ctx)
+                aspectLayout.addView(
+                    textureView,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                exoPlayer.setVideoTextureView(textureView)
+                exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                            aspectLayout.setAspectRatio(ratio)
+                        }
+                    }
+                })
+                aspectLayout
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .cameraTransform(flipHorizontal, flipVertical, rotation)
+        )
+        if (!hasVideoFrame) {
+            Text(
+                text = statusText,
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
 }
 
 @Composable
 fun FullscreenCameraDialog(
     cameraUrl: String,
     webrtcMode: WebRtcMode,
-    isWebRtc: Boolean = true,
+    camMode: AndroidCamMode = AndroidCamMode.WEBRTC,
+    remoteToken: String = "",
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false,
+    rotation: Int = 0,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var status by remember { mutableStateOf(if (isWebRtc) "WebRTC..." else "MJPEG") }
+    var status by remember { mutableStateOf(camMode.name) }
     var clientRef by remember { mutableStateOf<WebRtcClient?>(null) }
 
     DisposableEffect(Unit) {
@@ -1306,21 +1612,69 @@ fun FullscreenCameraDialog(
                 .background(Color.Black)
                 .systemBarsPadding()
         ) {
-            if (isWebRtc) {
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceViewRenderer(ctx).also { renderer ->
-                            val client = WebRtcClient(ctx, renderer) { st -> status = st }
-                            clientRef = client
-                            if (cameraUrl.isNotBlank()) {
-                                client.start(cameraUrl, webrtcMode)
+            when (camMode) {
+                AndroidCamMode.WEBRTC -> {
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).also { renderer ->
+                                renderer.setMirror(flipHorizontal)
+                                val client = WebRtcClient(ctx, renderer, { st -> status = st })
+                                clientRef = client
+                                if (cameraUrl.isNotBlank()) {
+                                    client.start(cameraUrl, webrtcMode, remoteToken)
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                MjpegStreamView(url = cameraUrl, modifier = Modifier.fillMaxSize())
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                AndroidCamMode.HLS -> {
+                    Media3StreamView(
+                        url = cameraUrl,
+                        protocol = WebcamProtocol.HLS,
+                        remoteToken = remoteToken,
+                        flipHorizontal = flipHorizontal,
+                        flipVertical = flipVertical,
+                        rotation = rotation,
+                        modifier = Modifier.fillMaxSize(),
+                        onStatus = { status = it }
+                    )
+                }
+                AndroidCamMode.RTSP -> {
+                    Media3StreamView(
+                        url = cameraUrl,
+                        protocol = WebcamProtocol.RTSP,
+                        remoteToken = remoteToken,
+                        flipHorizontal = flipHorizontal,
+                        flipVertical = flipVertical,
+                        rotation = rotation,
+                        modifier = Modifier.fillMaxSize(),
+                        onStatus = { status = it }
+                    )
+                }
+                AndroidCamMode.VIDEO -> {
+                    Media3StreamView(
+                        url = cameraUrl,
+                        protocol = WebcamProtocol.VIDEO_STREAM,
+                        remoteToken = remoteToken,
+                        flipHorizontal = flipHorizontal,
+                        flipVertical = flipVertical,
+                        rotation = rotation,
+                        modifier = Modifier.fillMaxSize(),
+                        onStatus = { status = it }
+                    )
+                }
+                else -> {
+                    MjpegStreamView(
+                        url = cameraUrl,
+                        remoteToken = remoteToken,
+                        flipHorizontal = flipHorizontal,
+                        flipVertical = flipVertical,
+                        rotation = rotation,
+                        modifier = Modifier.fillMaxSize(),
+                        onStatus = { status = it }
+                    )
+                }
             }
 
             Text(

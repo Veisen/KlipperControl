@@ -662,8 +662,12 @@ class PrinterCameraWidget : AppWidgetProvider() {
                                 val info = WebcamInfo(name, rawStream, service, rawSnap)
                                 if (info.isRemoteScreen) continue
 
-                                val chosen = rawSnap.ifBlank { rawStream }
-                                if (chosen.isNotBlank() && !chosen.contains("webrtc", true)) {
+                                val chosen = when {
+                                    rawSnap.isNotBlank() -> rawSnap
+                                    info.detectedProtocol in listOf(WebcamProtocol.MJPEG, WebcamProtocol.ADAPTIVE_MJPEG, WebcamProtocol.SNAPSHOT) -> rawStream
+                                    else -> ""
+                                }
+                                if (chosen.isNotBlank()) {
                                     snapUrl = resolveSnapshotCandidate(chosen, camOrigin, target)
                                     if (name.isNotBlank()) camName = "$printerTitle ($name)"
                                     break

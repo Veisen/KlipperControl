@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-enum class WebRtcMode { CAMERA_STREAMER, WHEP }
+enum class WebRtcMode { CAMERA_STREAMER, WHEP, GO2RTC_WS, JANUS, UV4L }
 
 data class PrinterProfile(
     val id: String,
@@ -368,7 +368,7 @@ object DesktopConfigStore {
                         useRemote = o.optBoolean("use_remote", false),
                         remoteToken = o.optString("remote_token", ""),
                         fallbackCamUrl = o.optString("cam_url", ""),
-                        fallbackCamMode = if (o.optString("cam_mode") == "WHEP") WebRtcMode.WHEP else WebRtcMode.CAMERA_STREAMER,
+                        fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", ""),
