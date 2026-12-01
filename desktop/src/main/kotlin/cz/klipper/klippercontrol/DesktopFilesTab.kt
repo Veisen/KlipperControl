@@ -82,6 +82,7 @@ fun DesktopFilesTab(
     config: DesktopConfig = DesktopConfig(),
     onUpdateConfig: (DesktopConfig) -> Unit = {},
     onPrintStarted: () -> Unit,
+    onOpenSlicerTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -311,7 +312,9 @@ fun DesktopFilesTab(
                     FilledTonalButton(onClick = { pickAndUpload(true) }, enabled = connected) {
                         Text(s.uploadAndPrint, maxLines = 1)
                     }
-                    FilledTonalButton(onClick = { showSlicerDialog = true }) {
+                    FilledTonalButton(onClick = {
+                        if (onOpenSlicerTab != null) onOpenSlicerTab() else showSlicerDialog = true
+                    }) {
                         Text("Orca Slicer", maxLines = 1)
                     }
                 }

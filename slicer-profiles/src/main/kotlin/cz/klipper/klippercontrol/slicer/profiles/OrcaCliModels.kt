@@ -1,11 +1,21 @@
 package cz.klipper.klippercontrol.slicer.profiles
 
+import org.json.JSONArray
+import org.json.JSONObject
+import org.w3c.dom.Element
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class OrcaFeedMode {
@@ -115,29 +125,54 @@ data class OrcaFilamentSlot(
 data class OrcaJobSettings(
     val layerHeight: Float = 0.2f,
     val firstLayerHeight: Float = 0.25f,
+    val lineWidth: Float = 0.42f,
+    val outerWallLineWidth: Float = 0.42f,
+    val wallGenerator: String = "classic",
+    val seamPosition: String = "aligned",
+    val ironingType: String = "no ironing",
+    val elephantFootComp: Float = 0.15f,
     val perimeters: Int = 2,
     val topSolidLayers: Int = 4,
     val bottomSolidLayers: Int = 4,
+    val wallSequence: String = "inner wall/outer wall",
     val fillDensity: Float = 0.15f,
     val fillPattern: String = "gyroid",
     val printSpeed: Float = 180f,
+    val outerWallSpeedRatio: Float = 0.78f,
     val travelSpeed: Float = 350f,
     val firstLayerSpeed: Float = 50f,
     val retractLength: Float = 0.8f,
     val retractSpeed: Float = 45f,
+    val zHop: Float = 0.4f,
     val supportEnabled: Boolean = false,
     val supportType: String = "normal",
     val supportAngle: Float = 45f,
+    val supportOnBuildPlateOnly: Boolean = false,
+    val supportInterfaceTopLayers: Int = 2,
     val brimWidth: Float = 0f,
+    val brimType: String = "auto",
     val skirtLoops: Int = 1,
     val wipeTowerEnabled: Boolean = true,
     val wipeTowerWidth: Float = 50f,
+    val flushMultiplier: Float = 1.0f,
+    val labelObjects: Boolean = true,
     val primarySlotIndex: Int = 0,
     val useAceChangeToolMacro: Boolean = false,
     val startGcodeTemplate: String = "",
     val endGcodeTemplate: String = "",
+    val changeFilamentGcode: String = "",
     val processProfileName: String = "",
     val machineProfileName: String = ""
+)
+
+data class OrcaSlicerPreset(
+    val id: String,
+    val name: String,
+    val printerKey: String = "",
+    val settings: OrcaJobSettings = OrcaJobSettings(),
+    val primarySlotIndex: Int = 0,
+    val multiExtruderActive: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 object OrcaPrinterSync {
@@ -427,6 +462,185 @@ object OrcaPrinterSync {
         }
         return out.joinToString("\n")
     }
+
+    fun jobSettingsToJson(s: OrcaJobSettings): JSONObject = JSONObject().apply {
+        put("layerHeight", s.layerHeight.toDouble())
+        put("firstLayerHeight", s.firstLayerHeight.toDouble())
+        put("lineWidth", s.lineWidth.toDouble())
+        put("outerWallLineWidth", s.outerWallLineWidth.toDouble())
+        put("wallGenerator", s.wallGenerator)
+        put("seamPosition", s.seamPosition)
+        put("ironingType", s.ironingType)
+        put("elephantFootComp", s.elephantFootComp.toDouble())
+        put("perimeters", s.perimeters)
+        put("topSolidLayers", s.topSolidLayers)
+        put("bottomSolidLayers", s.bottomSolidLayers)
+        put("wallSequence", s.wallSequence)
+        put("fillDensity", s.fillDensity.toDouble())
+        put("fillPattern", s.fillPattern)
+        put("printSpeed", s.printSpeed.toDouble())
+        put("outerWallSpeedRatio", s.outerWallSpeedRatio.toDouble())
+        put("travelSpeed", s.travelSpeed.toDouble())
+        put("firstLayerSpeed", s.firstLayerSpeed.toDouble())
+        put("retractLength", s.retractLength.toDouble())
+        put("retractSpeed", s.retractSpeed.toDouble())
+        put("zHop", s.zHop.toDouble())
+        put("supportEnabled", s.supportEnabled)
+        put("supportType", s.supportType)
+        put("supportAngle", s.supportAngle.toDouble())
+        put("supportOnBuildPlateOnly", s.supportOnBuildPlateOnly)
+        put("supportInterfaceTopLayers", s.supportInterfaceTopLayers)
+        put("brimWidth", s.brimWidth.toDouble())
+        put("brimType", s.brimType)
+        put("skirtLoops", s.skirtLoops)
+        put("wipeTowerEnabled", s.wipeTowerEnabled)
+        put("wipeTowerWidth", s.wipeTowerWidth.toDouble())
+        put("flushMultiplier", s.flushMultiplier.toDouble())
+        put("labelObjects", s.labelObjects)
+        put("primarySlotIndex", s.primarySlotIndex)
+        put("useAceChangeToolMacro", s.useAceChangeToolMacro)
+        put("startGcodeTemplate", s.startGcodeTemplate)
+        put("endGcodeTemplate", s.endGcodeTemplate)
+        put("changeFilamentGcode", s.changeFilamentGcode)
+        put("processProfileName", s.processProfileName)
+        put("machineProfileName", s.machineProfileName)
+    }
+
+    fun jobSettingsFromJson(o: JSONObject, base: OrcaJobSettings = OrcaJobSettings()): OrcaJobSettings {
+        return base.copy(
+            layerHeight = o.optDouble("layerHeight", base.layerHeight.toDouble()).toFloat().coerceIn(0.06f, 0.4f),
+            firstLayerHeight = o.optDouble("firstLayerHeight", base.firstLayerHeight.toDouble()).toFloat().coerceIn(0.1f, 0.45f),
+            lineWidth = o.optDouble("lineWidth", base.lineWidth.toDouble()).toFloat().coerceIn(0.2f, 1.2f),
+            outerWallLineWidth = o.optDouble("outerWallLineWidth", base.outerWallLineWidth.toDouble()).toFloat().coerceIn(0.2f, 1.2f),
+            wallGenerator = o.optString("wallGenerator", base.wallGenerator).ifBlank { base.wallGenerator },
+            seamPosition = o.optString("seamPosition", base.seamPosition).ifBlank { base.seamPosition },
+            ironingType = o.optString("ironingType", base.ironingType).ifBlank { base.ironingType },
+            elephantFootComp = o.optDouble("elephantFootComp", base.elephantFootComp.toDouble()).toFloat().coerceIn(0f, 1.0f),
+            perimeters = o.optInt("perimeters", base.perimeters).coerceIn(1, 12),
+            topSolidLayers = o.optInt("topSolidLayers", base.topSolidLayers).coerceIn(0, 20),
+            bottomSolidLayers = o.optInt("bottomSolidLayers", base.bottomSolidLayers).coerceIn(0, 20),
+            wallSequence = o.optString("wallSequence", base.wallSequence).ifBlank { base.wallSequence },
+            fillDensity = o.optDouble("fillDensity", base.fillDensity.toDouble()).toFloat().coerceIn(0f, 1f),
+            fillPattern = o.optString("fillPattern", base.fillPattern).ifBlank { base.fillPattern },
+            printSpeed = o.optDouble("printSpeed", base.printSpeed.toDouble()).toFloat().coerceIn(20f, 500f),
+            outerWallSpeedRatio = o.optDouble("outerWallSpeedRatio", base.outerWallSpeedRatio.toDouble()).toFloat().coerceIn(0.2f, 1.5f),
+            travelSpeed = o.optDouble("travelSpeed", base.travelSpeed.toDouble()).toFloat().coerceIn(50f, 800f),
+            firstLayerSpeed = o.optDouble("firstLayerSpeed", base.firstLayerSpeed.toDouble()).toFloat().coerceIn(10f, 150f),
+            retractLength = o.optDouble("retractLength", base.retractLength.toDouble()).toFloat().coerceIn(0f, 10f),
+            retractSpeed = o.optDouble("retractSpeed", base.retractSpeed.toDouble()).toFloat().coerceIn(10f, 120f),
+            zHop = o.optDouble("zHop", base.zHop.toDouble()).toFloat().coerceIn(0f, 3f),
+            supportEnabled = o.optBoolean("supportEnabled", base.supportEnabled),
+            supportType = o.optString("supportType", base.supportType).ifBlank { base.supportType },
+            supportAngle = o.optDouble("supportAngle", base.supportAngle.toDouble()).toFloat().coerceIn(10f, 80f),
+            supportOnBuildPlateOnly = o.optBoolean("supportOnBuildPlateOnly", base.supportOnBuildPlateOnly),
+            supportInterfaceTopLayers = o.optInt("supportInterfaceTopLayers", base.supportInterfaceTopLayers).coerceIn(0, 8),
+            brimWidth = o.optDouble("brimWidth", base.brimWidth.toDouble()).toFloat().coerceIn(0f, 30f),
+            brimType = o.optString("brimType", base.brimType).ifBlank { base.brimType },
+            skirtLoops = o.optInt("skirtLoops", base.skirtLoops).coerceIn(0, 10),
+            wipeTowerEnabled = o.optBoolean("wipeTowerEnabled", base.wipeTowerEnabled),
+            wipeTowerWidth = o.optDouble("wipeTowerWidth", base.wipeTowerWidth.toDouble()).toFloat().coerceIn(25f, 80f),
+            flushMultiplier = o.optDouble("flushMultiplier", base.flushMultiplier.toDouble()).toFloat().coerceIn(0.2f, 3.0f),
+            labelObjects = o.optBoolean("labelObjects", base.labelObjects),
+            primarySlotIndex = o.optInt("primarySlotIndex", base.primarySlotIndex).coerceAtLeast(0),
+            useAceChangeToolMacro = o.optBoolean("useAceChangeToolMacro", base.useAceChangeToolMacro),
+            startGcodeTemplate = o.optString("startGcodeTemplate", base.startGcodeTemplate),
+            endGcodeTemplate = o.optString("endGcodeTemplate", base.endGcodeTemplate),
+            changeFilamentGcode = o.optString("changeFilamentGcode", base.changeFilamentGcode),
+            processProfileName = o.optString("processProfileName", base.processProfileName),
+            machineProfileName = o.optString("machineProfileName", base.machineProfileName)
+        )
+    }
+}
+
+class OrcaPresetStore(private val file: File) {
+    data class StoreSnapshot(
+        val presets: List<OrcaSlicerPreset> = emptyList(),
+        val lastByPrinter: Map<String, OrcaJobSettings> = emptyMap()
+    )
+
+    @Synchronized
+    fun load(): StoreSnapshot {
+        if (!file.exists() || !file.isFile) return StoreSnapshot()
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val presetsArr = root.optJSONArray("presets") ?: JSONArray()
+            val presets = (0 until presetsArr.length()).mapNotNull { i ->
+                val p = presetsArr.optJSONObject(i) ?: return@mapNotNull null
+                val id = p.optString("id").ifBlank { return@mapNotNull null }
+                val name = p.optString("name").ifBlank { id }
+                val settingsObj = p.optJSONObject("settings") ?: JSONObject()
+                OrcaSlicerPreset(
+                    id = id,
+                    name = name,
+                    printerKey = p.optString("printerKey", ""),
+                    settings = OrcaPrinterSync.jobSettingsFromJson(settingsObj),
+                    primarySlotIndex = p.optInt("primarySlotIndex", 0),
+                    multiExtruderActive = p.optBoolean("multiExtruderActive", false),
+                    updatedAtMs = p.optLong("updatedAtMs", 0L)
+                )
+            }
+            val lastObj = root.optJSONObject("lastByPrinter") ?: JSONObject()
+            val lastMap = LinkedHashMap<String, OrcaJobSettings>()
+            val keys = lastObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val sObj = lastObj.optJSONObject(k) ?: continue
+                lastMap[k] = OrcaPrinterSync.jobSettingsFromJson(sObj)
+            }
+            StoreSnapshot(presets = presets, lastByPrinter = lastMap)
+        }.getOrDefault(StoreSnapshot())
+    }
+
+    @Synchronized
+    fun save(snapshot: StoreSnapshot) {
+        file.parentFile?.mkdirs()
+        val root = JSONObject()
+        val arr = JSONArray()
+        snapshot.presets.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("printerKey", p.printerKey)
+                put("settings", OrcaPrinterSync.jobSettingsToJson(p.settings))
+                put("primarySlotIndex", p.primarySlotIndex)
+                put("multiExtruderActive", p.multiExtruderActive)
+                put("updatedAtMs", p.updatedAtMs)
+            })
+        }
+        root.put("presets", arr)
+        val lastObj = JSONObject()
+        snapshot.lastByPrinter.forEach { (k, v) ->
+            lastObj.put(k, OrcaPrinterSync.jobSettingsToJson(v))
+        }
+        root.put("lastByPrinter", lastObj)
+        file.writeText(root.toString(2), Charsets.UTF_8)
+    }
+
+    @Synchronized
+    fun upsertPreset(preset: OrcaSlicerPreset): StoreSnapshot {
+        val cur = load()
+        val updated = cur.presets.filterNot { it.id == preset.id } + preset
+        val next = cur.copy(presets = updated.sortedByDescending { it.updatedAtMs })
+        save(next)
+        return next
+    }
+
+    @Synchronized
+    fun deletePreset(id: String): StoreSnapshot {
+        val cur = load()
+        val next = cur.copy(presets = cur.presets.filterNot { it.id == id })
+        save(next)
+        return next
+    }
+
+    @Synchronized
+    fun saveLastForPrinter(printerKey: String, settings: OrcaJobSettings): StoreSnapshot {
+        val key = printerKey.ifBlank { "default" }
+        val cur = load()
+        val next = cur.copy(lastByPrinter = cur.lastByPrinter + (key to settings))
+        save(next)
+        return next
+    }
 }
 
 /**
@@ -453,11 +667,228 @@ data class StlTriangleMesh(
 
 object SimpleStlParser {
 
-    fun parseFile(file: File, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {
-        if (!file.exists() || !file.isFile || !file.extension.equals("stl", ignoreCase = true)) {
-            return null
+    fun parseAnyModelFile(file: File, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {
+        if (!file.exists() || !file.isFile) return null
+        return runCatching {
+            parseAnyModelBytes(file.name, file.readBytes(), maxPreviewTriangles)
+        }.getOrNull()
+    }
+
+    fun parseAnyModelBytes(
+        fileName: String,
+        bytes: ByteArray,
+        maxPreviewTriangles: Int = 24_000
+    ): StlTriangleMesh? {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (ext) {
+            "obj" -> parseObjBytes(bytes, maxPreviewTriangles)
+            "3mf" -> parse3mfBytes(bytes, maxPreviewTriangles)
+            else -> parseBytes(bytes, maxPreviewTriangles)
         }
-        return runCatching { parseBytes(file.readBytes(), maxPreviewTriangles) }.getOrNull()
+    }
+
+    fun parseFile(file: File, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {
+        if (!file.exists() || !file.isFile) return null
+        return parseAnyModelFile(file, maxPreviewTriangles)
+    }
+
+    fun parseObjBytes(bytes: ByteArray, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {
+        val text = bytes.toString(Charsets.UTF_8)
+        val verts = ArrayList<Float>(1024)
+        val tris = ArrayList<Float>(2048)
+        text.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            if (line.startsWith("v ") || line.startsWith("v\t")) {
+                val parts = line.split(Regex("\\s+"))
+                if (parts.size >= 4) {
+                    val x = parts[1].toFloatOrNull()
+                    val y = parts[2].toFloatOrNull()
+                    val z = parts[3].toFloatOrNull()
+                    if (x != null && y != null && z != null && x.isFinite() && y.isFinite() && z.isFinite()) {
+                        verts.add(x); verts.add(y); verts.add(z)
+                    }
+                }
+            } else if (line.startsWith("f ") || line.startsWith("f\t")) {
+                val parts = line.split(Regex("\\s+"))
+                val vertCount = verts.size / 3
+                val faceIdx = ArrayList<Int>(parts.size - 1)
+                for (i in 1 until parts.size) {
+                    val token = parts[i].substringBefore("/")
+                    val rawIdx = token.toIntOrNull() ?: continue
+                    val idx = if (rawIdx > 0) rawIdx - 1 else vertCount + rawIdx
+                    if (idx in 0 until vertCount) faceIdx.add(idx)
+                }
+                if (faceIdx.size >= 3) {
+                    val i0 = faceIdx[0]
+                    for (k in 1 until faceIdx.size - 1) {
+                        val i1 = faceIdx[k]
+                        val i2 = faceIdx[k + 1]
+                        tris.add(verts[i0 * 3]); tris.add(verts[i0 * 3 + 1]); tris.add(verts[i0 * 3 + 2])
+                        tris.add(verts[i1 * 3]); tris.add(verts[i1 * 3 + 1]); tris.add(verts[i1 * 3 + 2])
+                        tris.add(verts[i2 * 3]); tris.add(verts[i2 * 3 + 1]); tris.add(verts[i2 * 3 + 2])
+                    }
+                }
+            }
+        }
+        val totalTris = tris.size / 9
+        if (totalTris <= 0) return null
+        val step = max(1, (totalTris + maxPreviewTriangles - 1) / maxPreviewTriangles)
+        val keptCount = (totalTris + step - 1) / step
+        val packed = FloatArray(keptCount * 9)
+        var outIdx = 0
+        var t = 0
+        while (t < totalTris && outIdx + 8 < packed.size) {
+            val b = t * 9
+            for (k in 0 until 9) packed[outIdx++] = tris[b + k]
+            t += step
+        }
+        return buildCenteredMesh(if (outIdx < packed.size) packed.copyOf(outIdx) else packed, totalTris)
+    }
+
+    fun parse3mfBytes(bytes: ByteArray, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {
+        val allTris = ArrayList<Float>(4096)
+        val dbf = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        }
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                val name = entry.name.lowercase(Locale.US)
+                if (!entry.isDirectory && name.endsWith(".model")) {
+                    val xmlBytes = zis.readBytes()
+                    runCatching {
+                        val doc = dbf.newDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
+                        val meshNodes = doc.getElementsByTagName("mesh")
+                        for (mIdx in 0 until meshNodes.length) {
+                            val meshEl = meshNodes.item(mIdx) as? Element ?: continue
+                            val vNodes = meshEl.getElementsByTagName("vertex")
+                            val verts = FloatArray(vNodes.length * 3)
+                            for (vi in 0 until vNodes.length) {
+                                val ve = vNodes.item(vi) as? Element ?: continue
+                                verts[vi * 3] = ve.getAttribute("x").toFloatOrNull() ?: 0f
+                                verts[vi * 3 + 1] = ve.getAttribute("y").toFloatOrNull() ?: 0f
+                                verts[vi * 3 + 2] = ve.getAttribute("z").toFloatOrNull() ?: 0f
+                            }
+                            val tNodes = meshEl.getElementsByTagName("triangle")
+                            for (ti in 0 until tNodes.length) {
+                                val te = tNodes.item(ti) as? Element ?: continue
+                                val i0 = te.getAttribute("v1").toIntOrNull() ?: continue
+                                val i1 = te.getAttribute("v2").toIntOrNull() ?: continue
+                                val i2 = te.getAttribute("v3").toIntOrNull() ?: continue
+                                if (i0 in 0 until vNodes.length && i1 in 0 until vNodes.length && i2 in 0 until vNodes.length) {
+                                    allTris.add(verts[i0 * 3]); allTris.add(verts[i0 * 3 + 1]); allTris.add(verts[i0 * 3 + 2])
+                                    allTris.add(verts[i1 * 3]); allTris.add(verts[i1 * 3 + 1]); allTris.add(verts[i1 * 3 + 2])
+                                    allTris.add(verts[i2 * 3]); allTris.add(verts[i2 * 3 + 1]); allTris.add(verts[i2 * 3 + 2])
+                                }
+                            }
+                        }
+                    }
+                }
+                zis.closeEntry()
+            }
+        }
+        val totalTris = allTris.size / 9
+        if (totalTris <= 0) return null
+        val step = max(1, (totalTris + maxPreviewTriangles - 1) / maxPreviewTriangles)
+        val keptCount = (totalTris + step - 1) / step
+        val packed = FloatArray(keptCount * 9)
+        var outIdx = 0
+        var t = 0
+        while (t < totalTris && outIdx + 8 < packed.size) {
+            val b = t * 9
+            for (k in 0 until 9) packed[outIdx++] = allTris[b + k]
+            t += step
+        }
+        return buildCenteredMesh(if (outIdx < packed.size) packed.copyOf(outIdx) else packed, totalTris)
+    }
+
+    fun writeArrangedPlateStl(
+        mesh: StlTriangleMesh,
+        outFile: File,
+        bedMinX: Float,
+        bedMinY: Float,
+        bedWidth: Float,
+        bedDepth: Float,
+        scale: Float = 1f,
+        rotationZDeg: Float = 0f,
+        mirrorX: Boolean = false,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
+        copies: Int = 1,
+        centerOnBed: Boolean = true
+    ): File {
+        outFile.parentFile?.mkdirs()
+        val safeCopies = copies.coerceIn(1, 25)
+        val rad = (rotationZDeg * PI / 180.0).toFloat()
+        val cr = cos(rad)
+        val sr = sin(rad)
+        val triCount = mesh.triangleCount
+
+        val transformed = FloatArray(triCount * 9)
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+
+        for (t in 0 until triCount) {
+            val b = t * 9
+            for (v in 0 until 3) {
+                val vi = if (mirrorX && v == 1) 2 else if (mirrorX && v == 2) 1 else v
+                val src = b + vi * 3
+                val rawX = mesh.positions[src] * scale * (if (mirrorX) -1f else 1f)
+                val rawY = mesh.positions[src + 1] * scale
+                val rawZ = mesh.positions[src + 2] * scale
+                val rx = rawX * cr - rawY * sr
+                val ry = rawX * sr + rawY * cr
+                val dst = b + v * 3
+                transformed[dst] = rx
+                transformed[dst + 1] = ry
+                transformed[dst + 2] = rawZ
+                if (rx < minX) minX = rx
+                if (rx > maxX) maxX = rx
+                if (ry < minY) minY = ry
+                if (ry > maxY) maxY = ry
+            }
+        }
+
+        val itemW = (maxX - minX).coerceAtLeast(2f)
+        val itemD = (maxY - minY).coerceAtLeast(2f)
+        val spacing = 8f
+        val cols = ceil(sqrt(safeCopies.toDouble())).toInt().coerceAtLeast(1)
+        val rows = ((safeCopies + cols - 1) / cols).coerceAtLeast(1)
+        val gridW = cols * itemW + (cols - 1) * spacing
+        val gridD = rows * itemD + (rows - 1) * spacing
+        val baseCenterX = (if (centerOnBed) bedMinX + bedWidth * 0.5f else bedMinX + bedWidth * 0.5f) + offsetX
+        val baseCenterY = (if (centerOnBed) bedMinY + bedDepth * 0.5f else bedMinY + bedDepth * 0.5f) + offsetY
+
+        val totalPlateTris = triCount * safeCopies
+        val bb = ByteBuffer.allocate(84 + totalPlateTris * 50).order(ByteOrder.LITTLE_ENDIAN)
+        val header = "KlipperControl Arranged Plate".toByteArray(Charsets.US_ASCII)
+        header.copyInto(bb.array(), 0, 0, min(80, header.size))
+        bb.position(80)
+        bb.putInt(totalPlateTris)
+
+        for (c in 0 until safeCopies) {
+            val col = c % cols
+            val row = c / cols
+            val cx = baseCenterX - gridW * 0.5f + col * (itemW + spacing) + itemW * 0.5f
+            val cy = baseCenterY - gridD * 0.5f + row * (itemD + spacing) + itemD * 0.5f
+            for (t in 0 until triCount) {
+                val b = t * 9
+                bb.putFloat(0f); bb.putFloat(0f); bb.putFloat(0f)
+                for (v in 0 until 3) {
+                    val idx = b + v * 3
+                    bb.putFloat(transformed[idx] + cx)
+                    bb.putFloat(transformed[idx + 1] + cy)
+                    bb.putFloat(transformed[idx + 2])
+                }
+                bb.putShort(0)
+            }
+        }
+        outFile.writeBytes(bb.array())
+        return outFile
     }
 
     fun parseBytes(bytes: ByteArray, maxPreviewTriangles: Int = 24_000): StlTriangleMesh? {

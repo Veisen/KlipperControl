@@ -487,9 +487,20 @@ fun U1ControlApp(
     ) {
         val s = LocalStrings.current
 
+        val slicerWorkspace = remember(activeProfile?.id) {
+            AndroidSlicerWorkspaceState(
+                context = context,
+                printerKey = activeProfile?.id.orEmpty(),
+                initialState = state
+            )
+        }
+
         val navItems = buildList {
             add(Triple(0, Icons.Default.Home, s.tabPrinter))
             add(Triple(5, Icons.AutoMirrored.Filled.List, s.tabFiles))
+            if (!isCarSurface) {
+                add(Triple(7, Icons.Default.Edit, s.tabSlicer))
+            }
             add(Triple(1, Icons.Default.Build, s.tabControl))
             add(Triple(6, Icons.Default.PlayArrow, s.tabConsole))
             add(Triple(2, Icons.Default.Menu, s.tabHeads))
@@ -663,13 +674,21 @@ fun U1ControlApp(
                     FilesTab(
                         moonraker = moonraker,
                         profileId = activeProfile?.id.orEmpty(),
-                        onPrintStarted = { selectedTab = 0 }
+                        onPrintStarted = { selectedTab = 0 },
+                        onOpenSlicerTab = { selectedTab = 7 }
                     )
                 }
                 6 -> MacrosConsoleTab(
                     state = state,
                     moonraker = moonraker,
                     isWide = isWide
+                )
+                7 -> SlicerTab(
+                    workspace = slicerWorkspace,
+                    moonraker = moonraker,
+                    printerState = state,
+                    isWide = isWide,
+                    onPrintStarted = { selectedTab = 0 }
                 )
             }
         }

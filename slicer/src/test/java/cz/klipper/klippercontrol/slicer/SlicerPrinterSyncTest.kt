@@ -210,4 +210,34 @@ class SlicerPrinterSyncTest {
         assertEquals(85, cfg.filamentOverhangFanSpeeds[1])
         assertEquals(29.5f, cfg.filamentCosts[1], 0.01f)
     }
+
+    @Test
+    fun jobSettingsConversion_andCustomChangeGcode_roundTripCleanly() {
+        val custom = SlicerJobSettings(
+            layerHeight = 0.16f,
+            lineWidth = 0.45f,
+            outerWallLineWidth = 0.40f,
+            wallGenerator = "arachne",
+            seamPosition = "back",
+            ironingType = "top",
+            elephantFootComp = 0.2f,
+            wallSequence = "outer wall/inner wall",
+            outerWallSpeedRatio = 0.65f,
+            zHop = 0.6f,
+            supportOnBuildPlateOnly = true,
+            supportInterfaceTopLayers = 3,
+            brimType = "outer_only",
+            flushMultiplier = 1.25f,
+            labelObjects = false,
+            changeFilamentGcode = "MY_SWAP TOOL=[next_extruder]"
+        )
+        val orca = SlicerPrinterSync.toOrcaJobSettings(custom)
+        val back = SlicerPrinterSync.fromOrcaJobSettings(orca)
+        assertEquals(custom, back)
+
+        val snap = SlicerHardwareSnapshot(printerName = "Test", hasChangeToolMacro = true)
+        val slots = SlicerPrinterSync.resolveSlots(snap)
+        val cfg = SlicerPrinterSync.buildSliceConfig(snap, slots, custom, multiExtruderActive = false)
+        assertEquals("MY_SWAP TOOL=[next_extruder]", cfg.machineChangeFilamentGcode)
+    }
 }

@@ -7,7 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class OrcaCliSlicerTest {
 
@@ -169,6 +172,78 @@ class OrcaCliSlicerTest {
     }
 
     @Test
+    fun objAnd3mfParsers_extractValidCenteredMesh() {
+        val objText = """
+            v 0 0 2
+            v 10 0 2
+            v 10 20 2
+            v 0 20 2
+            f 1 2 3 4
+        """.trimIndent().toByteArray()
+        val objMesh = SimpleStlParser.parseAnyModelBytes("quad.obj", objText)
+        assertNotNull(objMesh)
+        assertEquals(2, objMesh!!.triangleCount)
+        assertEquals(10f, objMesh.sizeX, 0.01f)
+        assertEquals(20f, objMesh.sizeY, 0.01f)
+        assertEquals(0f, objMesh.minZ, 0.001f)
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("3D/3dmodel.model"))
+            zos.write(
+                """
+                <model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+                  <resources>
+                    <object id="1" type="model">
+                      <mesh>
+                        <vertices>
+                          <vertex x="0" y="0" z="5"/>
+                          <vertex x="12" y="0" z="5"/>
+                          <vertex x="0" y="8" z="15"/>
+                        </vertices>
+                        <triangles>
+                          <triangle v1="0" v2="1" v3="2"/>
+                        </triangles>
+                      </mesh>
+                    </object>
+                  </resources>
+                </model>
+                """.trimIndent().toByteArray()
+            )
+            zos.closeEntry()
+        }
+        val mfMesh = SimpleStlParser.parseAnyModelBytes("part.3mf", baos.toByteArray())
+        assertNotNull(mfMesh)
+        assertEquals(1, mfMesh!!.triangleCount)
+        assertEquals(12f, mfMesh.sizeX, 0.01f)
+        assertEquals(8f, mfMesh.sizeY, 0.01f)
+        assertEquals(10f, mfMesh.sizeZ, 0.01f)
+    }
+
+    @Test
+    fun presetStore_persistsPresetsAndLastByPrinter() {
+        val storeFile = File(tempFolder.newFolder("presets"), "slicer_presets.json")
+        val store = OrcaPresetStore(storeFile)
+        val settings = OrcaJobSettings(
+            layerHeight = 0.16f,
+            wallGenerator = "arachne",
+            seamPosition = "random",
+            ironingType = "top",
+            zHop = 0.6f,
+            printSpeed = 240f
+        )
+        store.upsertPreset(OrcaSlicerPreset(id = "p1", name = "Fast PETG", printerKey = "voron", settings = settings))
+        store.saveLastForPrinter("voron", settings)
+
+        val loaded = store.load()
+        assertEquals(1, loaded.presets.size)
+        assertEquals("Fast PETG", loaded.presets[0].name)
+        assertEquals("arachne", loaded.presets[0].settings.wallGenerator)
+        assertEquals("top", loaded.lastByPrinter["voron"]?.ironingType)
+        assertEquals(0.6f, loaded.lastByPrinter["voron"]?.zHop ?: 0f, 0.001f)
+    }
+
+    @Test
     fun realOrcaSlicerCli_slicesCalibrationCube_whenInstalled() {
         val bin = OrcaCliSlicer.detectOrcaSlicerBinary() ?: return
         val work = tempFolder.newFolder("orca_real")
@@ -189,13 +264,22 @@ class OrcaCliSlicerTest {
                 outputDir = File(work, "slice_out"),
                 snapshot = snapshot,
                 slots = slots,
-                settings = OrcaJobSettings(),
+                settings = OrcaJobSettings(
+                    wallGenerator = "arachne",
+                    seamPosition = "random",
+                    ironingType = "top",
+                    zHop = 0.6f,
+                    labelObjects = true
+                ),
+                copies = 2,
+                mirrorX = true,
                 multiExtruderActive = false
             )
         )
         assertTrue("Expected real OrcaSlicer CLI slice to succeed: ${res.error}", res.success)
         assertNotNull(res.gcodeFile)
         assertTrue((res.gcodeFile?.length() ?: 0L) > 1000L)
-        assertTrue("Expected >0 layers, got ${res.totalLayers}", res.totalLayers > 0)
+        assertTrue("Expected 100 layers, got ${res.totalLayers}", res.totalLayers >= 95)
+        assertTrue("Expected >0g filament, got ${res.filamentGrams}", res.filamentGrams > 0.0)
     }
 }

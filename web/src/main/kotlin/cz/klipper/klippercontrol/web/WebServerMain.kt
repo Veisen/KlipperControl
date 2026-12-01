@@ -1555,10 +1555,13 @@ fun main(args: Array<String>) {
 
                 route("/slicer") {
                     get("/status") {
+                        val pName = backend.activeProfile()?.name.orEmpty()
+                        val pKey = backend.activeProfile()?.id.orEmpty().ifBlank { pName }
                         val statusJson = backend.slicer.buildStatusJson(
                             customPath = backend.config.orcaSlicerPath,
-                            profileName = backend.activeProfile()?.name.orEmpty(),
-                            state = backend.moonraker.state.value
+                            profileName = pName,
+                            state = backend.moonraker.state.value,
+                            printerKey = pKey
                         )
                         call.respondJson(statusJson)
                     }
@@ -1567,12 +1570,57 @@ fun main(args: Array<String>) {
                         val o = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
                         val path = o.optString("orcaSlicerPath", "").trim()
                         backend.updateConfig(backend.config.copy(orcaSlicerPath = path))
+                        val pName = backend.activeProfile()?.name.orEmpty()
+                        val pKey = backend.activeProfile()?.id.orEmpty().ifBlank { pName }
                         val statusJson = backend.slicer.buildStatusJson(
                             customPath = path,
-                            profileName = backend.activeProfile()?.name.orEmpty(),
-                            state = backend.moonraker.state.value
+                            profileName = pName,
+                            state = backend.moonraker.state.value,
+                            printerKey = pKey
                         )
                         call.respondJson(statusJson)
+                    }
+
+                    get("/presets") {
+                        val pKey = backend.activeProfile()?.id.orEmpty().ifBlank { backend.activeProfile()?.name.orEmpty() }
+                        call.respondJson(backend.slicer.getPresetsJson(pKey))
+                    }
+
+                    post("/presets") {
+                        val o = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
+                        val pKey = backend.activeProfile()?.id.orEmpty().ifBlank { backend.activeProfile()?.name.orEmpty() }
+                        call.respondJson(backend.slicer.savePresetJson(pKey, o))
+                    }
+
+                    delete("/presets") {
+                        val id = call.request.queryParameters["id"].orEmpty().trim()
+                        val pKey = backend.activeProfile()?.id.orEmpty().ifBlank { backend.activeProfile()?.name.orEmpty() }
+                        if (id.isBlank()) {
+                            call.respondJson(JSONObject().put("error", "Missing preset id"), HttpStatusCode.BadRequest)
+                            return@delete
+                        }
+                        call.respondJson(backend.slicer.deletePresetJson(pKey, id))
+                    }
+
+                    post("/parse-model") {
+                        val multipart = call.receiveMultipart()
+                        var fileName = "model.stl"
+                        var fileBytes: ByteArray? = null
+                        multipart.forEachPart { part ->
+                            if (part is PartData.FileItem) {
+                                fileName = part.originalFileName ?: "model.stl"
+                                fileBytes = part.provider().toByteArray()
+                            }
+                            part.dispose()
+                        }
+                        val bytes = fileBytes
+                        if (bytes == null || bytes.isEmpty()) {
+                            call.respondJson(JSONObject().put("error", "Missing model file"), HttpStatusCode.BadRequest)
+                            return@post
+                        }
+                        backend.slicer.parseModelForPreviewJson(fileName, bytes)
+                            .onSuccess { call.respondJson(it) }
+                            .onFailure { call.respondJson(JSONObject().put("error", it.message ?: "Parse failed"), HttpStatusCode.BadRequest) }
                     }
 
                     get("/profiles/vendors") {

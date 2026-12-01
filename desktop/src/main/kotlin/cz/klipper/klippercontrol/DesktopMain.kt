@@ -331,6 +331,13 @@ private fun DesktopAppRoot(
     var selectedTab by remember { mutableStateOf(if (config.profiles.isEmpty()) 6 else 0) }
     val cameraState = remember { DesktopCameraState() }
     val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
+    val slicerWorkspace = remember(activeProfile?.id) {
+        DesktopSlicerWorkspaceState(
+            printerKey = activeProfile?.id.orEmpty(),
+            initialState = state,
+            profileName = activeProfile?.name.orEmpty()
+        )
+    }
 
     LaunchedEffect(state.hasExtendedFw) {
         if (!state.hasExtendedFw && selectedTab == 7) {
@@ -342,6 +349,7 @@ private fun DesktopAppRoot(
     val navItems = buildList {
         add(NavItem(0, Icons.Default.Home, s.tabPrinter))
         add(NavItem(1, Icons.AutoMirrored.Filled.List, s.tabFiles))
+        add(NavItem(8, Icons.Default.Edit, s.tabSlicer))
         add(NavItem(2, Icons.Default.Build, s.tabControl))
         add(NavItem(3, Icons.Default.PlayArrow, s.tabConsole))
         add(NavItem(4, Icons.Default.Menu, s.tabHeads))
@@ -398,9 +406,21 @@ private fun DesktopAppRoot(
                             config = config,
                             onUpdateConfig = onUpdateConfig,
                             onPrintStarted = { selectedTab = 0 },
+                            onOpenSlicerTab = { selectedTab = 8 },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    8 -> DesktopSlicerTab(
+                        workspace = slicerWorkspace,
+                        moonraker = moonraker,
+                        state = state,
+                        profileName = activeProfile?.name.orEmpty(),
+                        profileKey = activeProfile?.id.orEmpty(),
+                        config = config,
+                        onUpdateConfig = onUpdateConfig,
+                        onPrintStarted = { selectedTab = 0 },
+                        modifier = Modifier.fillMaxSize()
+                    )
                     2 -> DesktopControlTab(
                         state = state,
                         moonraker = moonraker,

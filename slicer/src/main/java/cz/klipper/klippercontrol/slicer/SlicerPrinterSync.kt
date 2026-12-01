@@ -1,6 +1,12 @@
 package cz.klipper.klippercontrol.slicer
 
 import com.u1.slicer.data.SliceConfig
+import cz.klipper.klippercontrol.slicer.profiles.OrcaFilamentSlot
+import cz.klipper.klippercontrol.slicer.profiles.OrcaHardwareSnapshot
+import cz.klipper.klippercontrol.slicer.profiles.OrcaJobSettings
+import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedAceSlot
+import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedAceUnit
+import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedToolhead
 import cz.klipper.klippercontrol.slicer.profiles.ResolvedOrcaProfile
 import java.util.Locale
 import kotlin.math.max
@@ -113,27 +119,42 @@ data class SlicerFilamentSlot(
 data class SlicerJobSettings(
     val layerHeight: Float = 0.2f,
     val firstLayerHeight: Float = 0.25f,
+    val lineWidth: Float = 0.42f,
+    val outerWallLineWidth: Float = 0.42f,
+    val wallGenerator: String = "classic",
+    val seamPosition: String = "aligned",
+    val ironingType: String = "no ironing",
+    val elephantFootComp: Float = 0.15f,
     val perimeters: Int = 2,
     val topSolidLayers: Int = 4,
     val bottomSolidLayers: Int = 4,
+    val wallSequence: String = "inner wall/outer wall",
     val fillDensity: Float = 0.15f,
     val fillPattern: String = "gyroid",
     val printSpeed: Float = 180f,
+    val outerWallSpeedRatio: Float = 0.78f,
     val travelSpeed: Float = 350f,
     val firstLayerSpeed: Float = 50f,
     val retractLength: Float = 0.8f,
     val retractSpeed: Float = 45f,
+    val zHop: Float = 0.4f,
     val supportEnabled: Boolean = false,
     val supportType: String = "normal",
     val supportAngle: Float = 45f,
+    val supportOnBuildPlateOnly: Boolean = false,
+    val supportInterfaceTopLayers: Int = 2,
     val brimWidth: Float = 0f,
+    val brimType: String = "auto",
     val skirtLoops: Int = 1,
     val wipeTowerEnabled: Boolean = true,
     val wipeTowerWidth: Float = 50f,
+    val flushMultiplier: Float = 1.0f,
+    val labelObjects: Boolean = true,
     val primarySlotIndex: Int = 0,
     val useAceChangeToolMacro: Boolean = false,
     val startGcodeTemplate: String = "",
     val endGcodeTemplate: String = "",
+    val changeFilamentGcode: String = "",
     val processProfileName: String = "",
     val machineProfileName: String = ""
 )
@@ -337,13 +358,14 @@ object SlicerPrinterSync {
             "M104 S0\nM140 S0\nG91\nG1 Z10 F600\nG90\nM84\n"
         }
 
-        val changeGcode = if (snapshot.feedMode == SlicerFeedMode.MULTI_ACE &&
+        val defaultChangeGcode = if (snapshot.feedMode == SlicerFeedMode.MULTI_ACE &&
             (settings.useAceChangeToolMacro || snapshot.hasChangeToolMacro)
         ) {
             "ACE_CHANGE_TOOL TOOL=[next_extruder]\n"
         } else {
             "T[next_extruder]\n"
         }
+        val changeGcode = settings.changeFilamentGcode.ifBlank { defaultChangeGcode }
 
         return SliceConfig(
             layerHeight = settings.layerHeight.coerceIn(0.06f, 0.4f),
@@ -547,5 +569,171 @@ object SlicerPrinterSync {
             out.add(line)
         }
         return out.joinToString("\n")
+    }
+
+    fun toOrcaJobSettings(s: SlicerJobSettings): OrcaJobSettings = OrcaJobSettings(
+        layerHeight = s.layerHeight,
+        firstLayerHeight = s.firstLayerHeight,
+        lineWidth = s.lineWidth,
+        outerWallLineWidth = s.outerWallLineWidth,
+        wallGenerator = s.wallGenerator,
+        seamPosition = s.seamPosition,
+        ironingType = s.ironingType,
+        elephantFootComp = s.elephantFootComp,
+        perimeters = s.perimeters,
+        topSolidLayers = s.topSolidLayers,
+        bottomSolidLayers = s.bottomSolidLayers,
+        wallSequence = s.wallSequence,
+        fillDensity = s.fillDensity,
+        fillPattern = s.fillPattern,
+        printSpeed = s.printSpeed,
+        outerWallSpeedRatio = s.outerWallSpeedRatio,
+        travelSpeed = s.travelSpeed,
+        firstLayerSpeed = s.firstLayerSpeed,
+        retractLength = s.retractLength,
+        retractSpeed = s.retractSpeed,
+        zHop = s.zHop,
+        supportEnabled = s.supportEnabled,
+        supportType = s.supportType,
+        supportAngle = s.supportAngle,
+        supportOnBuildPlateOnly = s.supportOnBuildPlateOnly,
+        supportInterfaceTopLayers = s.supportInterfaceTopLayers,
+        brimWidth = s.brimWidth,
+        brimType = s.brimType,
+        skirtLoops = s.skirtLoops,
+        wipeTowerEnabled = s.wipeTowerEnabled,
+        wipeTowerWidth = s.wipeTowerWidth,
+        flushMultiplier = s.flushMultiplier,
+        labelObjects = s.labelObjects,
+        primarySlotIndex = s.primarySlotIndex,
+        useAceChangeToolMacro = s.useAceChangeToolMacro,
+        startGcodeTemplate = s.startGcodeTemplate,
+        endGcodeTemplate = s.endGcodeTemplate,
+        changeFilamentGcode = s.changeFilamentGcode,
+        processProfileName = s.processProfileName,
+        machineProfileName = s.machineProfileName
+    )
+
+    fun fromOrcaJobSettings(o: OrcaJobSettings): SlicerJobSettings = SlicerJobSettings(
+        layerHeight = o.layerHeight,
+        firstLayerHeight = o.firstLayerHeight,
+        lineWidth = o.lineWidth,
+        outerWallLineWidth = o.outerWallLineWidth,
+        wallGenerator = o.wallGenerator,
+        seamPosition = o.seamPosition,
+        ironingType = o.ironingType,
+        elephantFootComp = o.elephantFootComp,
+        perimeters = o.perimeters,
+        topSolidLayers = o.topSolidLayers,
+        bottomSolidLayers = o.bottomSolidLayers,
+        wallSequence = o.wallSequence,
+        fillDensity = o.fillDensity,
+        fillPattern = o.fillPattern,
+        printSpeed = o.printSpeed,
+        outerWallSpeedRatio = o.outerWallSpeedRatio,
+        travelSpeed = o.travelSpeed,
+        firstLayerSpeed = o.firstLayerSpeed,
+        retractLength = o.retractLength,
+        retractSpeed = o.retractSpeed,
+        zHop = o.zHop,
+        supportEnabled = o.supportEnabled,
+        supportType = o.supportType,
+        supportAngle = o.supportAngle,
+        supportOnBuildPlateOnly = o.supportOnBuildPlateOnly,
+        supportInterfaceTopLayers = o.supportInterfaceTopLayers,
+        brimWidth = o.brimWidth,
+        brimType = o.brimType,
+        skirtLoops = o.skirtLoops,
+        wipeTowerEnabled = o.wipeTowerEnabled,
+        wipeTowerWidth = o.wipeTowerWidth,
+        flushMultiplier = o.flushMultiplier,
+        labelObjects = o.labelObjects,
+        primarySlotIndex = o.primarySlotIndex,
+        useAceChangeToolMacro = o.useAceChangeToolMacro,
+        startGcodeTemplate = o.startGcodeTemplate,
+        endGcodeTemplate = o.endGcodeTemplate,
+        changeFilamentGcode = o.changeFilamentGcode,
+        processProfileName = o.processProfileName,
+        machineProfileName = o.machineProfileName
+    )
+
+    fun toOrcaHardwareSnapshot(s: SlicerHardwareSnapshot): OrcaHardwareSnapshot = OrcaHardwareSnapshot(
+        printerName = s.printerName,
+        bedMinX = s.bedMinX,
+        bedMinY = s.bedMinY,
+        bedMaxX = s.bedMaxX,
+        bedMaxY = s.bedMaxY,
+        maxPrintHeight = s.maxPrintHeight,
+        nozzleDiameter = s.nozzleDiameter,
+        toolheads = s.toolheads.map { th ->
+            OrcaSyncedToolhead(
+                index = th.index,
+                objectName = th.objectName,
+                label = th.label,
+                temp = th.temp,
+                target = th.target,
+                pressureAdvance = th.pressureAdvance,
+                filamentMaterial = th.filamentMaterial,
+                filamentSubType = th.filamentSubType,
+                filamentVendor = th.filamentVendor,
+                filamentColorHex = th.filamentColorHex,
+                filamentTemp = th.filamentTemp,
+                filamentLoaded = th.filamentLoaded
+            )
+        },
+        aceUnits = s.aceUnits.map { u ->
+            OrcaSyncedAceUnit(
+                index = u.index,
+                label = u.label,
+                connected = u.connected,
+                slots = u.slots.map { slot ->
+                    OrcaSyncedAceSlot(
+                        unitIndex = slot.unitIndex,
+                        slotIndex = slot.slotIndex,
+                        status = slot.status,
+                        material = slot.material,
+                        subType = slot.subType,
+                        colorHex = slot.colorHex,
+                        brand = slot.brand,
+                        temp = slot.temp
+                    )
+                }
+            )
+        },
+        hasMultiAce = s.hasMultiAce,
+        currentAceSlot = s.currentAceSlot,
+        hasChangeToolMacro = s.hasChangeToolMacro,
+        hasParkMacro = s.hasParkMacro,
+        hasFeedMacro = s.hasFeedMacro,
+        hasPrintStartMacro = s.hasPrintStartMacro,
+        hasPrintEndMacro = s.hasPrintEndMacro
+    )
+
+    fun toOrcaSlots(slots: List<SlicerFilamentSlot>): List<OrcaFilamentSlot> = slots.map { slot ->
+        OrcaFilamentSlot(
+            slotIndex = slot.slotIndex,
+            sourceLabel = slot.sourceLabel,
+            toolCommand = slot.toolCommand,
+            material = slot.material,
+            subType = slot.subType,
+            colorHex = slot.colorHex,
+            nozzleTemp = slot.nozzleTemp,
+            bedTemp = slot.bedTemp,
+            flowRatio = slot.flowRatio,
+            pressureAdvance = slot.pressureAdvance,
+            maxVolumetricSpeed = slot.maxVolumetricSpeed,
+            loaded = slot.loaded,
+            enabled = slot.enabled,
+            fanMinSpeed = slot.fanMinSpeed,
+            fanMaxSpeed = slot.fanMaxSpeed,
+            overhangFanSpeed = slot.overhangFanSpeed,
+            additionalCoolingFanSpeed = slot.additionalCoolingFanSpeed,
+            slowDownLayerTime = slot.slowDownLayerTime,
+            slowDownMinSpeed = slot.slowDownMinSpeed,
+            closeFanFirstLayers = slot.closeFanFirstLayers,
+            fullFanSpeedLayers = slot.fullFanSpeedLayers,
+            cost = slot.cost,
+            profileName = slot.profileName
+        )
     }
 }

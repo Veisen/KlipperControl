@@ -714,4 +714,59 @@ body[data-density="spacious"] .card { padding: 18px; }
   resize: vertical;
 }
 
+/* ---- Dedicated PC-Style Slicer Workspace ---- */
+.slicer-workspace {
+  display: grid;
+  grid-template-columns: minmax(380px, 470px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.slicer-left-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.slicer-right-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  position: sticky;
+  top: 12px;
+}
+.slicer-cat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.slicer-cat-tabs .chip {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.slicer-canvas-wrap {
+  position: relative;
+  background: #0a0f18;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.slicer-gcode-textarea {
+  min-height: 92px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+@media (max-width: 960px) {
+  .slicer-workspace {
+    grid-template-columns: 1fr;
+  }
+  .slicer-right-pane {
+    position: static;
+  }
+}
+
+
 

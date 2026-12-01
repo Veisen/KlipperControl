@@ -180,6 +180,65 @@ object KlipperSlicerEngine {
         }
     }
 
+    suspend fun duplicateObject(currentModel: SlicerLoadedModel, objectIndex: Int = 0): Result<SlicerLoadedModel> = withContext(Dispatchers.IO) {
+        val lib = native ?: return@withContext Result.failure(IllegalStateException("Nativní Orca engine není načten"))
+        NativeLibrary.previewMutex.withLock {
+            try {
+                val resIdx = lib.nativeDuplicateObject(objectIndex)
+                if (resIdx < 0) {
+                    return@withLock Result.failure(IllegalStateException("Objekt se nepodařilo duplikovat"))
+                }
+                val info = lib.getModelInfo() ?: currentModel.modelInfo
+                Result.success(
+                    currentModel.copy(
+                        modelInfo = info,
+                        objects = readObjects(lib),
+                        plateCount = lib.nativeGetPlateCount().coerceAtLeast(1)
+                    )
+                )
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+    }
+
+    suspend fun splitObject(currentModel: SlicerLoadedModel, objectIndex: Int = 0): Result<SlicerLoadedModel> = withContext(Dispatchers.IO) {
+        val lib = native ?: return@withContext Result.failure(IllegalStateException("Nativní Orca engine není načten"))
+        NativeLibrary.previewMutex.withLock {
+            try {
+                val created = lib.nativeSplitObject(objectIndex)
+                if (created == null || created.isEmpty()) {
+                    return@withLock Result.failure(IllegalStateException("Model nelze rozdělit na samostatné objekty"))
+                }
+                val info = lib.getModelInfo() ?: currentModel.modelInfo
+                Result.success(
+                    currentModel.copy(
+                        modelInfo = info,
+                        objects = readObjects(lib),
+                        plateCount = lib.nativeGetPlateCount().coerceAtLeast(1)
+                    )
+                )
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+    }
+
+    private fun readObjects(lib: NativeLibrary): List<SlicerObjectSummary> {
+        val objCount = lib.nativeGetObjectCount().coerceAtLeast(0)
+        return (0 until objCount).map { idx ->
+            val volCount = lib.nativeGetVolumeCount(idx).coerceAtLeast(1)
+            val objName = lib.nativeGetObjectName(idx).orEmpty().ifBlank { "Objekt ${idx + 1}" }
+            val slot = lib.nativeGetVolumeExtruder(idx, 0).coerceAtLeast(1)
+            SlicerObjectSummary(
+                objectIndex = idx,
+                name = objName,
+                volumeCount = volCount,
+                assignedSlot = slot
+            )
+        }
+    }
+
     suspend fun getModelInfo(): ModelInfo? = withContext(Dispatchers.IO) {
         val lib = native ?: return@withContext null
         NativeLibrary.previewMutex.withLock {

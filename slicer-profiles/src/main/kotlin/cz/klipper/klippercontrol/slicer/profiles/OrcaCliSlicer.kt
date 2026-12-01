@@ -23,6 +23,10 @@ data class OrcaCliSliceRequest(
     val multiExtruderActive: Boolean,
     val scale: Float = 1f,
     val rotationZDeg: Float = 0f,
+    val mirrorX: Boolean = false,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val copies: Int = 1,
     val centerOnBed: Boolean = true,
     val primarySlotOverride: Int? = null,
     val resolvedMachine: ResolvedOrcaProfile? = null,
@@ -174,12 +178,14 @@ object OrcaCliSlicer {
         } else {
             "M104 S0\nM140 S0\nG91\nG1 Z10 F600\nG90\nM84\n"
         }
-        val changeGcode = if (snapshot.feedMode == OrcaFeedMode.MULTI_ACE &&
-            (settings.useAceChangeToolMacro || snapshot.hasChangeToolMacro)
-        ) {
-            "ACE_CHANGE_TOOL TOOL=[next_extruder]\n"
-        } else {
-            "T[next_extruder]\n"
+        val changeGcode = settings.changeFilamentGcode.ifBlank {
+            if (snapshot.feedMode == OrcaFeedMode.MULTI_ACE &&
+                (settings.useAceChangeToolMacro || snapshot.hasChangeToolMacro)
+            ) {
+                "ACE_CHANGE_TOOL TOOL=[next_extruder]\n"
+            } else {
+                "T[next_extruder]\n"
+            }
         }
 
         // 1. Machine JSON
@@ -210,6 +216,7 @@ object OrcaCliSlicer {
         machineJson.put("nozzle_diameter", JSONArray(List(extruderCount) { fmtFloat(snapshot.nozzleDiameter.coerceIn(0.15f, 1.2f)) }))
         machineJson.put("retraction_length", JSONArray(List(extruderCount) { fmtFloat(settings.retractLength.coerceIn(0f, 10f)) }))
         machineJson.put("retraction_speed", JSONArray(List(extruderCount) { fmtFloat(settings.retractSpeed.coerceIn(10f, 120f)) }))
+        machineJson.put("z_hop", JSONArray(List(extruderCount) { fmtFloat(settings.zHop.coerceIn(0f, 3f)) }))
         machineJson.put("machine_start_gcode", settings.startGcodeTemplate.ifBlank { defaultStart })
         machineJson.put("machine_end_gcode", settings.endGcodeTemplate.ifBlank { defaultEnd })
         if (extruderCount > 1) {
@@ -234,13 +241,20 @@ object OrcaCliSlicer {
         processJson.put("instantiation", "true")
         processJson.put("layer_height", fmtFloat(settings.layerHeight.coerceIn(0.06f, 0.4f)))
         processJson.put("initial_layer_print_height", fmtFloat(settings.firstLayerHeight.coerceIn(0.1f, 0.45f)))
+        processJson.put("line_width", fmtFloat(settings.lineWidth.coerceIn(0.2f, 1.2f)))
+        processJson.put("outer_wall_line_width", fmtFloat(settings.outerWallLineWidth.coerceIn(0.2f, 1.2f)))
+        processJson.put("wall_generator", if (settings.wallGenerator.equals("arachne", true)) "arachne" else "classic")
+        processJson.put("seam_position", settings.seamPosition.ifBlank { "aligned" })
+        processJson.put("ironing_type", settings.ironingType.ifBlank { "no ironing" })
+        processJson.put("elefant_foot_compensation", fmtFloat(settings.elephantFootComp.coerceIn(0f, 1.0f)))
         processJson.put("wall_loops", settings.perimeters.coerceIn(1, 12).toString())
         processJson.put("top_shell_layers", settings.topSolidLayers.coerceIn(0, 20).toString())
         processJson.put("bottom_shell_layers", settings.bottomSolidLayers.coerceIn(0, 20).toString())
+        processJson.put("wall_sequence", settings.wallSequence.ifBlank { "inner wall/outer wall" })
         processJson.put("sparse_infill_density", "${(settings.fillDensity.coerceIn(0f, 1f) * 100f).toInt()}%")
         processJson.put("sparse_infill_pattern", settings.fillPattern.ifBlank { "gyroid" })
         val spd = settings.printSpeed.coerceIn(20f, 500f)
-        processJson.put("outer_wall_speed", fmtFloat(spd * 0.78f))
+        processJson.put("outer_wall_speed", fmtFloat(spd * settings.outerWallSpeedRatio.coerceIn(0.2f, 1.5f)))
         processJson.put("inner_wall_speed", fmtFloat(spd))
         processJson.put("sparse_infill_speed", fmtFloat(spd))
         processJson.put("internal_solid_infill_speed", fmtFloat(spd * 0.9f))
@@ -253,10 +267,13 @@ object OrcaCliSlicer {
             if (settings.supportType.equals("tree", ignoreCase = true)) "tree(auto)" else "normal(auto)"
         )
         processJson.put("support_threshold_angle", settings.supportAngle.coerceIn(10f, 80f).toInt().toString())
+        processJson.put("support_on_build_plate_only", if (settings.supportOnBuildPlateOnly) "1" else "0")
+        processJson.put("support_interface_top_layers", settings.supportInterfaceTopLayers.coerceIn(0, 8).toString())
         val brimW = settings.brimWidth.coerceIn(0f, 30f)
         processJson.put("brim_width", fmtFloat(brimW))
-        processJson.put("brim_type", if (brimW > 0f) "outer_only" else "no_brim")
+        processJson.put("brim_type", if (brimW > 0f) settings.brimType.takeIf { it != "no_brim" } ?: "outer_only" else "no_brim")
         processJson.put("skirt_loops", settings.skirtLoops.coerceIn(0, 10).toString())
+        processJson.put("exclude_object", if (settings.labelObjects) "1" else "0")
         val towerW = settings.wipeTowerWidth.coerceIn(25f, min(80f, snapshot.bedWidth * 0.35f))
         val towerX = (bedMinX + snapshot.bedWidth - towerW - 15f).coerceAtLeast(bedMinX + 10f)
         val towerY = (bedMinY + snapshot.bedDepth - 45f).coerceAtLeast(bedMinY + 15f)
@@ -350,6 +367,36 @@ object OrcaCliSlicer {
             resolvedFilaments = request.resolvedFilaments
         )
 
+        val needsArrangedPlate = request.mirrorX ||
+            request.copies > 1 ||
+            kotlin.math.abs(request.offsetX) > 0.05f ||
+            kotlin.math.abs(request.offsetY) > 0.05f
+        val effectiveModelFile = if (needsArrangedPlate) {
+            val fullMesh = SimpleStlParser.parseAnyModelFile(request.modelFile, maxPreviewTriangles = 2_000_000)
+            if (fullMesh != null) {
+                SimpleStlParser.writeArrangedPlateStl(
+                    mesh = fullMesh,
+                    outFile = File(configDir, "plate_arranged.stl"),
+                    bedMinX = request.snapshot.bedMinX,
+                    bedMinY = request.snapshot.bedMinY,
+                    bedWidth = request.snapshot.bedWidth,
+                    bedDepth = request.snapshot.bedDepth,
+                    scale = request.scale.coerceIn(0.05f, 20f),
+                    rotationZDeg = request.rotationZDeg,
+                    mirrorX = request.mirrorX,
+                    offsetX = request.offsetX,
+                    offsetY = request.offsetY,
+                    copies = request.copies.coerceIn(1, 25),
+                    centerOnBed = request.centerOnBed
+                )
+            } else {
+                request.modelFile
+            }
+        } else {
+            request.modelFile
+        }
+        val bakedTransform = effectiveModelFile.name == "plate_arranged.stl"
+
         val cmd = ArrayList<String>()
         cmd.add(binary.absolutePath)
         cmd.add("--slice")
@@ -357,16 +404,16 @@ object OrcaCliSlicer {
         cmd.add("--debug")
         cmd.add("2")
         cmd.add("--arrange")
-        cmd.add(if (request.centerOnBed) "1" else "0")
+        cmd.add(if (!bakedTransform && request.centerOnBed) "1" else "0")
         cmd.add("--ensure-on-bed")
         if (request.multiExtruderActive && exported.filamentJsonFiles.size > 1) {
             cmd.add("--allow-mix-temp")
         }
-        if (kotlin.math.abs(request.scale - 1f) > 0.001f) {
+        if (!bakedTransform && kotlin.math.abs(request.scale - 1f) > 0.001f) {
             cmd.add("--scale")
             cmd.add(String.format(Locale.US, "%.4f", request.scale.coerceIn(0.05f, 20f)))
         }
-        if (kotlin.math.abs(request.rotationZDeg) > 0.01f) {
+        if (!bakedTransform && kotlin.math.abs(request.rotationZDeg) > 0.01f) {
             cmd.add("--rotate")
             cmd.add(String.format(Locale.US, "%.2f", request.rotationZDeg))
         }
@@ -382,7 +429,7 @@ object OrcaCliSlicer {
         cmd.add("${exported.machineJsonFile.absolutePath};${exported.processJsonFile.absolutePath}")
         cmd.add("--load-filaments")
         cmd.add(exported.filamentJsonFiles.joinToString(";") { it.absolutePath })
-        cmd.add(request.modelFile.absolutePath)
+        cmd.add(effectiveModelFile.absolutePath)
 
         val logBuf = StringBuilder()
         val proc = try {

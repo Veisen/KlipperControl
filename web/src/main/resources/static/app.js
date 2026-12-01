@@ -132,6 +132,111 @@
     }
   }
 
+  function defaultSlicerSettings() {
+    return {
+      layerHeight: 0.2,
+      firstLayerHeight: 0.25,
+      lineWidth: 0.42,
+      outerWallLineWidth: 0.42,
+      wallGenerator: 'classic',
+      seamPosition: 'aligned',
+      ironingType: 'no ironing',
+      elephantFootComp: 0.15,
+      perimeters: 2,
+      topSolidLayers: 4,
+      bottomSolidLayers: 4,
+      wallSequence: 'inner wall/outer wall',
+      fillDensity: 0.15,
+      fillPattern: 'gyroid',
+      printSpeed: 180,
+      outerWallSpeedRatio: 0.78,
+      travelSpeed: 350,
+      firstLayerSpeed: 50,
+      retractLength: 0.8,
+      retractSpeed: 45,
+      zHop: 0.4,
+      supportEnabled: false,
+      supportType: 'normal',
+      supportAngle: 45,
+      supportOnBuildPlateOnly: false,
+      supportInterfaceTopLayers: 2,
+      brimWidth: 0,
+      brimType: 'auto',
+      skirtLoops: 1,
+      wipeTowerEnabled: true,
+      wipeTowerWidth: 50,
+      flushMultiplier: 1.0,
+      labelObjects: true,
+      primarySlotIndex: 0,
+      useAceChangeToolMacro: false,
+      startGcodeTemplate: '',
+      endGcodeTemplate: '',
+      changeFilamentGcode: '',
+      processProfileName: '',
+      machineProfileName: ''
+    };
+  }
+
+  function defaultSlicerState() {
+    return {
+      initialized: false,
+      loading: false,
+      loadError: '',
+      status: null,
+      snapshot: {
+        printerName: 'Klipper',
+        bedMinX: 0, bedMinY: 0, bedMaxX: 270, bedMaxY: 270,
+        bedWidth: 270, bedDepth: 270, maxPrintHeight: 270,
+        nozzleDiameter: 0.4, feedMode: 'SINGLE_EXTRUDER', hasChangeToolMacro: false
+      },
+      slots: [],
+      multiExtruderActive: false,
+      useAceChangeToolMacro: false,
+      primarySlotIndex: 0,
+      presets: [],
+      selectedPresetId: '',
+      activeCategory: 'quality',
+      viewportMode: 'model', // 'model' | 'gcode'
+      gcodeViewMode: '3D',
+      gcodeData: null,
+      gcodeLoading: false,
+      gcodeError: '',
+      gcodeLayerIdx: 0,
+      gcodeShowTravel: false,
+      gcodeShowGhost: true,
+      gcodeColorByZ: false,
+      gcodeZoom: 1,
+      gcodePanX: 0,
+      gcodePanY: 0,
+      gcodeYaw: -0.65,
+      gcodePitch: 0.68,
+      gcodeZoom3d: 1.0,
+      settings: defaultSlicerSettings(),
+      machineProfile: null,
+      processProfile: null,
+      filamentProfiles: {},
+      file: null,
+      fileName: 'calibration_cube_20mm.stl',
+      useCalibrationCube: true,
+      model3d: null,
+      scale: 1.0,
+      rotationZDeg: 0,
+      mirrorX: false,
+      offsetX: 0,
+      offsetY: 0,
+      copies: 1,
+      centerOnBed: true,
+      outputName: 'calibration_cube_20mm.gcode',
+      yaw: -0.65,
+      pitch: 0.65,
+      zoom: 1.0,
+      wireframe: false,
+      slicing: false,
+      sliceResult: null,
+      sliceError: ''
+    };
+  }
+
   const appState = {
     tab: 'printer',
     config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, mqtt: {}, dashboardCards: defaultDashboardCards() },
@@ -251,7 +356,8 @@
     activeCamKey: '',
     camModalOpen: false,
     gcodeModalRefresh: null,
-    draggingSflInput: false
+    draggingSflInput: false,
+    slicer: defaultSlicerState()
   };
 
   function S() {
@@ -633,6 +739,7 @@
     const items = [
       { id: 'printer', label: s.tabPrinter, icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>' },
       { id: 'files', label: s.tabFiles, icon: '<path d="M4 6h16M4 12h16M4 18h10"/>' },
+      { id: 'slicer', label: s.tabSlicer || 'Slicer', icon: '<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>' },
       { id: 'control', label: s.tabControl, icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m9.9 9.9l2.1 2.1m0-14.1l-2.1 2.1M7 17l-2.1 2.1"/>' },
       { id: 'console', label: s.tabConsole, icon: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
       { id: 'heads', label: s.tabHeads, icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>' },
@@ -2956,102 +3063,274 @@
     }
   }
 
-  async function openSlicerModal() {
-    const s = S();
-    const st = {
-      status: null,
-      snapshot: {
-        printerName: appState.activeProfile?.name || 'Klipper',
-        bedMinX: appState.printer.bedMinX ?? 0,
-        bedMinY: appState.printer.bedMinY ?? 0,
-        bedMaxX: appState.printer.bedMaxX ?? 270,
-        bedMaxY: appState.printer.bedMaxY ?? 270,
-        bedWidth: Math.max(50, (appState.printer.bedMaxX ?? 270) - (appState.printer.bedMinX ?? 0)),
-        bedDepth: Math.max(50, (appState.printer.bedMaxY ?? 270) - (appState.printer.bedMinY ?? 0)),
-        maxPrintHeight: 270,
-        nozzleDiameter: 0.4,
-        feedMode: 'SINGLE_EXTRUDER',
-        hasChangeToolMacro: false
-      },
-      slots: [],
-      multiExtruderActive: false,
-      useAceChangeToolMacro: false,
-      primarySlotIndex: 0,
-      settings: {
-        layerHeight: 0.2,
-        firstLayerHeight: 0.25,
-        perimeters: 2,
-        topSolidLayers: 4,
-        bottomSolidLayers: 4,
-        fillDensity: 0.15,
-        fillPattern: 'gyroid',
-        printSpeed: 180,
-        travelSpeed: 350,
-        firstLayerSpeed: 50,
-        retractLength: 0.8,
-        retractSpeed: 45,
-        supportEnabled: false,
-        supportType: 'normal',
-        supportAngle: 45,
-        brimWidth: 0,
-        skirtLoops: 1,
-        wipeTowerEnabled: true,
-        wipeTowerWidth: 50
-      },
-      machineProfile: null,
-      processProfile: null,
-      filamentProfiles: {},
-      file: null,
-      fileName: 'calibration_cube_20mm.stl',
-      useCalibrationCube: true,
-      model3d: buildCalibrationCubeStlModel(20),
-      scale: 1.0,
-      rotationZDeg: 0,
-      centerOnBed: true,
-      outputName: 'calibration_cube_20mm.gcode',
-      yaw: -0.65,
-      pitch: 0.65,
-      zoom: 1.0,
-      wireframe: false,
-      slicing: false,
-      sliceResult: null,
-      sliceError: ''
+  function parsedMeshToModel3d(json) {
+    const triCount = Number(json.triangleCount || 0);
+    const pos = json.positions || [];
+    const norm = json.normals || [];
+    if (triCount <= 0 || pos.length < triCount * 9) return null;
+    const tris = new Float32Array(triCount * 12);
+    for (let i = 0; i < triCount; i++) {
+      const nb = i * 3;
+      const pb = i * 9;
+      const db = i * 12;
+      tris[db] = Number(norm[nb] || 0);
+      tris[db + 1] = Number(norm[nb + 1] || 0);
+      tris[db + 2] = Number(norm[nb + 2] || 1);
+      for (let k = 0; k < 9; k++) tris[db + 3 + k] = Number(pos[pb + k] || 0);
+    }
+    const minX = Number(json.minX || 0), maxX = Number(json.maxX || 0);
+    const minY = Number(json.minY || 0), maxY = Number(json.maxY || 0);
+    const minZ = Number(json.minZ || 0), maxZ = Number(json.maxZ || 0);
+    return {
+      tris,
+      triCount,
+      minX, maxX, minY, maxY, minZ, maxZ,
+      sizeX: maxX - minX, sizeY: maxY - minY, sizeZ: maxZ - minZ
     };
+  }
 
-    openModal(`
-      <div class="card-header">
-        <div>
-          <h3 class="card-title">🔪 ${esc(s.orcaSlicerTitle || 'Orca Slicer (Multi-ACE & Profily)')}</h3>
-          <div class="subtext" id="slHeaderSub">${esc(s.loading || 'Načítám...')}</div>
-        </div>
-        <button class="btn btn-sm" id="mClose">✕</button>
-      </div>
-      <div id="slBody" class="col-stack">
-        <div class="card subtext" style="text-align:center;padding:30px">${esc(s.loading || 'Načítám...')}</div>
-      </div>
-    `, true);
-    document.getElementById('mClose').onclick = closeModal;
+  function openSlicerModal() {
+    appState.tab = 'slicer';
+    renderChrome();
+    renderActiveTab();
+  }
+
+  async function renderSlicerTab() {
+    const s = S();
+    const st = appState.slicer;
+    if (!st.model3d && st.useCalibrationCube) {
+      st.model3d = buildCalibrationCubeStlModel(20);
+    }
+    const main = document.getElementById('mainContent');
+    if (!main) return;
 
     const loadStatus = async (preserveSlots = false) => {
-      const data = await apiJson('/api/slicer/status');
-      st.status = data;
-      if (data.snapshot) st.snapshot = Object.assign({}, st.snapshot, data.snapshot);
-      if (!preserveSlots || st.slots.length === 0) {
-        st.slots = (data.slots || []).map(sl => Object.assign({}, sl));
-        st.multiExtruderActive = st.slots.filter(x => x.enabled).length > 1;
-        st.useAceChangeToolMacro = !!st.snapshot.hasChangeToolMacro;
+      st.loading = true;
+      st.loadError = '';
+      try {
+        const data = await apiJson('/api/slicer/status');
+        st.status = data;
+        if (data.snapshot) st.snapshot = Object.assign({}, st.snapshot, data.snapshot);
+        if (Array.isArray(data.presets)) st.presets = data.presets;
+        if (data.lastSettings && !st.initialized) {
+          st.settings = Object.assign(defaultSlicerSettings(), data.lastSettings);
+          st.primarySlotIndex = st.settings.primarySlotIndex ?? 0;
+          st.useAceChangeToolMacro = !!st.settings.useAceChangeToolMacro;
+        }
+        if (!preserveSlots || st.slots.length === 0) {
+          st.slots = (data.slots || []).map(sl => Object.assign({}, sl));
+          st.multiExtruderActive = st.slots.filter(x => x.enabled).length > 1;
+          if (!st.initialized) {
+            st.useAceChangeToolMacro = !!(data.lastSettings?.useAceChangeToolMacro ?? st.snapshot.hasChangeToolMacro);
+          }
+        }
+        st.initialized = true;
+      } catch (err) {
+        st.loadError = err.message || String(err);
+      } finally {
+        st.loading = false;
       }
-      const subEl = document.getElementById('slHeaderSub');
-      if (subEl) {
-        subEl.textContent = data.binaryAvailable
-          ? `OrcaSlicer CLI: ${data.version || 'OK'} • ${st.snapshot.printerName}`
-          : (s.orcaBinaryMissing || 'OrcaSlicer CLI nenalezen');
+    };
+
+    const drawEmbeddedGcode = () => {
+      const canvas = document.getElementById('slGcodeCanvas');
+      if (!canvas || !canvas.isConnected || !st.gcodeData) return;
+      const layers = st.gcodeData.layers || [];
+      if (layers.length === 0) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
       }
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const layerIdx = Math.max(0, Math.min(layers.length - 1, st.gcodeLayerIdx));
+      st.gcodeLayerIdx = layerIdx;
+      const cur = layers[layerIdx];
+      const segs = cur.segs || [];
+      const bMinX = st.snapshot.bedMinX ?? 0;
+      const bMaxX = st.snapshot.bedMaxX ?? (bMinX + (st.snapshot.bedWidth || 270));
+      const bMinY = st.snapshot.bedMinY ?? 0;
+      const bMaxY = st.snapshot.bedMaxY ?? (bMinY + (st.snapshot.bedDepth || 270));
+      const toolColors = st.slots.length > 0
+        ? st.slots.map(sl => sl.colorCss || '#38bdf8')
+        : ['#38bdf8', '#fb923c', '#34d399', '#c084fc', '#facc15', '#f472b6'];
+
+      const zColorForRatio = (t) => {
+        const r = Math.max(0, Math.min(1, t));
+        if (r < 0.33) {
+          const k = r / 0.33;
+          return `rgb(${Math.round(56 + k * 20)},${Math.round(189 + k * 40)},${Math.round(248 - k * 80)})`;
+        }
+        if (r < 0.66) {
+          const k = (r - 0.33) / 0.33;
+          return `rgb(${Math.round(76 + k * 174)},${Math.round(229 - k * 35)},${Math.round(168 - k * 140)})`;
+        }
+        const k = (r - 0.66) / 0.34;
+        return `rgb(${Math.round(250 - k * 6)},${Math.round(194 - k * 100)},${Math.round(28 + k * 154)})`;
+      };
+
+      if (st.gcodeViewMode === '3D') {
+        const maxZ = Math.max(20, Number(layers[layers.length - 1]?.z || 20));
+        const midX = (bMinX + bMaxX) / 2;
+        const midY = (bMinY + bMaxY) / 2;
+        const midZ = Math.min(maxZ * 0.4, 80);
+        const span = Math.max(bMaxX - bMinX, bMaxY - bMinY, maxZ, 80);
+        const effScale = (Math.min(canvas.width, canvas.height) * 0.62 / span) * st.gcodeZoom3d;
+        const cy = Math.cos(st.gcodeYaw), sy_ = Math.sin(st.gcodeYaw);
+        const cp = Math.cos(st.gcodePitch), sp = Math.sin(st.gcodePitch);
+        const camDist = span * 2.8;
+        const proj = (wx, wy, wz) => {
+          const dx = wx - midX, dy = wy - midY, dz = wz - midZ;
+          const x1 = dx * cy - dy * sy_, y1 = dx * sy_ + dy * cy;
+          const y2 = y1 * cp - dz * sp, z2 = y1 * sp + dz * cp;
+          const persp = camDist / Math.max(20, camDist + y2);
+          return [canvas.width / 2 + x1 * effScale * persp, canvas.height * 0.56 - z2 * effScale * persp];
+        };
+
+        const [p0x, p0y] = proj(bMinX, bMinY, 0), [p1x, p1y] = proj(bMaxX, bMinY, 0);
+        const [p2x, p2y] = proj(bMaxX, bMaxY, 0), [p3x, p3y] = proj(bMinX, bMaxY, 0);
+        ctx.fillStyle = 'rgba(20, 30, 48, 0.72)';
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.4; ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(51,65,85,0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+          const [ax, ay] = proj(gx, bMinY, 0), [bx, by] = proj(gx, bMaxY, 0);
+          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        }
+        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+          const [ax, ay] = proj(bMinX, gy, 0), [bx, by] = proj(bMaxX, gy, 0);
+          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+
+        const startLi = st.gcodeShowGhost ? 0 : layerIdx;
+        let estSegs = 0;
+        for (let li = startLi; li < layerIdx; li++) estSegs += Math.floor((layers[li].segs || []).length / 6);
+        const segSkip = estSegs > 16000 ? Math.ceil(estSegs / 16000) * 6 : 6;
+        for (let li = startLi; li <= layerIdx; li++) {
+          const lyr = layers[li];
+          const lSegs = lyr.segs || [];
+          const lz = Number(lyr.z || 0);
+          const isCur = li === layerIdx;
+          const step = isCur ? 6 : segSkip;
+          if (st.gcodeColorByZ) {
+            ctx.strokeStyle = zColorForRatio(lz / maxZ);
+            ctx.lineWidth = isCur ? 2.2 : 1.15;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < lSegs.length; i += step) {
+              if (lSegs[i + 5] === 0) {
+                const [ax, ay] = proj(lSegs[i], lSegs[i + 1], lz), [bx, by] = proj(lSegs[i + 2], lSegs[i + 3], lz);
+                ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+              }
+            }
+            ctx.stroke();
+          } else {
+            for (let t = 0; t < toolColors.length; t++) {
+              let started = false;
+              for (let i = 0; i + 5 < lSegs.length; i += step) {
+                if (lSegs[i + 5] === 0 && (lSegs[i + 4] % toolColors.length) === t) {
+                  if (!started) {
+                    ctx.strokeStyle = toolColors[t];
+                    ctx.globalAlpha = isCur ? 1.0 : 0.72;
+                    ctx.lineWidth = isCur ? 2.2 : 1.15;
+                    ctx.beginPath();
+                    started = true;
+                  }
+                  const [ax, ay] = proj(lSegs[i], lSegs[i + 1], lz), [bx, by] = proj(lSegs[i + 2], lSegs[i + 3], lz);
+                  ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+                }
+              }
+              if (started) ctx.stroke();
+            }
+            ctx.globalAlpha = 1.0;
+          }
+        }
+        if (st.gcodeShowTravel) {
+          const lz = Number(cur.z || 0);
+          ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 1) {
+              const [ax, ay] = proj(segs[i], segs[i + 1], lz), [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
+              ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+            }
+          }
+          ctx.stroke();
+        }
+      } else {
+        const worldW = Math.max(50, bMaxX - bMinX), worldH = Math.max(50, bMaxY - bMinY);
+        const pad = 20;
+        const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
+        const effScale = baseScale * st.gcodeZoom;
+        const cx = canvas.width / 2 + st.gcodePanX, cy = canvas.height / 2 + st.gcodePanY;
+        const midX = (bMinX + bMaxX) / 2, midY = (bMinY + bMaxY) / 2;
+        const sx = (wx) => cx + (wx - midX) * effScale;
+        const sy = (wy) => cy - (wy - midY) * effScale;
+
+        ctx.strokeStyle = '#141c2b'; ctx.lineWidth = 1;
+        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+          ctx.beginPath(); ctx.moveTo(sx(gx), sy(bMaxY)); ctx.lineTo(sx(gx), sy(bMinY)); ctx.stroke();
+        }
+        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+          ctx.beginPath(); ctx.moveTo(sx(bMinX), sy(gy)); ctx.lineTo(sx(bMaxX), sy(gy)); ctx.stroke();
+        }
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
+
+        if (st.gcodeShowGhost && layerIdx > 0) {
+          ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+          ctx.lineWidth = 1;
+          const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
+          for (let li = 0; li < layerIdx; li += stepLayer) {
+            const bSegs = layers[li].segs || [];
+            const segStep = Math.max(1, Math.floor((bSegs.length / 6) / 300)) * 6;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < bSegs.length; i += segStep) {
+              if (bSegs[i + 5] === 0) { ctx.moveTo(sx(bSegs[i]), sy(bSegs[i + 1])); ctx.lineTo(sx(bSegs[i + 2]), sy(bSegs[i + 3])); }
+            }
+            ctx.stroke();
+          }
+        }
+        if (st.gcodeShowTravel) {
+          ctx.strokeStyle = 'rgba(100,116,139,0.32)'; ctx.lineWidth = 1; ctx.beginPath();
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 1) { ctx.moveTo(sx(segs[i]), sy(segs[i + 1])); ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3])); }
+          }
+          ctx.stroke();
+        }
+        for (let t = 0; t < toolColors.length; t++) {
+          let started = false;
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
+              if (!started) {
+                ctx.strokeStyle = toolColors[t];
+                ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, st.gcodeZoom)));
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                started = true;
+              }
+              ctx.moveTo(sx(segs[i]), sy(segs[i + 1])); ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+            }
+          }
+          if (started) ctx.stroke();
+        }
+      }
+
+      const slider = document.getElementById('slGcSlider');
+      const infoEl = document.getElementById('slGcInfo');
+      if (slider) slider.value = String(layerIdx);
+      if (infoEl) infoEl.textContent = `${s.layerLabel || 'Vrstva'} ${layerIdx + 1}/${layers.length} • Z ${Number(cur.z).toFixed(2)} mm (${Math.round(segs.length / 6)} seg)`;
     };
 
     const drawBedModelPreview = () => {
       const canvas = document.getElementById('slModelCanvas');
-      if (!canvas) return;
+      if (!canvas || !canvas.isConnected) return;
       const rect = canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
         canvas.width = Math.round(rect.width);
@@ -3077,28 +3356,18 @@
       const camDist = span * 3.0;
 
       const proj = (wx, wy, wz) => {
-        const dx = wx - midX;
-        const dy = wy - midY;
-        const dz = wz - Math.min(45, bH * 0.15);
-        const x1 = dx * cy - dy * sy_;
-        const y1 = dx * sy_ + dy * cy;
-        const y2 = y1 * cp - dz * sp;
-        const z2 = y1 * sp + dz * cp;
+        const dx = wx - midX, dy = wy - midY, dz = wz - Math.min(45, bH * 0.15);
+        const x1 = dx * cy - dy * sy_, y1 = dx * sy_ + dy * cy;
+        const y2 = y1 * cp - dz * sp, z2 = y1 * sp + dz * cp;
         const persp = camDist / Math.max(30, camDist + y2);
-        return [
-          canvas.width / 2 + x1 * effScale * persp,
-          canvas.height * 0.6 - z2 * effScale * persp,
-          y2
-        ];
+        return [canvas.width / 2 + x1 * effScale * persp, canvas.height * 0.6 - z2 * effScale * persp, y2];
       };
 
-      // Build plate surface
       const c0 = proj(bMinX, bMinY, 0), c1 = proj(bMaxX, bMinY, 0), c2 = proj(bMaxX, bMaxY, 0), c3 = proj(bMinX, bMaxY, 0);
       ctx.fillStyle = 'rgba(20, 30, 48, 0.82)';
       ctx.beginPath(); ctx.moveTo(c0[0], c0[1]); ctx.lineTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]); ctx.lineTo(c3[0], c3[1]); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5; ctx.stroke();
 
-      // Grid 50mm
       ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -3112,7 +3381,6 @@
       }
       ctx.stroke();
 
-      // Top volume frame outline
       const t0 = proj(bMinX, bMinY, bH), t1 = proj(bMaxX, bMinY, bH), t2 = proj(bMaxX, bMaxY, bH), t3 = proj(bMinX, bMaxY, bH);
       ctx.strokeStyle = 'rgba(51,65,85,0.35)';
       ctx.beginPath();
@@ -3123,7 +3391,6 @@
       ctx.moveTo(t0[0], t0[1]); ctx.lineTo(t1[0], t1[1]); ctx.lineTo(t2[0], t2[1]); ctx.lineTo(t3[0], t3[1]); ctx.closePath();
       ctx.stroke();
 
-      // Wipe tower footprint
       if (st.multiExtruderActive && st.settings.wipeTowerEnabled) {
         const wtw = Math.max(25, Math.min(80, st.settings.wipeTowerWidth || 50));
         const wx1 = bMaxX - 18, wx0 = wx1 - wtw, wy1 = bMaxY - 18, wy0 = wy1 - 24;
@@ -3134,7 +3401,6 @@
         ctx.fill(); ctx.stroke();
       }
 
-      // 3D Model triangles
       const mdl = st.model3d;
       let outOfBounds = false;
       const dimEl = document.getElementById('slModelDims');
@@ -3144,38 +3410,76 @@
         const rad = (st.rotationZDeg * Math.PI) / 180;
         const cr = Math.cos(rad), sr = Math.sin(rad);
         const sc = Math.max(0.05, Number(st.scale) || 1);
-        const cxM = midX, cyM = midY;
+        const mir = st.mirrorX ? -1 : 1;
+        const safeCopies = Math.max(1, Math.min(25, Math.round(Number(st.copies) || 1)));
+        const tris = mdl.tris;
+
+        // First compute single transformed footprint bounds
+        let sMinX = Infinity, sMaxX = -Infinity, sMinY = Infinity, sMaxY = -Infinity, sMaxZ = 0;
+        const rotTris = new Float32Array(mdl.triCount * 10); // light + 9 coords
+        for (let i = 0; i < mdl.triCount; i++) {
+          const b = i * 12;
+          const rnx = (tris[b] * mir) * cr - tris[b + 1] * sr;
+          const rny = (tris[b] * mir) * sr + tris[b + 1] * cr;
+          const rnz = tris[b + 2];
+          const light = Math.max(0.28, Math.min(1.0, 0.45 + (rnx * 0.25 - rny * 0.35 + rnz * 0.7) * 0.45));
+          const db = i * 10;
+          rotTris[db] = light;
+          for (let k = 0; k < 3; k++) {
+            const lx = tris[b + 3 + k * 3] * sc * mir;
+            const ly = tris[b + 4 + k * 3] * sc;
+            const lz = tris[b + 5 + k * 3] * sc;
+            const rx = lx * cr - ly * sr;
+            const ry = lx * sr + ly * cr;
+            rotTris[db + 1 + k * 3] = rx;
+            rotTris[db + 2 + k * 3] = ry;
+            rotTris[db + 3 + k * 3] = lz;
+            if (rx < sMinX) sMinX = rx; if (rx > sMaxX) sMaxX = rx;
+            if (ry < sMinY) sMinY = ry; if (ry > sMaxY) sMaxY = ry;
+            if (lz > sMaxZ) sMaxZ = lz;
+          }
+        }
+
+        const itemW = Math.max(2, sMaxX - sMinX);
+        const itemD = Math.max(2, sMaxY - sMinY);
+        const spacing = 8;
+        const cols = Math.max(1, Math.ceil(Math.sqrt(safeCopies)));
+        const rows = Math.max(1, Math.ceil(safeCopies / cols));
+        const gridW = cols * itemW + (cols - 1) * spacing;
+        const gridD = rows * itemD + (rows - 1) * spacing;
+        const baseCX = midX + (Number(st.offsetX) || 0);
+        const baseCY = midY + (Number(st.offsetY) || 0);
+
         const primarySlot = st.slots.find(sl => sl.slotIndex === st.primarySlotIndex) || st.slots[0];
         const baseCss = primarySlot?.colorCss || '#38bdf8';
         const rgb = parseInt(baseCss.replace('#', ''), 16) || 0x38bdf8;
         const baseR = (rgb >> 16) & 255, baseG = (rgb >> 8) & 255, baseB = rgb & 255;
 
-        let minMX = Infinity, maxMX = -Infinity, minMY = Infinity, maxMY = -Infinity, maxMZ = 0;
         const trisToDraw = [];
-        const tris = mdl.tris;
-        for (let i = 0; i < mdl.triCount; i++) {
-          const b = i * 12;
-          const nx = tris[b] * cr - tris[b + 1] * sr;
-          const ny = tris[b] * sr + tris[b + 1] * cr;
-          const nz = tris[b + 2];
+        const triSkip = safeCopies > 4 && mdl.triCount > 2500 ? Math.ceil((mdl.triCount * safeCopies) / 10000) : 1;
+        let allMinX = Infinity, allMaxX = -Infinity, allMinY = Infinity, allMaxY = -Infinity;
 
-          const pts = [];
-          let depthSum = 0;
-          for (let k = 0; k < 3; k++) {
-            const lx = tris[b + 3 + k * 3] * sc;
-            const ly = tris[b + 4 + k * 3] * sc;
-            const lz = tris[b + 5 + k * 3] * sc;
-            const wx = cxM + (lx * cr - ly * sr);
-            const wy = cyM + (lx * sr + ly * cr);
-            if (wx < minMX) minMX = wx; if (wx > maxMX) maxMX = wx;
-            if (wy < minMY) minMY = wy; if (wy > maxMY) maxMY = wy;
-            if (lz > maxMZ) maxMZ = lz;
-            const pr = proj(wx, wy, lz);
-            pts.push(pr[0], pr[1]);
-            depthSum += pr[2];
+        for (let c = 0; c < safeCopies; c++) {
+          const col = c % cols;
+          const row = Math.floor(c / cols);
+          const cxM = baseCX - gridW * 0.5 + col * (itemW + spacing) + itemW * 0.5;
+          const cyM = baseCY - gridD * 0.5 + row * (itemD + spacing) + itemD * 0.5;
+          allMinX = Math.min(allMinX, cxM + sMinX);
+          allMaxX = Math.max(allMaxX, cxM + sMaxX);
+          allMinY = Math.min(allMinY, cyM + sMinY);
+          allMaxY = Math.max(allMaxY, cyM + sMaxY);
+
+          for (let i = 0; i < mdl.triCount; i += triSkip) {
+            const db = i * 10;
+            const p0 = proj(cxM + rotTris[db + 1], cyM + rotTris[db + 2], rotTris[db + 3]);
+            const p1 = proj(cxM + rotTris[db + 4], cyM + rotTris[db + 5], rotTris[db + 6]);
+            const p2 = proj(cxM + rotTris[db + 7], cyM + rotTris[db + 8], rotTris[db + 9]);
+            trisToDraw.push({
+              pts: [p0[0], p0[1], p1[0], p1[1], p2[0], p2[1]],
+              depth: (p0[2] + p1[2] + p2[2]) / 3,
+              light: rotTris[db]
+            });
           }
-          const light = Math.max(0.28, Math.min(1.0, 0.45 + (nx * 0.25 - ny * 0.35 + nz * 0.7) * 0.45));
-          trisToDraw.push({ pts, depth: depthSum / 3, light });
         }
 
         trisToDraw.sort((a, b) => b.depth - a.depth);
@@ -3184,10 +3488,7 @@
           ctx.lineWidth = 0.85;
           ctx.beginPath();
           for (const t of trisToDraw) {
-            ctx.moveTo(t.pts[0], t.pts[1]);
-            ctx.lineTo(t.pts[2], t.pts[3]);
-            ctx.lineTo(t.pts[4], t.pts[5]);
-            ctx.closePath();
+            ctx.moveTo(t.pts[0], t.pts[1]); ctx.lineTo(t.pts[2], t.pts[3]); ctx.lineTo(t.pts[4], t.pts[5]); ctx.closePath();
           }
           ctx.stroke();
         } else {
@@ -3199,233 +3500,588 @@
             ctx.strokeStyle = `rgba(${r},${g},${bl},0.85)`;
             ctx.lineWidth = 0.5;
             ctx.beginPath();
-            ctx.moveTo(t.pts[0], t.pts[1]);
-            ctx.lineTo(t.pts[2], t.pts[3]);
-            ctx.lineTo(t.pts[4], t.pts[5]);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
+            ctx.moveTo(t.pts[0], t.pts[1]); ctx.lineTo(t.pts[2], t.pts[3]); ctx.lineTo(t.pts[4], t.pts[5]); ctx.closePath();
+            ctx.fill(); ctx.stroke();
           }
         }
-        outOfBounds = minMX < bMinX || maxMX > bMaxX || minMY < bMinY || maxMY > bMaxY || maxMZ > bH;
-        if (dimEl) dimEl.textContent = `${(maxMX - minMX).toFixed(1)} × ${(maxMY - minMY).toFixed(1)} × ${maxMZ.toFixed(1)} mm (${mdl.triCount} tris)`;
+        outOfBounds = allMinX < bMinX || allMaxX > bMaxX || allMinY < bMinY || allMaxY > bMaxY || sMaxZ > bH;
+        if (dimEl) dimEl.textContent = `${itemW.toFixed(1)} × ${itemD.toFixed(1)} × ${sMaxZ.toFixed(1)} mm • ${safeCopies}× (${mdl.triCount} tris)`;
       } else {
-        if (dimEl) dimEl.textContent = `${st.fileName} (Náhled 3D pouze pro STL – slicování Orca CLI podporuje i 3MF/OBJ/STEP)`;
+        if (dimEl) dimEl.textContent = `${st.fileName} (Náhled 3D nedostupný – slicování Orca CLI funguje pro STL/3MF/OBJ/STEP)`;
       }
       if (oobEl) oobEl.classList.toggle('hidden', !outOfBounds);
     };
 
-    const renderSlicerBody = () => {
-      const body = document.getElementById('slBody');
-      if (!body) return;
-      const binaryOk = !!st.status?.binaryAvailable;
+    const loadSliceGcodePreview = async (jobId) => {
+      st.gcodeLoading = true;
+      st.gcodeError = '';
+      renderTabContent();
+      try {
+        const data = await apiJson(`/api/slicer/gcode-preview?jobId=${encodeURIComponent(jobId)}`);
+        st.gcodeData = data;
+        const len = (data.layers || []).length;
+        st.gcodeLayerIdx = st.gcodeViewMode === '3D' && len > 0 ? len - 1 : 0;
+      } catch (err) {
+        st.gcodeError = err.message || String(err);
+      } finally {
+        st.gcodeLoading = false;
+        renderTabContent();
+      }
+    };
+
+    const syncSettingsFromInputs = () => {
+      const val = (id) => main.querySelector('#' + id)?.value;
+      const chk = (id) => main.querySelector('#' + id)?.checked;
+      const set = st.settings;
+      if (val('slLayerH') != null) set.layerHeight = Number(val('slLayerH')) || 0.2;
+      if (val('slFirstH') != null) set.firstLayerHeight = Number(val('slFirstH')) || 0.25;
+      if (val('slLineW') != null) set.lineWidth = Number(val('slLineW')) || 0.42;
+      if (val('slOuterLineW') != null) set.outerWallLineWidth = Number(val('slOuterLineW')) || 0.42;
+      if (val('slWallGen') != null) set.wallGenerator = val('slWallGen');
+      if (val('slSeamPos') != null) set.seamPosition = val('slSeamPos');
+      if (val('slIroning') != null) set.ironingType = val('slIroning');
+      if (val('slElephant') != null) set.elephantFootComp = Math.max(0, Number(val('slElephant')) || 0);
+
+      if (val('slWalls') != null) set.perimeters = Math.max(1, Number(val('slWalls')) || 2);
+      if (val('slTopLayers') != null) set.topSolidLayers = Math.max(0, Number(val('slTopLayers')) || 4);
+      if (val('slBotLayers') != null) set.bottomSolidLayers = Math.max(0, Number(val('slBotLayers')) || 4);
+      if (val('slWallSeq') != null) set.wallSequence = val('slWallSeq');
+      if (val('slInfill') != null) set.fillDensity = Math.max(0, Math.min(1, (Number(val('slInfill')) || 0) / 100));
+      if (val('slPattern') != null) set.fillPattern = val('slPattern');
+
+      if (val('slSpeed') != null) set.printSpeed = Number(val('slSpeed')) || 180;
+      if (val('slOuterSpRatio') != null) set.outerWallSpeedRatio = Math.max(0.2, Math.min(1.5, (Number(val('slOuterSpRatio')) || 78) / 100));
+      if (val('slTravel') != null) set.travelSpeed = Number(val('slTravel')) || 350;
+      if (val('slFirstSp') != null) set.firstLayerSpeed = Number(val('slFirstSp')) || 50;
+      if (val('slRetract') != null) set.retractLength = Math.max(0, Number(val('slRetract')) || 0);
+      if (val('slRetractSp') != null) set.retractSpeed = Number(val('slRetractSp')) || 45;
+      if (val('slZHop') != null) set.zHop = Math.max(0, Number(val('slZHop')) || 0);
+
+      if (val('slSupport') != null) {
+        const sup = val('slSupport');
+        set.supportEnabled = sup !== 'none';
+        if (sup !== 'none') set.supportType = sup;
+      }
+      if (val('slSupAngle') != null) set.supportAngle = Number(val('slSupAngle')) || 45;
+      if (chk('slSupPlateOnly') != null) set.supportOnBuildPlateOnly = chk('slSupPlateOnly');
+      if (val('slSupIntLayers') != null) set.supportInterfaceTopLayers = Math.max(0, Number(val('slSupIntLayers')) || 0);
+      if (val('slBrim') != null) set.brimWidth = Math.max(0, Number(val('slBrim')) || 0);
+      if (val('slBrimType') != null) set.brimType = val('slBrimType');
+      if (val('slSkirt') != null) set.skirtLoops = Math.max(0, Number(val('slSkirt')) || 0);
+
+      if (chk('slWipeEn') != null) set.wipeTowerEnabled = chk('slWipeEn');
+      if (val('slWipeW') != null) set.wipeTowerWidth = Number(val('slWipeW')) || 50;
+      if (val('slFlushMult') != null) set.flushMultiplier = Number(val('slFlushMult')) || 1.0;
+
+      if (chk('slLabelObj') != null) set.labelObjects = chk('slLabelObj');
+      if (val('slStartGcode') != null) set.startGcodeTemplate = val('slStartGcode');
+      if (val('slEndGcode') != null) set.endGcodeTemplate = val('slEndGcode');
+      if (val('slChangeGcode') != null) set.changeFilamentGcode = val('slChangeGcode');
+    };
+
+    const renderCategoryPanel = () => {
+      const set = st.settings;
       const activeSlots = st.slots.filter(x => x.enabled);
-      const feedBadge = st.snapshot.feedMode || 'SINGLE_EXTRUDER';
-
-      body.innerHTML = `
-        <div class="card col-stack" style="padding:10px 12px;border-color:${binaryOk ? 'rgba(52,211,153,0.35)' : 'rgba(248,113,113,0.45)'}">
-          <div class="row-between">
-            <div>
-              <strong>${binaryOk ? '✅ ' + esc(s.orcaBinaryDetected || 'Detekováno') : '⚠️ ' + esc(s.orcaBinaryMissing || 'Nenalezeno')}</strong>
-              <div class="subtext">${esc(st.status?.binaryPath || st.status?.configuredPath || 'orca-slicer CLI')}</div>
+      switch (st.activeCategory) {
+        case 'quality':
+          return `
+            <div class="row">
+              <div class="field"><label>Výška vrstvy (mm)</label><input class="input" type="number" step="0.02" min="0.06" max="0.4" id="slLayerH" value="${set.layerHeight}"/></div>
+              <div class="field"><label>1. vrstva (mm)</label><input class="input" type="number" step="0.02" min="0.1" max="0.45" id="slFirstH" value="${set.firstLayerHeight}"/></div>
             </div>
-            <button class="btn btn-sm" id="slBtnRefreshStatus">${esc(s.slicerSyncBtn || 'Synchronizovat')}</button>
+            <div class="row">
+              <div class="field"><label>Šířka čáry (mm)</label><input class="input" type="number" step="0.02" min="0.2" max="1.2" id="slLineW" value="${set.lineWidth}"/></div>
+              <div class="field"><label>Vnější stěna (mm)</label><input class="input" type="number" step="0.02" min="0.2" max="1.2" id="slOuterLineW" value="${set.outerWallLineWidth}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Generátor stěn</label>
+                <select class="select" id="slWallGen">
+                  <option value="classic" ${set.wallGenerator === 'classic' ? 'selected' : ''}>Classic</option>
+                  <option value="arachne" ${set.wallGenerator === 'arachne' ? 'selected' : ''}>Arachne</option>
+                </select>
+              </div>
+              <div class="field"><label>Pozice švu (Seam)</label>
+                <select class="select" id="slSeamPos">
+                  ${['aligned', 'nearest', 'back', 'random'].map(v => `<option value="${v}" ${set.seamPosition === v ? 'selected' : ''}>${v}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Žehlení (Ironing)</label>
+                <select class="select" id="slIroning">
+                  <option value="no ironing" ${set.ironingType === 'no ironing' ? 'selected' : ''}>Vypnuto</option>
+                  <option value="top" ${set.ironingType === 'top' ? 'selected' : ''}>Horní plochy</option>
+                  <option value="topmost" ${set.ironingType === 'topmost' ? 'selected' : ''}>Nejvyšší plocha</option>
+                  <option value="all" ${set.ironingType === 'all' ? 'selected' : ''}>Všechny plochy</option>
+                </select>
+              </div>
+              <div class="field"><label>Sloní noha (mm)</label><input class="input" type="number" step="0.05" min="0" max="1" id="slElephant" value="${set.elephantFootComp}"/></div>
+            </div>
+          `;
+        case 'strength':
+          return `
+            <div class="row">
+              <div class="field"><label>Počet stěn (Perimetry)</label><input class="input" type="number" min="1" max="12" id="slWalls" value="${set.perimeters}"/></div>
+              <div class="field"><label>Horní vrstvy</label><input class="input" type="number" min="0" max="20" id="slTopLayers" value="${set.topSolidLayers}"/></div>
+              <div class="field"><label>Spodní vrstvy</label><input class="input" type="number" min="0" max="20" id="slBotLayers" value="${set.bottomSolidLayers}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Pořadí stěn</label>
+                <select class="select" id="slWallSeq">
+                  <option value="inner wall/outer wall" ${set.wallSequence === 'inner wall/outer wall' ? 'selected' : ''}>Vnitřní → Vnější</option>
+                  <option value="outer wall/inner wall" ${set.wallSequence === 'outer wall/inner wall' ? 'selected' : ''}>Vnější → Vnitřní</option>
+                </select>
+              </div>
+              <div class="field"><label>Hustota výplně (%)</label><input class="input" type="number" min="0" max="100" id="slInfill" value="${Math.round(set.fillDensity * 100)}"/></div>
+              <div class="field"><label>Vzor výplně</label>
+                <select class="select" id="slPattern">
+                  ${['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'].map(pt => `<option value="${pt}" ${set.fillPattern === pt ? 'selected' : ''}>${pt}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+          `;
+        case 'speed':
+          return `
+            <div class="row">
+              <div class="field"><label>Tisková rychlost (mm/s)</label><input class="input" type="number" min="20" max="500" id="slSpeed" value="${set.printSpeed}"/></div>
+              <div class="field"><label>Vnější stěna (%)</label><input class="input" type="number" min="20" max="150" id="slOuterSpRatio" value="${Math.round((set.outerWallSpeedRatio ?? 0.78) * 100)}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Přejezd (mm/s)</label><input class="input" type="number" min="50" max="800" id="slTravel" value="${set.travelSpeed}"/></div>
+              <div class="field"><label>1. vrstva (mm/s)</label><input class="input" type="number" min="10" max="150" id="slFirstSp" value="${set.firstLayerSpeed}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>Retrakce (mm)</label><input class="input" type="number" step="0.1" min="0" max="10" id="slRetract" value="${set.retractLength}"/></div>
+              <div class="field"><label>Rychlost retrakce (mm/s)</label><input class="input" type="number" min="10" max="120" id="slRetractSp" value="${set.retractSpeed}"/></div>
+              <div class="field"><label>Z-Hop (mm)</label><input class="input" type="number" step="0.1" min="0" max="3" id="slZHop" value="${set.zHop}"/></div>
+            </div>
+          `;
+        case 'support':
+          return `
+            <div class="row">
+              <div class="field"><label>Typ podpor</label>
+                <select class="select" id="slSupport">
+                  <option value="none" ${!set.supportEnabled ? 'selected' : ''}>Vypnuto</option>
+                  <option value="normal" ${set.supportEnabled && set.supportType === 'normal' ? 'selected' : ''}>Normální (Grid)</option>
+                  <option value="tree" ${set.supportEnabled && set.supportType === 'tree' ? 'selected' : ''}>Stromové (Tree)</option>
+                </select>
+              </div>
+              <div class="field"><label>Práh převisu (°)</label><input class="input" type="number" min="10" max="80" id="slSupAngle" value="${set.supportAngle}"/></div>
+              <div class="field"><label>Interface vrstvy</label><input class="input" type="number" min="0" max="8" id="slSupIntLayers" value="${set.supportInterfaceTopLayers}"/></div>
+            </div>
+            <label class="switch"><input type="checkbox" id="slSupPlateOnly" ${set.supportOnBuildPlateOnly ? 'checked' : ''}/><span>Podpory pouze z podložky</span></label>
+            <div class="row">
+              <div class="field"><label>Brim šířka (mm)</label><input class="input" type="number" step="1" min="0" max="30" id="slBrim" value="${set.brimWidth}"/></div>
+              <div class="field"><label>Brim typ</label>
+                <select class="select" id="slBrimType">
+                  <option value="auto" ${set.brimType === 'auto' ? 'selected' : ''}>Auto</option>
+                  <option value="outer_only" ${set.brimType === 'outer_only' ? 'selected' : ''}>Jen vnější</option>
+                  <option value="inner_only" ${set.brimType === 'inner_only' ? 'selected' : ''}>Jen vnitřní</option>
+                  <option value="no_brim" ${set.brimType === 'no_brim' ? 'selected' : ''}>Bez brimu</option>
+                </select>
+              </div>
+              <div class="field"><label>Skirt smyčky</label><input class="input" type="number" min="0" max="10" id="slSkirt" value="${set.skirtLoops}"/></div>
+            </div>
+          `;
+        case 'multi':
+          return `
+            <label class="switch"><input type="checkbox" id="slWipeEn" ${set.wipeTowerEnabled ? 'checked' : ''}/><span>Čisticí věž (Prime Tower) pro multi-filament (${activeSlots.length} aktivních slotů)</span></label>
+            <div class="row">
+              <div class="field"><label>Šířka čisticí věže (mm)</label><input class="input" type="number" min="25" max="80" id="slWipeW" value="${set.wipeTowerWidth}"/></div>
+              <div class="field"><label>Flush multiplier</label><input class="input" type="number" step="0.1" min="0.2" max="3" id="slFlushMult" value="${set.flushMultiplier}"/></div>
+            </div>
+            <div class="subtext">Režim podávání: <strong>${esc(st.snapshot.feedMode)}</strong> • Primární slot: <strong>${esc(st.slots.find(x => x.slotIndex === st.primarySlotIndex)?.sourceLabel || ('T' + st.primarySlotIndex))}</strong></div>
+          `;
+        case 'gcode':
+          return `
+            <label class="switch"><input type="checkbox" id="slLabelObj" ${set.labelObjects ? 'checked' : ''}/><span>Exclude Object popisky (Klipper label_objects)</span></label>
+            <div class="field"><label>Start G-code (volitelné přepsání)</label>
+              <textarea class="input slicer-gcode-textarea" id="slStartGcode" placeholder="Výchozí PRINT_START z hardwaru...">${esc(set.startGcodeTemplate || '')}</textarea>
+            </div>
+            <div class="field"><label>End G-code (volitelné přepsání)</label>
+              <textarea class="input slicer-gcode-textarea" id="slEndGcode" placeholder="Výchozí PRINT_END z hardwaru...">${esc(set.endGcodeTemplate || '')}</textarea>
+            </div>
+            <div class="field"><label>Výměna filamentu G-code (volitelné)</label>
+              <textarea class="input slicer-gcode-textarea" id="slChangeGcode" placeholder="Např. ACE_CHANGE_TOOL TOOL=[next_extruder]">${esc(set.changeFilamentGcode || '')}</textarea>
+            </div>
+          `;
+      }
+      return '';
+    };
+
+    const renderTabContent = () => {
+      const binaryOk = !!st.status?.binaryAvailable;
+      const cats = [
+        ['quality', s.slicerCatQuality || 'Kvalita'],
+        ['strength', s.slicerCatStrength || 'Síla'],
+        ['speed', s.slicerCatSpeed || 'Rychlost'],
+        ['support', s.slicerCatSupport || 'Podpory'],
+        ['multi', s.slicerCatMulti || 'Multimateriál'],
+        ['gcode', s.slicerCatGcode || 'G-code']
+      ];
+
+      main.innerHTML = `
+        <div class="col-stack">
+          <div class="card col-stack" style="padding:10px 14px;border-color:${binaryOk ? 'rgba(52,211,153,0.35)' : 'rgba(248,113,113,0.45)'}">
+            <div class="row-between" style="flex-wrap:wrap;gap:8px">
+              <div>
+                <strong>🔪 ${esc(s.orcaSlicerTitle || 'Orca Slicer (Multi-ACE & Profily)')}</strong>
+                <div class="subtext">${binaryOk ? '✅ ' + esc(st.status?.version || 'OrcaSlicer CLI') : '⚠️ ' + esc(s.orcaBinaryMissing || 'OrcaSlicer CLI nenalezen')} • ${esc(st.snapshot.printerName)}</div>
+              </div>
+              <div class="row" style="flex:1;max-width:520px;min-width:240px">
+                <input class="input" id="slCliPathInput" placeholder="${esc(s.orcaBinaryPath || 'Cesta k orca-slicer CLI')}" value="${esc(st.status?.configuredPath || st.status?.binaryPath || '')}" style="flex:1"/>
+                <button class="btn btn-sm btn-tonal" id="slSaveCliPath">${esc(s.save || 'Uložit')}</button>
+                <button class="btn btn-sm" id="slBtnRefreshStatus">${esc(s.slicerSyncBtn || 'Synchronizovat')}</button>
+              </div>
+            </div>
+            ${st.loadError ? `<div class="banner-error">${esc(st.loadError)}</div>` : ''}
           </div>
-          <div class="row">
-            <input class="input" id="slCliPathInput" placeholder="${esc(s.orcaBinaryPath || 'Cesta k orca-slicer CLI')}" value="${esc(st.status?.configuredPath || st.status?.binaryPath || '')}" style="flex:1"/>
-            <button class="btn btn-sm btn-tonal" id="slSaveCliPath">${esc(s.save || 'Uložit')}</button>
-          </div>
-        </div>
 
-        <div class="grid-2">
-          <div class="col-stack">
-            <div class="card col-stack">
-              <div class="row-between">
-                <h4 class="card-title">${esc(s.slicerModelSection || '3D Model & Podložka')}</h4>
-                <span class="subtext" id="slModelDims"></span>
-              </div>
-              <div style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;overflow:hidden">
-                <canvas id="slModelCanvas" width="520" height="290" style="width:100%;height:280px;display:block;cursor:grab;touch-action:none"></canvas>
-                <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
-                  <button class="btn btn-sm" id="slCamIso">Iso</button>
-                  <button class="btn btn-sm" id="slCamTop">Top</button>
-                  <button class="btn btn-sm" id="slCamFront">Front</button>
-                  <button class="chip ${st.wireframe ? 'active' : ''}" id="slCamWire">${esc(s.slicerWireframe || 'Wire')}</button>
-                </div>
-                <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
-                  <button class="btn btn-sm" id="slCamZoomIn">+</button>
-                  <button class="btn btn-sm" id="slCamZoomOut">−</button>
-                </div>
-              </div>
-              <div id="slOobWarn" class="banner-error hidden" style="padding:8px 10px">${esc(s.slicerOutOfBounds || 'Pozor: model přesahuje hranice podložky!')}</div>
-              <div class="row">
-                <label class="btn btn-sm btn-primary" style="cursor:pointer">
-                  ${esc(s.slicerPickModel || 'Vybrat STL / 3MF / OBJ')}
-                  <input type="file" id="slPickModelFile" accept=".stl,.3mf,.obj,.step,.stp" class="hidden"/>
-                </label>
-                <button class="btn btn-sm" id="slUseCube">${esc(s.slicerCalibCube || 'Testovací kostka 20 mm')}</button>
-              </div>
-              <div class="row">
-                <div class="field" style="max-width:120px"><label>Měřítko (${Math.round(st.scale * 100)}%)</label>
-                  <input class="input" type="number" step="0.05" min="0.1" max="5" id="slScale" value="${st.scale}"/>
-                </div>
-                <div class="field" style="max-width:120px"><label>Rotace Z (°)</label>
-                  <input class="input" type="number" step="15" id="slRotZ" value="${st.rotationZDeg}"/>
-                </div>
-                <div class="field"><label>Výstupní G-code</label>
-                  <input class="input" id="slOutName" value="${esc(st.outputName)}"/>
-                </div>
-              </div>
-              <div class="row" style="gap:6px">
-                ${[0.5, 1.0, 1.5, 2.0].map(sc => `<button class="chip ${Math.abs(st.scale - sc) < 0.01 ? 'active' : ''}" data-sl-scale="${sc}">${Math.round(sc * 100)}%</button>`).join('')}
-                <button class="btn btn-sm" id="slRotPlus45">+45° Z</button>
-                <label class="switch"><input type="checkbox" id="slCenterBed" ${st.centerOnBed ? 'checked' : ''}/><span>${esc(s.slicerCenterBed || 'Vystředit')}</span></label>
-              </div>
-            </div>
-
-            <div class="card col-stack">
-              <div class="row-between">
-                <h4 class="card-title">Hardware & Multi-ACE / Hlavy</h4>
-                <span class="chip chip-success">${esc(feedBadge)}</span>
-              </div>
-              <div class="subtext">Podložka: ${Math.round(st.snapshot.bedWidth)} × ${Math.round(st.snapshot.bedDepth)} × ${Math.round(st.snapshot.maxPrintHeight)} mm • Tryska ${st.snapshot.nozzleDiameter} mm</div>
-              <div class="row">
-                <label class="switch"><input type="checkbox" id="slMultiExtruder" ${st.multiExtruderActive ? 'checked' : ''}/><span>Multi-filament / Multi-extruder</span></label>
-                <label class="switch"><input type="checkbox" id="slAceMacro" ${st.useAceChangeToolMacro ? 'checked' : ''}/><span>ACE_CHANGE_TOOL makro</span></label>
-              </div>
-              <div class="col-stack" style="max-height:240px;overflow-y:auto">
-                ${st.slots.map((slot, idx) => `
-                  <div class="file-row" style="padding:8px 10px;gap:8px;flex-wrap:wrap">
-                    <input type="checkbox" data-slot-en="${idx}" ${slot.enabled ? 'checked' : ''}/>
-                    <input type="color" data-slot-col="${idx}" value="${esc(slot.colorCss || '#1E88E5')}" style="width:28px;height:28px;border:none;background:none;padding:0;cursor:pointer"/>
-                    <div style="min-width:110px;flex:1">
-                      <div class="file-name">${esc(slot.sourceLabel || `T${slot.slotIndex}`)}</div>
-                      <div class="subtext">${esc(slot.toolCommand)}${slot.profileName ? ' • ' + esc(slot.profileName) : ''}</div>
-                    </div>
-                    <input class="input" data-slot-mat="${idx}" value="${esc(slot.material)}" style="width:74px" title="Materiál"/>
-                    <input class="input" type="number" data-slot-noz="${idx}" value="${slot.nozzleTemp}" style="width:66px" title="Tryska °C"/>
-                    <input class="input" type="number" data-slot-bed="${idx}" value="${slot.bedTemp}" style="width:62px" title="Podložka °C"/>
-                    <button class="chip ${st.primarySlotIndex === slot.slotIndex ? 'active' : ''}" data-slot-pri="${slot.slotIndex}">Primary</button>
-                    <button class="btn btn-sm" data-slot-gh="${idx}">GitHub</button>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          </div>
-
-          <div class="col-stack">
-            <div class="card col-stack">
-              <h4 class="card-title">${esc(s.slicerProfilesSection || 'OrcaSlicer GitHub Profily')}</h4>
-              <div class="col-stack" style="gap:6px">
-                <div class="row-between file-row" style="padding:8px 10px">
-                  <div class="file-meta"><div class="file-name">Tiskárna (Machine)</div><div class="subtext">${esc(st.machineProfile?.name || 'Klipper Hardware Sync')}</div></div>
-                  <button class="btn btn-sm btn-tonal" id="slPickMachine">${esc(s.slicerBrowseProfiles || 'Procházet GitHub')}</button>
-                </div>
-                <div class="row-between file-row" style="padding:8px 10px">
-                  <div class="file-meta"><div class="file-name">Proces tisku (Process)</div><div class="subtext">${esc(st.processProfile?.name || 'Vlastní parametry níže')}</div></div>
-                  <button class="btn btn-sm btn-tonal" id="slPickProcess">${esc(s.slicerBrowseProfiles || 'Procházet GitHub')}</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="card col-stack">
-              <h4 class="card-title">Parametry tisku</h4>
-              <div class="row">
-                <div class="field"><label>Vrstva (mm)</label><input class="input" type="number" step="0.02" id="slLayerH" value="${st.settings.layerHeight}"/></div>
-                <div class="field"><label>1. vrstva (mm)</label><input class="input" type="number" step="0.02" id="slFirstH" value="${st.settings.firstLayerHeight}"/></div>
-                <div class="field"><label>Perimetry</label><input class="input" type="number" min="1" max="12" id="slWalls" value="${st.settings.perimeters}"/></div>
-                <div class="field"><label>Výplň (%)</label><input class="input" type="number" min="0" max="100" id="slInfill" value="${Math.round(st.settings.fillDensity * 100)}"/></div>
-              </div>
-              <div class="row">
-                <div class="field"><label>Vzor výplně</label>
-                  <select class="select" id="slPattern">
-                    ${['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'].map(pt => `<option value="${pt}" ${st.settings.fillPattern === pt ? 'selected' : ''}>${pt}</option>`).join('')}
-                  </select>
-                </div>
-                <div class="field"><label>Rychlost (mm/s)</label><input class="input" type="number" id="slSpeed" value="${st.settings.printSpeed}"/></div>
-                <div class="field"><label>Přejezd (mm/s)</label><input class="input" type="number" id="slTravel" value="${st.settings.travelSpeed}"/></div>
-                <div class="field"><label>Retrakce (mm)</label><input class="input" type="number" step="0.1" id="slRetract" value="${st.settings.retractLength}"/></div>
-              </div>
-              <div class="row">
-                <div class="field"><label>Podpory</label>
-                  <select class="select" id="slSupport">
-                    <option value="none" ${!st.settings.supportEnabled ? 'selected' : ''}>Vypnuto</option>
-                    <option value="normal" ${st.settings.supportEnabled && st.settings.supportType === 'normal' ? 'selected' : ''}>Normální</option>
-                    <option value="tree" ${st.settings.supportEnabled && st.settings.supportType === 'tree' ? 'selected' : ''}>Stromové (Tree)</option>
-                  </select>
-                </div>
-                <div class="field"><label>Brim (mm)</label><input class="input" type="number" step="1" min="0" id="slBrim" value="${st.settings.brimWidth}"/></div>
-                <div class="field"><label>Čisticí věž (mm)</label><input class="input" type="number" min="25" max="80" id="slWipeW" value="${st.settings.wipeTowerWidth}"/></div>
-              </div>
-              <label class="switch"><input type="checkbox" id="slWipeEn" ${st.settings.wipeTowerEnabled ? 'checked' : ''}/><span>Čisticí věž pro multi-filament (${activeSlots.length} aktivních slotů)</span></label>
-            </div>
-
-            ${st.sliceError ? `<div class="banner-error">${esc(st.sliceError)}</div>` : ''}
-
-            <button class="btn btn-primary" id="slRunSlice" ${(!binaryOk || st.slicing) ? 'disabled' : ''}>
-              ${st.slicing ? esc(s.slicerSlicing || 'Slicuji v OrcaSlicer CLI...') : '🔪 ' + esc(s.slicerSliceBtn || 'Slicovat (Orca CLI)')}
-            </button>
-
-            ${st.sliceResult ? `
-              <div class="card col-stack" style="border-color:rgba(52,211,153,0.45)">
+          <div class="slicer-workspace">
+            <div class="slicer-left-pane">
+              <div class="card col-stack">
                 <div class="row-between">
-                  <h4 class="card-title">✅ ${esc(s.slicerResultTitle || 'Výsledek slicování')}</h4>
-                  <span class="subtext">${esc(st.sliceResult.outputName)} • ${formatBytes(st.sliceResult.gcodeSizeBytes || 0)}</span>
-                </div>
-                <div class="metric-grid">
-                  <div class="metric-box static"><div class="metric-label">${esc(s.layerLabel || 'Vrstvy')}</div><div class="metric-value">${st.sliceResult.totalLayers}</div></div>
-                  <div class="metric-box static"><div class="metric-label">${esc(s.metadataTime || 'Čas')}</div><div class="metric-value">${esc(st.sliceResult.estimatedTimeText || '—')}</div></div>
-                  <div class="metric-box static"><div class="metric-label">${esc(s.filamentLabel || 'Filament')}</div><div class="metric-value">${Number(st.sliceResult.filamentGrams || 0).toFixed(1)} g</div><div class="metric-sub">${(Number(st.sliceResult.filamentMm || 0) / 1000).toFixed(2)} m</div></div>
+                  <h4 class="card-title">${esc(s.slicerPresetsTitle || 'Presety & Profily')}</h4>
+                  <span class="subtext">${st.presets.length} uložených</span>
                 </div>
                 <div class="row">
-                  <button class="btn btn-sm btn-tonal" id="slRes3D">${esc(s.slicerPreview3D || '3D Náhled')}</button>
-                  <button class="btn btn-sm" id="slRes2D">${esc(s.slicerPreview2D || '2D Náhled')}</button>
-                  <button class="btn btn-sm" id="slResHeader">${esc(s.slicerViewHeader || 'Hlavička G-codu')}</button>
-                  <a class="btn btn-sm" href="/api/slicer/download?jobId=${encodeURIComponent(st.sliceResult.jobId)}">${esc(s.slicerDownloadGcode || 'Stáhnout .gcode')}</a>
-                  <button class="btn btn-sm btn-primary" id="slResUpload">${esc(s.slicerUploadPrinter || 'Nahrát do tiskárny')}</button>
-                  <button class="btn btn-sm btn-success" id="slResUploadPrint">${esc(s.slicerUploadPrint || 'Nahrát a Tisknout')}</button>
+                  <select class="select" id="slPresetSelect" style="flex:1">
+                    <option value="">-- Vybrat uložený preset --</option>
+                    ${st.presets.map(p => `<option value="${esc(p.id)}" ${p.id === st.selectedPresetId ? 'selected' : ''}>${esc(p.name)}${p.printerKey ? ` (${esc(p.printerKey)})` : ''}</option>`).join('')}
+                  </select>
+                  <button class="btn btn-sm btn-tonal" id="slPresetLoad">Načíst</button>
+                  <button class="btn btn-sm btn-danger-soft" id="slPresetDel" ${st.selectedPresetId ? '' : 'disabled'}>✕</button>
+                </div>
+                <div class="row">
+                  <input class="input" id="slPresetName" placeholder="Název nového presetu..." value="${esc(st.presets.find(p => p.id === st.selectedPresetId)?.name || '')}" style="flex:1"/>
+                  <button class="btn btn-sm btn-primary" id="slPresetSave">${esc(s.slicerSavePreset || 'Uložit preset')}</button>
+                </div>
+                <div class="col-stack" style="gap:6px">
+                  <div class="row-between file-row" style="padding:7px 10px">
+                    <div class="file-meta"><div class="file-name">Tiskárna (Machine)</div><div class="subtext">${esc(st.machineProfile?.name || st.settings.machineProfileName || 'Klipper Hardware Sync')}</div></div>
+                    <button class="btn btn-sm btn-tonal" id="slPickMachine">${esc(s.slicerBrowseProfiles || 'GitHub')}</button>
+                  </div>
+                  <div class="row-between file-row" style="padding:7px 10px">
+                    <div class="file-meta"><div class="file-name">Proces tisku (Process)</div><div class="subtext">${esc(st.processProfile?.name || st.settings.processProfileName || 'Vlastní parametry')}</div></div>
+                    <button class="btn btn-sm btn-tonal" id="slPickProcess">${esc(s.slicerBrowseProfiles || 'GitHub')}</button>
+                  </div>
                 </div>
               </div>
-            ` : ''}
+
+              <div class="card col-stack">
+                <div class="row-between">
+                  <h4 class="card-title">${esc(s.slicerModelSection || '3D Model & Podložka')}</h4>
+                  <span class="subtext">${esc(st.fileName)}</span>
+                </div>
+                <div class="row">
+                  <label class="btn btn-sm btn-primary" style="cursor:pointer">
+                    ${esc(s.slicerPickModel || 'Vybrat STL / 3MF / OBJ')}
+                    <input type="file" id="slPickModelFile" accept=".stl,.3mf,.obj,.step,.stp" class="hidden"/>
+                  </label>
+                  <button class="btn btn-sm" id="slUseCube">${esc(s.slicerCalibCube || 'Kostka 20 mm')}</button>
+                </div>
+                <div class="row">
+                  <div class="field"><label>Měřítko (${Math.round(st.scale * 100)}%)</label><input class="input" type="number" step="0.05" min="0.1" max="5" id="slScale" value="${st.scale}"/></div>
+                  <div class="field"><label>Rotace Z (°)</label><input class="input" type="number" step="15" id="slRotZ" value="${st.rotationZDeg}"/></div>
+                  <div class="field"><label>${esc(s.slicerCopies || 'Kopie')}</label><input class="input" type="number" min="1" max="25" id="slCopies" value="${st.copies}"/></div>
+                </div>
+                <div class="row">
+                  <div class="field"><label>Posun X (mm)</label><input class="input" type="number" step="5" id="slOffsetX" value="${st.offsetX}"/></div>
+                  <div class="field"><label>Posun Y (mm)</label><input class="input" type="number" step="5" id="slOffsetY" value="${st.offsetY}"/></div>
+                  <div class="field"><label>Výstupní G-code</label><input class="input" id="slOutName" value="${esc(st.outputName)}"/></div>
+                </div>
+                <div class="row" style="gap:6px;flex-wrap:wrap">
+                  ${[0.5, 1.0, 1.5, 2.0].map(sc => `<button class="chip ${Math.abs(st.scale - sc) < 0.01 ? 'active' : ''}" data-sl-scale="${sc}">${Math.round(sc * 100)}%</button>`).join('')}
+                  <button class="btn btn-sm" id="slRotPlus45">+45° Z</button>
+                  <label class="switch"><input type="checkbox" id="slMirrorX" ${st.mirrorX ? 'checked' : ''}/><span>${esc(s.slicerMirrorX || 'Zrcadlit X')}</span></label>
+                  <label class="switch"><input type="checkbox" id="slCenterBed" ${st.centerOnBed ? 'checked' : ''}/><span>${esc(s.slicerCenterBed || 'Vystředit')}</span></label>
+                </div>
+              </div>
+
+              <div class="card col-stack">
+                <div class="row-between">
+                  <h4 class="card-title">Hardware & Multi-ACE / Hlavy</h4>
+                  <span class="chip chip-success">${esc(st.snapshot.feedMode || 'SINGLE_EXTRUDER')}</span>
+                </div>
+                <div class="subtext">Podložka: ${Math.round(st.snapshot.bedWidth)} × ${Math.round(st.snapshot.bedDepth)} × ${Math.round(st.snapshot.maxPrintHeight)} mm • Tryska ${st.snapshot.nozzleDiameter} mm</div>
+                <div class="row">
+                  <label class="switch"><input type="checkbox" id="slMultiExtruder" ${st.multiExtruderActive ? 'checked' : ''}/><span>Multi-filament / Multi-extruder</span></label>
+                  <label class="switch"><input type="checkbox" id="slAceMacro" ${st.useAceChangeToolMacro ? 'checked' : ''}/><span>ACE_CHANGE_TOOL makro</span></label>
+                </div>
+                <div class="col-stack" style="max-height:230px;overflow-y:auto">
+                  ${st.slots.map((slot, idx) => `
+                    <div class="file-row" style="padding:7px 9px;gap:6px;flex-wrap:wrap">
+                      <input type="checkbox" data-slot-en="${idx}" ${slot.enabled ? 'checked' : ''}/>
+                      <input type="color" data-slot-col="${idx}" value="${esc(slot.colorCss || '#1E88E5')}" style="width:26px;height:26px;border:none;background:none;padding:0;cursor:pointer"/>
+                      <div style="min-width:100px;flex:1">
+                        <div class="file-name">${esc(slot.sourceLabel || `T${slot.slotIndex}`)}</div>
+                        <div class="subtext">${esc(slot.toolCommand)}${slot.profileName ? ' • ' + esc(slot.profileName) : ''}</div>
+                      </div>
+                      <input class="input" data-slot-mat="${idx}" value="${esc(slot.material)}" style="width:68px" title="Materiál"/>
+                      <input class="input" type="number" data-slot-noz="${idx}" value="${slot.nozzleTemp}" style="width:62px" title="Tryska °C"/>
+                      <input class="input" type="number" data-slot-bed="${idx}" value="${slot.bedTemp}" style="width:58px" title="Podložka °C"/>
+                      <button class="chip ${st.primarySlotIndex === slot.slotIndex ? 'active' : ''}" data-slot-pri="${slot.slotIndex}">Primary</button>
+                      <button class="btn btn-sm" data-slot-gh="${idx}">GitHub</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="card col-stack">
+                <div class="slicer-cat-tabs">
+                  ${cats.map(([cid, label]) => `<button class="chip ${st.activeCategory === cid ? 'active' : ''}" data-sl-cat="${cid}">${esc(label)}</button>`).join('')}
+                </div>
+                ${renderCategoryPanel()}
+              </div>
+            </div>
+
+            <div class="slicer-right-pane">
+              <div class="card col-stack">
+                <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                  <div class="row" style="gap:6px">
+                    <button class="chip ${st.viewportMode === 'model' ? 'active' : ''}" id="slVpModel">🧱 ${esc(s.slicerViewportModel || '3D Podložka')}</button>
+                    <button class="chip ${st.viewportMode === 'gcode' ? 'active' : ''}" id="slVpGcode" ${st.sliceResult ? '' : 'disabled'}>🧵 ${esc(s.slicerViewportGcode || 'Náhled dráhy (2D/3D)')}</button>
+                  </div>
+                  <span class="subtext" id="slModelDims"></span>
+                </div>
+
+                ${st.viewportMode === 'model' ? `
+                  <div class="slicer-canvas-wrap">
+                    <canvas id="slModelCanvas" width="760" height="460" style="width:100%;height:440px;display:block;cursor:grab;touch-action:none"></canvas>
+                    <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
+                      <button class="btn btn-sm" id="slCamIso">Iso</button>
+                      <button class="btn btn-sm" id="slCamTop">Top</button>
+                      <button class="btn btn-sm" id="slCamFront">Front</button>
+                      <button class="chip ${st.wireframe ? 'active' : ''}" id="slCamWire">${esc(s.slicerWireframe || 'Wire')}</button>
+                    </div>
+                    <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
+                      <button class="btn btn-sm" id="slCamZoomIn">+</button>
+                      <button class="btn btn-sm" id="slCamZoomOut">−</button>
+                    </div>
+                  </div>
+                  <div id="slOobWarn" class="banner-error hidden" style="padding:8px 10px">${esc(s.slicerOutOfBounds || 'Pozor: model přesahuje hranice podložky!')}</div>
+                ` : `
+                  ${st.gcodeLoading ? `<div class="card subtext" style="text-align:center;padding:60px">${esc(s.gcodeLoading || 'Načítám G-code dráhy...')}</div>` :
+                    st.gcodeError ? `<div class="banner-error">${esc(st.gcodeError)}</div>` :
+                    st.gcodeData && (st.gcodeData.layers || []).length > 0 ? `
+                      <div class="slicer-canvas-wrap">
+                        <canvas id="slGcodeCanvas" width="760" height="460" style="width:100%;height:440px;display:block;cursor:grab;touch-action:none"></canvas>
+                        <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
+                          <button class="chip ${st.gcodeViewMode === '2D' ? 'active' : ''}" id="slGcMode2D">2D</button>
+                          <button class="chip ${st.gcodeViewMode === '3D' ? 'active' : ''}" id="slGcMode3D">3D</button>
+                        </div>
+                        <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
+                          <button class="btn btn-sm" id="slGcZoomIn">+</button>
+                          <button class="btn btn-sm" id="slGcZoomOut">−</button>
+                          <button class="btn btn-sm" id="slGcReset">↺</button>
+                        </div>
+                      </div>
+                      <div class="row-between"><strong id="slGcInfo" style="font-size:13px"></strong>
+                        <div class="row" style="gap:6px">
+                          <button class="chip ${st.gcodeShowTravel ? 'active' : ''}" id="slGcTravel">${esc(s.gcodeShowTravel || 'Přejezdy')}</button>
+                          <button class="chip ${st.gcodeShowGhost ? 'active' : ''}" id="slGcGhost">${esc(s.gcodeGhostLayers || 'Všechny vrstvy')}</button>
+                          ${st.gcodeViewMode === '3D' ? `<button class="chip ${st.gcodeColorByZ ? 'active' : ''}" id="slGcColorZ">${esc(s.gcodeColorByZ || 'Barva dle Z')}</button>` : ''}
+                        </div>
+                      </div>
+                      ${st.gcodeData.layers.length > 1 ? `
+                        <div class="row" style="gap:8px">
+                          <button class="btn btn-sm" id="slGcPrev">−</button>
+                          <input type="range" id="slGcSlider" min="0" max="${st.gcodeData.layers.length - 1}" value="${st.gcodeLayerIdx}" style="flex:1;accent-color:var(--primary)"/>
+                          <button class="btn btn-sm" id="slGcNext">+</button>
+                        </div>
+                      ` : ''}
+                    ` : `<div class="subtext">${esc(s.gcodeEmpty || 'Žádné tiskové dráhy.')}</div>`
+                  }
+                `}
+
+                ${st.sliceError ? `<div class="banner-error">${esc(st.sliceError)}</div>` : ''}
+
+                <button class="btn btn-primary" id="slRunSlice" ${(!binaryOk || st.slicing) ? 'disabled' : ''}>
+                  ${st.slicing ? esc(s.slicerSlicing || 'Slicuji v OrcaSlicer CLI...') : '🔪 ' + esc(s.slicerSliceBtn || 'Slicovat (Orca CLI)')}
+                </button>
+              </div>
+
+              ${st.sliceResult ? `
+                <div class="card col-stack" style="border-color:rgba(52,211,153,0.45)">
+                  <div class="row-between">
+                    <h4 class="card-title">✅ ${esc(s.slicerResultTitle || 'Výsledek slicování')}</h4>
+                    <span class="subtext">${esc(st.sliceResult.outputName)} • ${formatBytes(st.sliceResult.gcodeSizeBytes || 0)}</span>
+                  </div>
+                  <div class="metric-grid">
+                    <div class="metric-box static"><div class="metric-label">${esc(s.layerLabel || 'Vrstvy')}</div><div class="metric-value">${st.sliceResult.totalLayers}</div></div>
+                    <div class="metric-box static"><div class="metric-label">${esc(s.metadataTime || 'Čas')}</div><div class="metric-value">${esc(st.sliceResult.estimatedTimeText || '—')}</div></div>
+                    <div class="metric-box static"><div class="metric-label">${esc(s.filamentLabel || 'Filament')}</div><div class="metric-value">${Number(st.sliceResult.filamentGrams || 0).toFixed(1)} g</div><div class="metric-sub">${(Number(st.sliceResult.filamentMm || 0) / 1000).toFixed(2)} m</div></div>
+                  </div>
+                  <div class="row">
+                    <button class="btn btn-sm btn-tonal" id="slRes3D">${esc(s.slicerPreview3D || '3D Okno')}</button>
+                    <button class="btn btn-sm" id="slRes2D">${esc(s.slicerPreview2D || '2D Okno')}</button>
+                    <button class="btn btn-sm" id="slResHeader">${esc(s.slicerViewHeader || 'Hlavička G-codu')}</button>
+                    <a class="btn btn-sm" href="/api/slicer/download?jobId=${encodeURIComponent(st.sliceResult.jobId)}">${esc(s.slicerDownloadGcode || 'Stáhnout .gcode')}</a>
+                    <button class="btn btn-sm btn-primary" id="slResUpload">${esc(s.slicerUploadPrinter || 'Nahrát do tiskárny')}</button>
+                    <button class="btn btn-sm btn-success" id="slResUploadPrint">${esc(s.slicerUploadPrint || 'Nahrát a Tisknout')}</button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
           </div>
         </div>
       `;
 
-      drawBedModelPreview();
+      // Bind viewport tabs & canvas events
+      main.querySelector('#slVpModel').onclick = () => { st.viewportMode = 'model'; renderTabContent(); };
+      main.querySelector('#slVpGcode').onclick = () => {
+        if (!st.sliceResult) return;
+        st.viewportMode = 'gcode';
+        if (!st.gcodeData) loadSliceGcodePreview(st.sliceResult.jobId);
+        else renderTabContent();
+      };
 
-      // Canvas orbit events
-      const mc = document.getElementById('slModelCanvas');
-      let mDrag = false, mLx = 0, mLy = 0;
-      mc.onpointerdown = (e) => { mDrag = true; mLx = e.clientX; mLy = e.clientY; mc.setPointerCapture(e.pointerId); mc.style.cursor = 'grabbing'; };
-      mc.onpointermove = (e) => {
-        if (!mDrag) return;
-        st.yaw -= (e.clientX - mLx) * 0.008;
-        st.pitch = Math.max(-0.2, Math.min(1.5, st.pitch + (e.clientY - mLy) * 0.008));
-        mLx = e.clientX; mLy = e.clientY;
+      if (st.viewportMode === 'model') {
         drawBedModelPreview();
-      };
-      mc.onpointerup = () => { mDrag = false; mc.style.cursor = 'grab'; };
-      mc.onwheel = (e) => { e.preventDefault(); st.zoom = Math.max(0.4, Math.min(8, st.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); drawBedModelPreview(); };
+        const mc = document.getElementById('slModelCanvas');
+        if (mc) {
+          let mDrag = false, mLx = 0, mLy = 0;
+          mc.onpointerdown = (e) => { mDrag = true; mLx = e.clientX; mLy = e.clientY; mc.setPointerCapture(e.pointerId); mc.style.cursor = 'grabbing'; };
+          mc.onpointermove = (e) => {
+            if (!mDrag) return;
+            st.yaw -= (e.clientX - mLx) * 0.008;
+            st.pitch = Math.max(-0.2, Math.min(1.5, st.pitch + (e.clientY - mLy) * 0.008));
+            mLx = e.clientX; mLy = e.clientY;
+            drawBedModelPreview();
+          };
+          mc.onpointerup = () => { mDrag = false; mc.style.cursor = 'grab'; };
+          mc.onwheel = (e) => { e.preventDefault(); st.zoom = Math.max(0.4, Math.min(8, st.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); drawBedModelPreview(); };
+        }
+        main.querySelector('#slCamIso')?.addEventListener('click', () => { st.yaw = -0.65; st.pitch = 0.65; st.zoom = 1.0; drawBedModelPreview(); });
+        main.querySelector('#slCamTop')?.addEventListener('click', () => { st.yaw = 0; st.pitch = 1.54; drawBedModelPreview(); });
+        main.querySelector('#slCamFront')?.addEventListener('click', () => { st.yaw = 0; st.pitch = 0.06; drawBedModelPreview(); });
+        main.querySelector('#slCamWire')?.addEventListener('click', (e) => { st.wireframe = !st.wireframe; e.currentTarget.classList.toggle('active', st.wireframe); drawBedModelPreview(); });
+        main.querySelector('#slCamZoomIn')?.addEventListener('click', () => { st.zoom = Math.min(8, st.zoom * 1.25); drawBedModelPreview(); });
+        main.querySelector('#slCamZoomOut')?.addEventListener('click', () => { st.zoom = Math.max(0.4, st.zoom / 1.25); drawBedModelPreview(); });
+      } else if (st.gcodeData && (st.gcodeData.layers || []).length > 0) {
+        drawEmbeddedGcode();
+        const gc = document.getElementById('slGcodeCanvas');
+        if (gc) {
+          let gDrag = false, gLx = 0, gLy = 0;
+          gc.onpointerdown = (e) => { gDrag = true; gLx = e.clientX; gLy = e.clientY; gc.setPointerCapture(e.pointerId); gc.style.cursor = 'grabbing'; };
+          gc.onpointermove = (e) => {
+            if (!gDrag) return;
+            const dx = e.clientX - gLx, dy = e.clientY - gLy;
+            gLx = e.clientX; gLy = e.clientY;
+            if (st.gcodeViewMode === '3D') {
+              st.gcodeYaw -= dx * 0.008;
+              st.gcodePitch = Math.max(-0.2, Math.min(1.5, st.gcodePitch + dy * 0.008));
+            } else {
+              st.gcodePanX += dx;
+              st.gcodePanY += dy;
+            }
+            drawEmbeddedGcode();
+          };
+          gc.onpointerup = () => { gDrag = false; gc.style.cursor = 'grab'; };
+          gc.onwheel = (e) => {
+            e.preventDefault();
+            const f = e.deltaY < 0 ? 1.15 : 0.87;
+            if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.max(0.4, Math.min(8, st.gcodeZoom3d * f));
+            else st.gcodeZoom = Math.max(0.6, Math.min(14, st.gcodeZoom * f));
+            drawEmbeddedGcode();
+          };
+        }
+        main.querySelector('#slGcMode2D')?.addEventListener('click', () => { st.gcodeViewMode = '2D'; renderTabContent(); });
+        main.querySelector('#slGcMode3D')?.addEventListener('click', () => {
+          st.gcodeViewMode = '3D';
+          if (st.gcodeLayerIdx === 0 && st.gcodeData.layers.length > 1) st.gcodeLayerIdx = st.gcodeData.layers.length - 1;
+          renderTabContent();
+        });
+        main.querySelector('#slGcZoomIn')?.addEventListener('click', () => {
+          if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.min(8, st.gcodeZoom3d * 1.3); else st.gcodeZoom = Math.min(14, st.gcodeZoom * 1.35);
+          drawEmbeddedGcode();
+        });
+        main.querySelector('#slGcZoomOut')?.addEventListener('click', () => {
+          if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.max(0.4, st.gcodeZoom3d / 1.3); else st.gcodeZoom = Math.max(0.6, st.gcodeZoom / 1.35);
+          drawEmbeddedGcode();
+        });
+        main.querySelector('#slGcReset')?.addEventListener('click', () => {
+          if (st.gcodeViewMode === '3D') { st.gcodeYaw = -0.65; st.gcodePitch = 0.68; st.gcodeZoom3d = 1.0; }
+          else { st.gcodeZoom = 1; st.gcodePanX = 0; st.gcodePanY = 0; }
+          drawEmbeddedGcode();
+        });
+        main.querySelector('#slGcSlider')?.addEventListener('input', (e) => { st.gcodeLayerIdx = Number(e.target.value); drawEmbeddedGcode(); });
+        main.querySelector('#slGcPrev')?.addEventListener('click', () => { st.gcodeLayerIdx = Math.max(0, st.gcodeLayerIdx - 1); drawEmbeddedGcode(); });
+        main.querySelector('#slGcNext')?.addEventListener('click', () => { st.gcodeLayerIdx = Math.min(st.gcodeData.layers.length - 1, st.gcodeLayerIdx + 1); drawEmbeddedGcode(); });
+        main.querySelector('#slGcTravel')?.addEventListener('click', (e) => { st.gcodeShowTravel = !st.gcodeShowTravel; e.currentTarget.classList.toggle('active', st.gcodeShowTravel); drawEmbeddedGcode(); });
+        main.querySelector('#slGcGhost')?.addEventListener('click', (e) => { st.gcodeShowGhost = !st.gcodeShowGhost; e.currentTarget.classList.toggle('active', st.gcodeShowGhost); drawEmbeddedGcode(); });
+        main.querySelector('#slGcColorZ')?.addEventListener('click', (e) => { st.gcodeColorByZ = !st.gcodeColorByZ; e.currentTarget.classList.toggle('active', st.gcodeColorByZ); drawEmbeddedGcode(); });
+      }
 
-      body.querySelector('#slCamIso').onclick = () => { st.yaw = -0.65; st.pitch = 0.65; st.zoom = 1.0; drawBedModelPreview(); };
-      body.querySelector('#slCamTop').onclick = () => { st.yaw = 0; st.pitch = 1.54; drawBedModelPreview(); };
-      body.querySelector('#slCamFront').onclick = () => { st.yaw = 0; st.pitch = 0.06; drawBedModelPreview(); };
-      body.querySelector('#slCamWire').onclick = (e) => { st.wireframe = !st.wireframe; e.currentTarget.classList.toggle('active', st.wireframe); drawBedModelPreview(); };
-      body.querySelector('#slCamZoomIn').onclick = () => { st.zoom = Math.min(8, st.zoom * 1.25); drawBedModelPreview(); };
-      body.querySelector('#slCamZoomOut').onclick = () => { st.zoom = Math.max(0.4, st.zoom / 1.25); drawBedModelPreview(); };
-
-      body.querySelector('#slBtnRefreshStatus').onclick = async () => {
+      // Status & CLI config
+      main.querySelector('#slBtnRefreshStatus').onclick = async () => {
         await loadStatus(false);
-        renderSlicerBody();
+        renderTabContent();
       };
-      body.querySelector('#slSaveCliPath').onclick = async () => {
-        const path = body.querySelector('#slCliPathInput').value.trim();
+      main.querySelector('#slSaveCliPath').onclick = async () => {
+        const path = main.querySelector('#slCliPathInput').value.trim();
         st.status = await apiJson('/api/slicer/config', { method: 'POST', body: JSON.stringify({ orcaSlicerPath: path }) });
         if (appState.config) appState.config.orcaSlicerPath = path;
-        renderSlicerBody();
+        renderTabContent();
       };
 
-      body.querySelector('#slPickModelFile').onchange = async (e) => {
+      // Presets
+      main.querySelector('#slPresetSelect').onchange = (e) => { st.selectedPresetId = e.target.value; };
+      main.querySelector('#slPresetLoad').onclick = () => {
+        const id = main.querySelector('#slPresetSelect').value;
+        const p = st.presets.find(x => x.id === id);
+        if (!p) return;
+        st.selectedPresetId = p.id;
+        st.settings = Object.assign(defaultSlicerSettings(), p.settings || {});
+        st.primarySlotIndex = p.primarySlotIndex ?? st.settings.primarySlotIndex ?? 0;
+        st.multiExtruderActive = !!p.multiExtruderActive;
+        st.useAceChangeToolMacro = !!st.settings.useAceChangeToolMacro;
+        toast('Preset načten', p.name, 'success');
+        renderTabContent();
+      };
+      main.querySelector('#slPresetSave').onclick = async () => {
+        syncSettingsFromInputs();
+        const name = main.querySelector('#slPresetName').value.trim() || 'Vlastní preset';
+        const existing = st.presets.find(x => x.name.toLowerCase() === name.toLowerCase());
+        const res = await apiJson('/api/slicer/presets', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: existing ? existing.id : '',
+            name,
+            primarySlotIndex: st.primarySlotIndex,
+            multiExtruderActive: st.multiExtruderActive,
+            settings: Object.assign({}, st.settings, {
+              primarySlotIndex: st.primarySlotIndex,
+              useAceChangeToolMacro: st.useAceChangeToolMacro
+            })
+          })
+        });
+        st.presets = res.presets || [];
+        const saved = st.presets.find(x => x.name.toLowerCase() === name.toLowerCase());
+        if (saved) st.selectedPresetId = saved.id;
+        toast('Preset uložen', name, 'success');
+        renderTabContent();
+      };
+      main.querySelector('#slPresetDel').onclick = async () => {
+        const id = main.querySelector('#slPresetSelect').value;
+        if (!id) return;
+        const res = await apiJson(`/api/slicer/presets?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        st.presets = res.presets || [];
+        if (st.selectedPresetId === id) st.selectedPresetId = '';
+        renderTabContent();
+      };
+
+      // Category sub-tabs
+      main.querySelectorAll('[data-sl-cat]').forEach(btn => {
+        btn.onclick = () => {
+          syncSettingsFromInputs();
+          st.activeCategory = btn.dataset.slCat;
+          renderTabContent();
+        };
+      });
+
+      // Model picker (.stl client-side, .3mf/.obj via server /api/slicer/parse-model)
+      main.querySelector('#slPickModelFile').onchange = async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
         st.file = f;
@@ -3433,59 +4089,77 @@
         st.useCalibrationCube = false;
         st.outputName = f.name.replace(/\.[^.]+$/, '') + '.gcode';
         st.sliceResult = null;
-        if (f.name.toLowerCase().endsWith('.stl')) {
+        st.gcodeData = null;
+        st.viewportMode = 'model';
+        const lower = f.name.toLowerCase();
+        if (lower.endsWith('.stl')) {
           const buf = await f.arrayBuffer();
           st.model3d = parseStlBuffer(buf);
+        } else if (lower.endsWith('.3mf') || lower.endsWith('.obj')) {
+          st.model3d = null;
+          renderTabContent();
+          try {
+            const fd = new FormData();
+            fd.append('file', f, f.name);
+            const parsed = await apiJson('/api/slicer/parse-model', { method: 'POST', body: fd });
+            st.model3d = parsedMeshToModel3d(parsed);
+          } catch (err) {
+            toast('3D náhled', err.message, 'warning');
+          }
         } else {
           st.model3d = null;
         }
-        renderSlicerBody();
+        renderTabContent();
       };
-      body.querySelector('#slUseCube').onclick = () => {
+      main.querySelector('#slUseCube').onclick = () => {
         st.file = null;
         st.fileName = 'calibration_cube_20mm.stl';
         st.useCalibrationCube = true;
         st.outputName = 'calibration_cube_20mm.gcode';
         st.model3d = buildCalibrationCubeStlModel(20);
         st.sliceResult = null;
-        renderSlicerBody();
+        st.gcodeData = null;
+        st.viewportMode = 'model';
+        renderTabContent();
       };
 
-      body.querySelector('#slScale').oninput = (e) => { st.scale = Math.max(0.05, Number(e.target.value) || 1); drawBedModelPreview(); };
-      body.querySelector('#slRotZ').oninput = (e) => { st.rotationZDeg = Number(e.target.value) || 0; drawBedModelPreview(); };
-      body.querySelector('#slOutName').oninput = (e) => { st.outputName = e.target.value; };
-      body.querySelectorAll('[data-sl-scale]').forEach(b => {
-        b.onclick = () => { st.scale = Number(b.dataset.slScale); renderSlicerBody(); };
+      main.querySelector('#slScale').oninput = (e) => { st.scale = Math.max(0.05, Number(e.target.value) || 1); drawBedModelPreview(); };
+      main.querySelector('#slRotZ').oninput = (e) => { st.rotationZDeg = Number(e.target.value) || 0; drawBedModelPreview(); };
+      main.querySelector('#slCopies').oninput = (e) => { st.copies = Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))); drawBedModelPreview(); };
+      main.querySelector('#slOffsetX').oninput = (e) => { st.offsetX = Number(e.target.value) || 0; drawBedModelPreview(); };
+      main.querySelector('#slOffsetY').oninput = (e) => { st.offsetY = Number(e.target.value) || 0; drawBedModelPreview(); };
+      main.querySelector('#slOutName').oninput = (e) => { st.outputName = e.target.value; };
+      main.querySelectorAll('[data-sl-scale]').forEach(b => {
+        b.onclick = () => { st.scale = Number(b.dataset.slScale); renderTabContent(); };
       });
-      body.querySelector('#slRotPlus45').onclick = () => { st.rotationZDeg = (st.rotationZDeg + 45) % 360; renderSlicerBody(); };
-      body.querySelector('#slCenterBed').onchange = (e) => { st.centerOnBed = e.target.checked; };
+      main.querySelector('#slRotPlus45').onclick = () => { st.rotationZDeg = (st.rotationZDeg + 45) % 360; renderTabContent(); };
+      main.querySelector('#slMirrorX').onchange = (e) => { st.mirrorX = e.target.checked; drawBedModelPreview(); };
+      main.querySelector('#slCenterBed').onchange = (e) => { st.centerOnBed = e.target.checked; };
 
-      body.querySelector('#slMultiExtruder').onchange = (e) => { st.multiExtruderActive = e.target.checked; drawBedModelPreview(); };
-      body.querySelector('#slAceMacro').onchange = (e) => { st.useAceChangeToolMacro = e.target.checked; };
+      main.querySelector('#slMultiExtruder').onchange = (e) => { st.multiExtruderActive = e.target.checked; drawBedModelPreview(); };
+      main.querySelector('#slAceMacro').onchange = (e) => { st.useAceChangeToolMacro = e.target.checked; };
 
-      body.querySelectorAll('[data-slot-en]').forEach(chk => {
+      main.querySelectorAll('[data-slot-en]').forEach(chk => {
         chk.onchange = () => { st.slots[Number(chk.dataset.slotEn)].enabled = chk.checked; };
       });
-      body.querySelectorAll('[data-slot-col]').forEach(inp => {
-        inp.onchange = () => {
-          st.slots[Number(inp.dataset.slotCol)].colorCss = inp.value;
-          drawBedModelPreview();
-        };
+      main.querySelectorAll('[data-slot-col]').forEach(inp => {
+        inp.onchange = () => { st.slots[Number(inp.dataset.slotCol)].colorCss = inp.value; drawBedModelPreview(); };
       });
-      body.querySelectorAll('[data-slot-mat]').forEach(inp => {
+      main.querySelectorAll('[data-slot-mat]').forEach(inp => {
         inp.onchange = () => { st.slots[Number(inp.dataset.slotMat)].material = inp.value.toUpperCase(); };
       });
-      body.querySelectorAll('[data-slot-noz]').forEach(inp => {
+      main.querySelectorAll('[data-slot-noz]').forEach(inp => {
         inp.onchange = () => { st.slots[Number(inp.dataset.slotNoz)].nozzleTemp = Number(inp.value) || 215; };
       });
-      body.querySelectorAll('[data-slot-bed]').forEach(inp => {
+      main.querySelectorAll('[data-slot-bed]').forEach(inp => {
         inp.onchange = () => { st.slots[Number(inp.dataset.slotBed)].bedTemp = Number(inp.value) || 60; };
       });
-      body.querySelectorAll('[data-slot-pri]').forEach(btn => {
-        btn.onclick = () => { st.primarySlotIndex = Number(btn.dataset.slotPri); renderSlicerBody(); };
+      main.querySelectorAll('[data-slot-pri]').forEach(btn => {
+        btn.onclick = () => { st.primarySlotIndex = Number(btn.dataset.slotPri); renderTabContent(); };
       });
-      body.querySelectorAll('[data-slot-gh]').forEach(btn => {
+      main.querySelectorAll('[data-slot-gh]').forEach(btn => {
         btn.onclick = () => {
+          syncSettingsFromInputs();
           const idx = Number(btn.dataset.slotGh);
           openOrcaProfileBrowserModal('FILAMENT', (resolved) => {
             const sum = resolved.summary || {};
@@ -3499,14 +4173,16 @@
             if (sum.maxVolumetricSpeed != null) slot.maxVolumetricSpeed = sum.maxVolumetricSpeed;
             slot.profileName = resolved.name;
             st.filamentProfiles[slot.slotIndex] = { vendor: resolved.vendor, name: resolved.name, slotIndex: slot.slotIndex };
-            renderSlicerBody();
+            renderTabContent();
           });
         };
       });
 
-      body.querySelector('#slPickMachine').onclick = () => {
+      main.querySelector('#slPickMachine').onclick = () => {
+        syncSettingsFromInputs();
         openOrcaProfileBrowserModal('MACHINE', (resolved) => {
           st.machineProfile = { vendor: resolved.vendor, name: resolved.name };
+          st.settings.machineProfileName = resolved.name;
           const sum = resolved.summary || {};
           if (sum.bedWidth) {
             st.snapshot.bedMinX = sum.bedMinX ?? 0;
@@ -3520,13 +4196,15 @@
           if (sum.nozzleDiameter) st.snapshot.nozzleDiameter = sum.nozzleDiameter;
           if (sum.retractLength != null) st.settings.retractLength = sum.retractLength;
           if (sum.retractSpeed != null) st.settings.retractSpeed = sum.retractSpeed;
-          renderSlicerBody();
+          renderTabContent();
         });
       };
 
-      body.querySelector('#slPickProcess').onclick = () => {
+      main.querySelector('#slPickProcess').onclick = () => {
+        syncSettingsFromInputs();
         openOrcaProfileBrowserModal('PROCESS', (resolved) => {
           st.processProfile = { vendor: resolved.vendor, name: resolved.name };
+          st.settings.processProfileName = resolved.name;
           const sum = resolved.summary || {};
           if (sum.layerHeight != null) st.settings.layerHeight = sum.layerHeight;
           if (sum.firstLayerHeight != null) st.settings.firstLayerHeight = sum.firstLayerHeight;
@@ -3543,32 +4221,16 @@
           if (sum.brimWidth != null) st.settings.brimWidth = sum.brimWidth;
           if (sum.wipeTowerEnabled != null) st.settings.wipeTowerEnabled = sum.wipeTowerEnabled;
           if (sum.wipeTowerWidth != null) st.settings.wipeTowerWidth = sum.wipeTowerWidth;
-          renderSlicerBody();
+          renderTabContent();
         });
       };
 
-      const syncSettingsFromInputs = () => {
-        st.settings.layerHeight = Number(body.querySelector('#slLayerH').value) || 0.2;
-        st.settings.firstLayerHeight = Number(body.querySelector('#slFirstH').value) || 0.25;
-        st.settings.perimeters = Number(body.querySelector('#slWalls').value) || 2;
-        st.settings.fillDensity = Math.max(0, Math.min(1, (Number(body.querySelector('#slInfill').value) || 15) / 100));
-        st.settings.fillPattern = body.querySelector('#slPattern').value;
-        st.settings.printSpeed = Number(body.querySelector('#slSpeed').value) || 180;
-        st.settings.travelSpeed = Number(body.querySelector('#slTravel').value) || 350;
-        st.settings.retractLength = Number(body.querySelector('#slRetract').value) || 0.8;
-        const sup = body.querySelector('#slSupport').value;
-        st.settings.supportEnabled = sup !== 'none';
-        if (sup !== 'none') st.settings.supportType = sup;
-        st.settings.brimWidth = Number(body.querySelector('#slBrim').value) || 0;
-        st.settings.wipeTowerWidth = Number(body.querySelector('#slWipeW').value) || 50;
-        st.settings.wipeTowerEnabled = body.querySelector('#slWipeEn').checked;
-      };
-
-      body.querySelector('#slRunSlice').onclick = async () => {
+      main.querySelector('#slRunSlice').onclick = async () => {
         syncSettingsFromInputs();
         st.slicing = true;
         st.sliceError = '';
-        renderSlicerBody();
+        st.gcodeData = null;
+        renderTabContent();
         try {
           const fd = new FormData();
           fd.append('useCalibrationCube', st.useCalibrationCube || !st.file ? 'true' : 'false');
@@ -3579,6 +4241,10 @@
             outputName: st.outputName,
             scale: st.scale,
             rotationZDeg: st.rotationZDeg,
+            mirrorX: st.mirrorX,
+            offsetX: st.offsetX,
+            offsetY: st.offsetY,
+            copies: st.copies,
             centerOnBed: st.centerOnBed,
             multiExtruderActive: st.multiExtruderActive,
             snapshotOverrides: {
@@ -3593,8 +4259,8 @@
             settings: Object.assign({}, st.settings, {
               primarySlotIndex: st.primarySlotIndex,
               useAceChangeToolMacro: st.useAceChangeToolMacro,
-              machineProfileName: st.machineProfile?.name || '',
-              processProfileName: st.processProfile?.name || ''
+              machineProfileName: st.machineProfile?.name || st.settings.machineProfileName || '',
+              processProfileName: st.processProfile?.name || st.settings.processProfileName || ''
             }),
             machineProfile: st.machineProfile,
             processProfile: st.processProfile,
@@ -3602,30 +4268,28 @@
           };
           fd.append('params', JSON.stringify(params));
           st.sliceResult = await apiJson('/api/slicer/slice', { method: 'POST', body: fd });
+          st.viewportMode = 'gcode';
+          await loadSliceGcodePreview(st.sliceResult.jobId);
         } catch (err) {
           st.sliceError = err.message || String(err);
-        } finally {
           st.slicing = false;
-          renderSlicerBody();
+          renderTabContent();
+          return;
         }
+        st.slicing = false;
+        renderTabContent();
       };
 
       if (st.sliceResult) {
         const res = st.sliceResult;
-        body.querySelector('#slRes3D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, true);
-        body.querySelector('#slRes2D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, false);
-        body.querySelector('#slResHeader').onclick = () => {
-          const hWin = document.createElement('div');
-          hWin.className = 'modal-backdrop';
-          hWin.style.zIndex = '118';
-          hWin.innerHTML = `
-            <div class="modal-box" style="max-width:760px">
-              <div class="card-header"><h3 class="card-title">${esc(res.outputName)}</h3><button class="btn btn-sm" id="hWinClose">✕</button></div>
-              <pre class="console-log" style="max-height:60vh">${esc((res.gcodeHead || '') + '\n\n--- CLI Log ---\n' + (res.logs || ''))}</pre>
-            </div>
-          `;
-          document.body.appendChild(hWin);
-          hWin.querySelector('#hWinClose').onclick = () => hWin.remove();
+        main.querySelector('#slRes3D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, true);
+        main.querySelector('#slRes2D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, false);
+        main.querySelector('#slResHeader').onclick = () => {
+          openModal(`
+            <div class="card-header"><h3 class="card-title">${esc(res.outputName)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
+            <pre class="console-log" style="max-height:60vh">${esc((res.gcodeHead || '') + '\n\n--- CLI Log ---\n' + (res.logs || ''))}</pre>
+          `, true);
+          document.getElementById('mClose').onclick = closeModal;
         };
         const uploadJob = async (startPrint) => {
           if (startPrint && !confirm((s.confirmUploadPrint || 'Upload "{name}" and start print?').replace('{name}', res.outputName))) return;
@@ -3636,29 +4300,24 @@
             });
             toast(s.uploaded || 'Nahráno', res.outputName, 'success');
             if (startPrint) {
-              closeModal();
               appState.tab = 'printer';
               renderChrome();
               renderActiveTab();
-            } else {
-              loadFiles();
             }
           } catch (err) {
             toast(s.uploadError || 'Chyba nahrání', err.message, 'error');
           }
         };
-        body.querySelector('#slResUpload').onclick = () => uploadJob(false);
-        body.querySelector('#slResUploadPrint').onclick = () => uploadJob(true);
+        main.querySelector('#slResUpload').onclick = () => uploadJob(false);
+        main.querySelector('#slResUploadPrint').onclick = () => uploadJob(true);
       }
     };
 
-    try {
+    if (!st.initialized) {
+      main.innerHTML = `<div class="card subtext" style="text-align:center;padding:30px">${esc(s.loading || 'Načítám Orca Slicer...')}</div>`;
       await loadStatus(false);
-      renderSlicerBody();
-    } catch (e) {
-      const body = document.getElementById('slBody');
-      if (body) body.innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
     }
+    renderTabContent();
   }
 
   function openCameraFullscreenModal() {
@@ -4016,7 +4675,11 @@
     document.getElementById('inpFileUploadPrint')?.addEventListener('change', (e) => {
       if (e.target.files?.[0]) uploadFile(e.target.files[0], true);
     });
-    document.getElementById('btnOpenSlicer')?.addEventListener('click', openSlicerModal);
+    document.getElementById('btnOpenSlicer')?.addEventListener('click', () => {
+      appState.tab = 'slicer';
+      renderChrome();
+      renderActiveTab();
+    });
     const dz = document.getElementById('fileDropzone');
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
     dz.ondragleave = () => dz.classList.remove('dragover');
@@ -6753,6 +7416,7 @@
         el.onclick = async () => {
           const data = await apiJson('/api/profiles/select', { method: 'POST', body: JSON.stringify({ id: el.dataset.fleetPick }) });
           applyBootstrap(data);
+          appState.slicer.initialized = false;
           closeModal();
           renderChrome();
           renderActiveTab(true);
@@ -6781,6 +7445,7 @@
     switch (appState.tab) {
       case 'printer': renderPrinterTab(fullRebuild); break;
       case 'files': loadFiles(); break;
+      case 'slicer': renderSlicerTab(); break;
       case 'control': renderControlTab(); break;
       case 'console': renderConsoleTab(fullRebuild); break;
       case 'heads': renderHeadsTab(); break;
@@ -6798,6 +7463,7 @@
     applyBootstrap(data);
     appState.camIndex = null;
     appState.camMode = null;
+    appState.slicer.initialized = false;
     renderChrome();
     renderActiveTab(true);
   };

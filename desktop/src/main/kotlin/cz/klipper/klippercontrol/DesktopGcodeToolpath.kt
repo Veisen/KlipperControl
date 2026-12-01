@@ -487,6 +487,64 @@ fun DesktopGcodeToolpathPreviewDialog(
 ) {
     val s = LocalStrings.current
     val gs = remember(s.tabPrinter) { resolveDesktopGcodePreviewStrings(s.tabPrinter) }
+    var is3DTitle by remember(filename, initial3D) { mutableStateOf(initial3D) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${if (is3DTitle) "3D" else "2D"} ${gs.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        filename.substringAfterLast("/"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = s.close)
+                }
+            }
+        },
+        text = {
+            DesktopGcodeToolpathViewport(
+                filename = filename,
+                moonraker = moonraker,
+                state = state,
+                localGcodeFile = localGcodeFile,
+                initial3D = initial3D,
+                customToolColors = customToolColors,
+                onModeChanged = { is3DTitle = it },
+                modifier = Modifier.widthIn(min = 560.dp, max = 820.dp)
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        }
+    )
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun DesktopGcodeToolpathViewport(
+    filename: String,
+    moonraker: MoonrakerClient,
+    state: PrinterState,
+    localGcodeFile: File? = null,
+    initial3D: Boolean = false,
+    customToolColors: List<Color> = emptyList(),
+    canvasHeight: androidx.compose.ui.unit.Dp = 400.dp,
+    onModeChanged: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val s = LocalStrings.current
+    val gs = remember(s.tabPrinter) { resolveDesktopGcodePreviewStrings(s.tabPrinter) }
     val palette = remember(customToolColors) {
         if (customToolColors.isNotEmpty()) customToolColors else DesktopToolColors
     }
@@ -503,13 +561,15 @@ fun DesktopGcodeToolpathPreviewDialog(
     var colorByZ by remember { mutableStateOf(false) }
     var autoFollow by remember(filename) { mutableStateOf(isPrintingSameFile) }
     var showTravel by remember { mutableStateOf(false) }
-    var showGhost by remember { mutableStateOf(true) }
+    var showGhost by remember(filename) { mutableStateOf(true) }
     var selectedLayerIdx by remember(filename) { mutableIntStateOf(0) }
     var zoom by remember(filename) { mutableFloatStateOf(1f) }
     var panOffset by remember(filename) { mutableStateOf(Offset.Zero) }
     var yaw3d by remember(filename) { mutableFloatStateOf(-0.65f) }
     var pitch3d by remember(filename) { mutableFloatStateOf(0.68f) }
     var zoom3d by remember(filename) { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(is3D) { onModeChanged(is3D) }
 
     LaunchedEffect(filename, localGcodeFile) {
         isLoading = true
@@ -559,34 +619,10 @@ fun DesktopGcodeToolpathPreviewDialog(
         selectedLayerIdx = target
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("${if (is3D) "3D" else "2D"} ${gs.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        filename.substringAfterLast("/"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = s.close)
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.widthIn(min = 560.dp, max = 820.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
                 if (isLoading) {
                     Box(modifier = Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -613,7 +649,7 @@ fun DesktopGcodeToolpathPreviewDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(400.dp)
+                                .height(canvasHeight)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFF0A0F18))
                                 .clipToBounds()
@@ -995,9 +1031,4 @@ fun DesktopGcodeToolpathPreviewDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(s.close) }
         }
-    )
-}

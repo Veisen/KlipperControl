@@ -178,6 +178,7 @@ data class AppStrings(
     val tabHeads: String,
     val tabFw: String,
     val tabSettings: String,
+    val tabSlicer: String = "Slicer",
 
     // Tiskárna
     val online: String,

@@ -92,7 +92,8 @@ private enum class FileTypeFilter {
 fun FilesTab(
     moonraker: MoonrakerClient,
     profileId: String = "",
-    onPrintStarted: () -> Unit
+    onPrintStarted: () -> Unit,
+    onOpenSlicerTab: (() -> Unit)? = null
 ) {
     val s = LocalStrings.current
     val f = rememberPrinterToolsStrings()
@@ -400,7 +401,10 @@ fun FilesTab(
             }
             if (currentRoot == "gcodes" && !LocalIsCarSurface.current) {
                 FilledTonalButton(
-                    onClick = { showSlicerDialog = true },
+                    onClick = {
+                        if (onOpenSlicerTab != null) onOpenSlicerTab()
+                        else showSlicerDialog = true
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))

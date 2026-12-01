@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -45,11 +47,13 @@ import java.awt.Frame
 import java.io.File
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 fun PrinterState.toOrcaHardwareSnapshot(printerName: String = "Klipper"): OrcaHardwareSnapshot {
     val heads = toolheads.map { th ->
@@ -121,6 +125,110 @@ private val DesktopSlicerPalette = listOf(
     Color(0xFFF5F5F5)
 )
 
+enum class DesktopSlicerCategory {
+    QUALITY,
+    STRENGTH,
+    SPEED,
+    SUPPORT,
+    MULTI,
+    GCODE
+}
+
+@Stable
+class DesktopSlicerWorkspaceState(
+    printerKey: String,
+    initialState: PrinterState,
+    profileName: String
+) {
+    val workDir: File = File(DesktopDataPaths.dataDir(), "desktop_slicer_jobs").apply { mkdirs() }
+    val presetStore = OrcaPresetStore(File(DesktopDataPaths.dataDir(), "slicer_presets.json"))
+    val repo = OrcaGitHubProfileRepository(cacheDir = File(DesktopDataPaths.dataDir(), "orca_profiles"))
+
+    private val initialStore = presetStore.load()
+    private val key = printerKey.ifBlank { profileName.ifBlank { "default" } }
+
+    var snapshot by mutableStateOf(initialState.toOrcaHardwareSnapshot(profileName))
+    var slots by mutableStateOf(OrcaPrinterSync.resolveSlots(snapshot))
+    var multiExtruderActive by mutableStateOf(slots.count { it.enabled } > 1)
+    var primarySlotIdx by mutableIntStateOf(initialStore.lastByPrinter[key]?.primarySlotIndex ?: 0)
+    var jobSettings by mutableStateOf(
+        initialStore.lastByPrinter[key] ?: OrcaJobSettings(useAceChangeToolMacro = snapshot.hasChangeToolMacro)
+    )
+
+    var presets by mutableStateOf(initialStore.presets)
+    var selectedPresetId by mutableStateOf("")
+    var presetNameDraft by mutableStateOf("")
+    var activeCategory by mutableStateOf(DesktopSlicerCategory.QUALITY)
+    var viewportMode by mutableIntStateOf(0) // 0 = 3D Bed Model, 1 = 2D/3D G-code Toolpath
+
+    var resolvedMachine by mutableStateOf<ResolvedOrcaProfile?>(null)
+    var resolvedProcess by mutableStateOf<ResolvedOrcaProfile?>(null)
+    val resolvedFilaments = mutableStateMapOf<Int, ResolvedOrcaProfile>()
+
+    var modelFile by mutableStateOf(SimpleStlParser.writeCalibrationCubeStl(workDir, 20f))
+    var modelMesh by mutableStateOf(SimpleStlParser.parseAnyModelFile(modelFile, maxPreviewTriangles = 12_000))
+    var scale by mutableFloatStateOf(1f)
+    var rotationZDeg by mutableFloatStateOf(0f)
+    var mirrorX by mutableStateOf(false)
+    var offsetX by mutableFloatStateOf(0f)
+    var offsetY by mutableFloatStateOf(0f)
+    var copies by mutableIntStateOf(1)
+    var centerOnBed by mutableStateOf(true)
+    var outputName by mutableStateOf(modelFile.nameWithoutExtension + ".gcode")
+
+    var isSlicing by mutableStateOf(false)
+    var sliceError by mutableStateOf<String?>(null)
+    var sliceResult by mutableStateOf<OrcaCliSliceResult?>(null)
+    var uploadStatus by mutableStateOf<String?>(null)
+
+    fun selectModel(file: File) {
+        modelFile = file
+        modelMesh = SimpleStlParser.parseAnyModelFile(file, maxPreviewTriangles = 12_000)
+        outputName = file.nameWithoutExtension + ".gcode"
+        sliceResult = null
+        sliceError = null
+        viewportMode = 0
+    }
+
+    fun resyncFromPrinter(state: PrinterState, name: String) {
+        val nextSnap = state.toOrcaHardwareSnapshot(name)
+        snapshot = nextSnap
+        val nextSlots = OrcaPrinterSync.resolveSlots(nextSnap)
+        slots = nextSlots
+        multiExtruderActive = nextSlots.count { it.enabled } > 1
+        jobSettings = jobSettings.copy(useAceChangeToolMacro = nextSnap.hasChangeToolMacro)
+        resolvedMachine = null
+    }
+}
+
+@Composable
+fun DesktopSlicerTab(
+    workspace: DesktopSlicerWorkspaceState,
+    moonraker: MoonrakerClient,
+    state: PrinterState,
+    profileName: String,
+    profileKey: String,
+    config: DesktopConfig,
+    onUpdateConfig: (DesktopConfig) -> Unit,
+    onPrintStarted: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(modifier = modifier.fillMaxSize()) {
+        DesktopSlicerWorkspaceContent(
+            workspace = workspace,
+            moonraker = moonraker,
+            state = state,
+            profileName = profileName,
+            profileKey = profileKey,
+            config = config,
+            onUpdateConfig = onUpdateConfig,
+            onPrintStarted = onPrintStarted,
+            onDismissModal = null,
+            modifier = Modifier.fillMaxSize().padding(14.dp)
+        )
+    }
+}
+
 @Composable
 fun DesktopSlicerDialog(
     moonraker: MoonrakerClient,
@@ -131,47 +239,54 @@ fun DesktopSlicerDialog(
     onPrintStarted: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val ws = remember(profileName) { DesktopSlicerWorkspaceState(profileName, state, profileName) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(0.94f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            DesktopSlicerWorkspaceContent(
+                workspace = ws,
+                moonraker = moonraker,
+                state = state,
+                profileName = profileName,
+                profileKey = profileName,
+                config = config,
+                onUpdateConfig = onUpdateConfig,
+                onPrintStarted = {
+                    onPrintStarted()
+                    onDismiss()
+                },
+                onDismissModal = onDismiss,
+                modifier = Modifier.fillMaxSize().padding(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopSlicerWorkspaceContent(
+    workspace: DesktopSlicerWorkspaceState,
+    moonraker: MoonrakerClient,
+    state: PrinterState,
+    profileName: String,
+    profileKey: String,
+    config: DesktopConfig,
+    onUpdateConfig: (DesktopConfig) -> Unit,
+    onPrintStarted: () -> Unit,
+    onDismissModal: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
     val s = LocalStrings.current
     val isCs = s.tabPrinter == "Tiskárna"
     val scope = rememberCoroutineScope()
 
-    val repo = remember {
-        OrcaGitHubProfileRepository(cacheDir = File(DesktopDataPaths.dataDir(), "orca_profiles"))
-    }
-    val workDir = remember { File(DesktopDataPaths.dataDir(), "desktop_slicer_jobs").apply { mkdirs() } }
-
     var cliPath by remember(config.orcaSlicerPath) { mutableStateOf(config.orcaSlicerPath) }
     var cliStatus by remember(cliPath) { mutableStateOf(OrcaCliSlicer.inspectStatus(cliPath)) }
-
-    var snapshot by remember { mutableStateOf(state.toOrcaHardwareSnapshot(profileName)) }
-    var slots by remember { mutableStateOf(OrcaPrinterSync.resolveSlots(snapshot)) }
-    var multiExtruderActive by remember { mutableStateOf(slots.count { it.enabled } > 1) }
-    var primarySlotIdx by remember { mutableIntStateOf(0) }
-    var jobSettings by remember {
-        mutableStateOf(
-            OrcaJobSettings(useAceChangeToolMacro = snapshot.hasChangeToolMacro)
-        )
-    }
-
-    var resolvedMachine by remember { mutableStateOf<ResolvedOrcaProfile?>(null) }
-    var resolvedProcess by remember { mutableStateOf<ResolvedOrcaProfile?>(null) }
-    val resolvedFilaments = remember { mutableStateMapOf<Int, ResolvedOrcaProfile>() }
-
-    var modelFile by remember {
-        mutableStateOf(SimpleStlParser.writeCalibrationCubeStl(workDir, 20f))
-    }
-    var modelMesh by remember(modelFile) {
-        mutableStateOf(SimpleStlParser.parseFile(modelFile, maxPreviewTriangles = 10_000))
-    }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var rotationZDeg by remember { mutableFloatStateOf(0f) }
-    var centerOnBed by remember { mutableStateOf(true) }
-    var outputName by remember(modelFile) { mutableStateOf(modelFile.nameWithoutExtension + ".gcode") }
-
-    var isSlicing by remember { mutableStateOf(false) }
-    var sliceError by remember { mutableStateOf<String?>(null) }
-    var sliceResult by remember { mutableStateOf<OrcaCliSliceResult?>(null) }
-    var uploadStatus by remember { mutableStateOf<String?>(null) }
 
     var profileBrowserType by remember { mutableStateOf<OrcaProfileType?>(null) }
     var profileTargetSlotIdx by remember { mutableIntStateOf(0) }
@@ -179,484 +294,578 @@ fun DesktopSlicerDialog(
     var previewRequest by remember { mutableStateOf<Pair<File, Boolean>?>(null) }
     var confirmUploadAndPrint by remember { mutableStateOf(false) }
 
-    val slotColors = remember(slots) {
-        slots.map { Color((it.colorHex and 0xFFFFFFL) or 0xFF000000L) }
+    val slotColors = remember(workspace.slots) {
+        workspace.slots.map { Color((it.colorHex and 0xFFFFFFL) or 0xFF000000L) }
     }
+    val key = profileKey.ifBlank { profileName.ifBlank { "default" } }
 
-    fun resyncFromPrinter() {
-        val nextSnap = state.toOrcaHardwareSnapshot(profileName)
-        snapshot = nextSnap
-        val nextSlots = OrcaPrinterSync.resolveSlots(nextSnap)
-        slots = nextSlots
-        multiExtruderActive = nextSlots.count { it.enabled } > 1
-        jobSettings = jobSettings.copy(useAceChangeToolMacro = nextSnap.hasChangeToolMacro)
-        resolvedMachine = null
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(0.93f),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Header bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (isCs) "Orca Slicer (Multi-ACE & Profily)" else "Orca Slicer (Multi-ACE & Profiles)",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (cliStatus.available) {
-                                "✅ OrcaSlicer CLI (${cliStatus.version ?: "OK"}): ${cliStatus.binaryPath}"
-                            } else {
-                                if (isCs) "⚠️ OrcaSlicer CLI nenalezen – nainstalujte OrcaSlicer nebo vyberte spustitelný soubor"
-                                else "⚠️ OrcaSlicer CLI not found – install OrcaSlicer or browse to the binary"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (cliStatus.available) Color(0xFF34D399) else MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (isCs) "Orca Slicer (Multi-ACE & Profily)" else "Orca Slicer (Multi-ACE & Profiles)",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (cliStatus.available) {
+                        "✅ OrcaSlicer CLI (${cliStatus.version ?: "OK"}): ${cliStatus.binaryPath}"
+                    } else {
+                        if (isCs) "⚠️ OrcaSlicer CLI nenalezen – nainstalujte OrcaSlicer nebo vyberte spustitelný soubor"
+                        else "⚠️ OrcaSlicer CLI not found – install OrcaSlicer or browse to the binary"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (cliStatus.available) Color(0xFF34D399) else MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = {
+                    val fd = FileDialog(null as Frame?, "OrcaSlicer CLI", FileDialog.LOAD)
+                    fd.isVisible = true
+                    if (fd.directory != null && fd.file != null) {
+                        val chosen = File(fd.directory, fd.file).absolutePath
+                        cliPath = chosen
+                        onUpdateConfig(config.copy(orcaSlicerPath = chosen))
+                        cliStatus = OrcaCliSlicer.inspectStatus(chosen)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = {
-                            val fd = FileDialog(null as Frame?, "OrcaSlicer CLI", FileDialog.LOAD)
-                            fd.isVisible = true
-                            if (fd.directory != null && fd.file != null) {
-                                val chosen = File(fd.directory, fd.file).absolutePath
-                                cliPath = chosen
-                                onUpdateConfig(config.copy(orcaSlicerPath = chosen))
-                                cliStatus = OrcaCliSlicer.inspectStatus(chosen)
+                }) {
+                    Text(if (isCs) "Cesta CLI" else "CLI Binary")
+                }
+                FilledTonalButton(onClick = { workspace.resyncFromPrinter(state, profileName) }) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isCs) "Synchronizovat" else "Sync")
+                }
+                if (onDismissModal != null) {
+                    IconButton(onClick = onDismissModal) {
+                        Icon(Icons.Default.Close, contentDescription = s.close)
+                    }
+                }
+            }
+        }
+
+        // 2-pane PC workspace
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Left column: Presets, Model + Transforms, Hardware Sync, PC Category Settings
+            Column(
+                modifier = Modifier.weight(0.95f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Presets & GitHub Profiles
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isCs) "Presety & GitHub Profily" else "Presets & GitHub Profiles",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "${workspace.presets.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (workspace.presets.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                workspace.presets.forEach { preset ->
+                                    FilterChip(
+                                        selected = workspace.selectedPresetId == preset.id,
+                                        onClick = {
+                                            workspace.selectedPresetId = preset.id
+                                            workspace.presetNameDraft = preset.name
+                                            workspace.jobSettings = preset.settings
+                                            workspace.primarySlotIdx = preset.primarySlotIndex
+                                            workspace.multiExtruderActive = preset.multiExtruderActive
+                                            workspace.uploadStatus = "${s.saved}: ${preset.name}"
+                                        },
+                                        label = { Text(preset.name, maxLines = 1) }
+                                    )
+                                }
                             }
-                        }) {
-                            Text(if (isCs) "Cesta CLI" else "CLI Binary")
                         }
-                        FilledTonalButton(onClick = { resyncFromPrinter() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isCs) "Synchronizovat" else "Sync")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = workspace.presetNameDraft,
+                                onValueChange = { workspace.presetNameDraft = it },
+                                label = { Text(if (isCs) "Název presetu" else "Preset name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = {
+                                val name = workspace.presetNameDraft.trim().ifBlank { "Preset" }
+                                val existing = workspace.presets.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                                val id = existing?.id ?: "preset_${System.currentTimeMillis()}"
+                                val snap = workspace.presetStore.upsertPreset(
+                                    OrcaSlicerPreset(
+                                        id = id,
+                                        name = name,
+                                        printerKey = key,
+                                        settings = workspace.jobSettings.copy(primarySlotIndex = workspace.primarySlotIdx),
+                                        primarySlotIndex = workspace.primarySlotIdx,
+                                        multiExtruderActive = workspace.multiExtruderActive
+                                    )
+                                )
+                                workspace.presets = snap.presets
+                                workspace.selectedPresetId = id
+                                workspace.presetNameDraft = name
+                            }) { Text(if (isCs) "Uložit" else "Save") }
+                            if (workspace.selectedPresetId.isNotBlank()) {
+                                OutlinedIconButton(onClick = {
+                                    val snap = workspace.presetStore.deletePreset(workspace.selectedPresetId)
+                                    workspace.presets = snap.presets
+                                    workspace.selectedPresetId = ""
+                                    workspace.presetNameDraft = ""
+                                }) { Icon(Icons.Default.Delete, contentDescription = s.deleteAction) }
+                            }
                         }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = s.close)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isCs) "Tiskárna (Machine)" else "Machine Profile", fontWeight = FontWeight.Medium)
+                                Text(
+                                    workspace.resolvedMachine?.name
+                                        ?: workspace.jobSettings.machineProfileName.ifBlank { "Klipper Hardware Sync" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(onClick = { profileBrowserType = OrcaProfileType.MACHINE }) {
+                                Text("GitHub")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isCs) "Proces (Process)" else "Process Profile", fontWeight = FontWeight.Medium)
+                                Text(
+                                    workspace.resolvedProcess?.name
+                                        ?: workspace.jobSettings.processProfileName.ifBlank { if (isCs) "Vlastní parametry" else "Custom parameters" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(onClick = { profileBrowserType = OrcaProfileType.PROCESS }) {
+                                Text("GitHub")
+                            }
                         }
                     }
                 }
 
-                // 2-column body
-                Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Left column: 3D Bed Model Preview + Hardware Sync
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isCs) "3D Model & Podložka" else "3D Model & Build Plate",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-
-                                DesktopBedModel3DCanvas(
-                                    mesh = modelMesh,
-                                    snapshot = snapshot,
-                                    scale = scale,
-                                    rotationZDeg = rotationZDeg,
-                                    wipeTowerActive = multiExtruderActive && jobSettings.wipeTowerEnabled,
-                                    wipeTowerWidth = jobSettings.wipeTowerWidth,
-                                    modelColor = slotColors.getOrElse(primarySlotIdx) { Color(0xFF38BDF8) },
-                                    isCs = isCs,
-                                    fileName = modelFile.name
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(onClick = {
-                                        val fd = FileDialog(null as Frame?, if (isCs) "Vybrat 3D model" else "Select 3D model", FileDialog.LOAD)
-                                        fd.isVisible = true
-                                        if (fd.directory != null && fd.file != null) {
-                                            val f = File(fd.directory, fd.file)
-                                            modelFile = f
-                                            sliceResult = null
-                                            sliceError = null
-                                        }
-                                    }) {
-                                        Text(if (isCs) "Vybrat STL / 3MF / OBJ" else "Select STL / 3MF / OBJ")
-                                    }
-                                    OutlinedButton(onClick = {
-                                        modelFile = SimpleStlParser.writeCalibrationCubeStl(workDir, 20f)
-                                        sliceResult = null
-                                        sliceError = null
-                                    }) {
-                                        Text(if (isCs) "Kostka 20 mm" else "Cube 20 mm")
-                                    }
+                // Model & Plate Transforms
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isCs) "3D Model & Transformace" else "3D Model & Transforms",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                workspace.modelFile.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                val fd = FileDialog(null as Frame?, if (isCs) "Vybrat 3D model" else "Select 3D model", FileDialog.LOAD)
+                                fd.isVisible = true
+                                if (fd.directory != null && fd.file != null) {
+                                    workspace.selectModel(File(fd.directory, fd.file))
                                 }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    listOf(0.5f, 1f, 1.5f, 2f).forEach { sc ->
-                                        FilterChip(
-                                            selected = kotlin.math.abs(scale - sc) < 0.01f,
-                                            onClick = { scale = sc },
-                                            label = { Text("${(sc * 100).toInt()}%") }
-                                        )
-                                    }
-                                    OutlinedButton(onClick = { rotationZDeg = (rotationZDeg + 45f) % 360f }) {
-                                        Text("+45° Z (${rotationZDeg.toInt()}°)")
-                                    }
-                                    FilterChip(
-                                        selected = centerOnBed,
-                                        onClick = { centerOnBed = !centerOnBed },
-                                        label = { Text(if (isCs) "Vystředit" else "Center") }
-                                    )
-                                }
-
-                                OutlinedTextField(
-                                    value = outputName,
-                                    onValueChange = { outputName = it },
-                                    label = { Text(if (isCs) "Výstupní název (.gcode)" else "Output filename (.gcode)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                            }) {
+                                Text(if (isCs) "Vybrat STL / 3MF / OBJ" else "Select STL / 3MF / OBJ")
+                            }
+                            OutlinedButton(onClick = {
+                                workspace.selectModel(SimpleStlParser.writeCalibrationCubeStl(workspace.workDir, 20f))
+                            }) {
+                                Text(if (isCs) "Kostka 20 mm" else "Cube 20 mm")
                             }
                         }
 
-                        // Hardware Sync & Multi-ACE / Toolhead Slots
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Hardware & Multi-ACE / Toolheads", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    AssistChip(onClick = {}, label = { Text(snapshot.feedMode.name) })
-                                }
-                                Text(
-                                    String.format(
-                                        Locale.US,
-                                        "%s: %.0f × %.0f × %.0f mm • Nozzle %.2f mm",
-                                        if (isCs) "Podložka" else "Bed",
-                                        snapshot.bedWidth,
-                                        snapshot.bedDepth,
-                                        snapshot.maxPrintHeight,
-                                        snapshot.nozzleDiameter
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(0.5f, 1f, 1.5f, 2f).forEach { sc ->
+                                FilterChip(
+                                    selected = abs(workspace.scale - sc) < 0.01f,
+                                    onClick = { workspace.scale = sc },
+                                    label = { Text("${(sc * 100).toInt()}%") }
                                 )
+                            }
+                            OutlinedButton(onClick = { workspace.rotationZDeg = (workspace.rotationZDeg + 45f) % 360f }) {
+                                Text("+45° Z (${workspace.rotationZDeg.toInt()}°)")
+                            }
+                            FilterChip(
+                                selected = workspace.mirrorX,
+                                onClick = { workspace.mirrorX = !workspace.mirrorX },
+                                label = { Text(if (isCs) "Zrcadlit X" else "Mirror X") }
+                            )
+                            FilterChip(
+                                selected = workspace.centerOnBed,
+                                onClick = { workspace.centerOnBed = !workspace.centerOnBed },
+                                label = { Text(if (isCs) "Vystředit" else "Center") }
+                            )
+                        }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = multiExtruderActive,
-                                        onClick = { multiExtruderActive = !multiExtruderActive },
-                                        label = { Text("Multi-filament") }
-                                    )
-                                    FilterChip(
-                                        selected = jobSettings.useAceChangeToolMacro,
-                                        onClick = {
-                                            jobSettings = jobSettings.copy(useAceChangeToolMacro = !jobSettings.useAceChangeToolMacro)
-                                        },
-                                        label = { Text("ACE_CHANGE_TOOL") }
-                                    )
-                                }
+                        var scaleStr by remember(workspace.scale) { mutableStateOf(workspace.scale.toString()) }
+                        var rotStr by remember(workspace.rotationZDeg) { mutableStateOf(workspace.rotationZDeg.toInt().toString()) }
+                        var copiesStr by remember(workspace.copies) { mutableStateOf(workspace.copies.toString()) }
+                        var offXStr by remember(workspace.offsetX) { mutableStateOf(workspace.offsetX.toString()) }
+                        var offYStr by remember(workspace.offsetY) { mutableStateOf(workspace.offsetY.toString()) }
 
-                                slots.forEachIndexed { idx, slot ->
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Checkbox(
-                                                checked = slot.enabled,
-                                                onCheckedChange = { en ->
-                                                    slots = slots.mapIndexed { i, x -> if (i == idx) x.copy(enabled = en) else x }
-                                                }
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(26.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color((slot.colorHex and 0xFFFFFFL) or 0xFF000000L))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                                                    .clickable {
-                                                        val curColor = Color((slot.colorHex and 0xFFFFFFL) or 0xFF000000L)
-                                                        val curPos = DesktopSlicerPalette.indexOfFirst { it == curColor }
-                                                        val nextColor = DesktopSlicerPalette[(curPos + 1) % DesktopSlicerPalette.size]
-                                                        val argb = 0xFF000000L or
-                                                            ((nextColor.red * 255).toLong() shl 16) or
-                                                            ((nextColor.green * 255).toLong() shl 8) or
-                                                            (nextColor.blue * 255).toLong()
-                                                        slots = slots.mapIndexed { i, x -> if (i == idx) x.copy(colorHex = argb) else x }
-                                                    }
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(slot.sourceLabel, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                                                Text(
-                                                    "${slot.material} • ${slot.nozzleTemp}°C / ${slot.bedTemp}°C • PA ${slot.pressureAdvance}" +
-                                                        if (slot.profileName.isNotBlank()) " • ${slot.profileName}" else "",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            FilterChip(
-                                                selected = primarySlotIdx == slot.slotIndex,
-                                                onClick = { primarySlotIdx = slot.slotIndex },
-                                                label = { Text("Primary") }
-                                            )
-                                            OutlinedButton(
-                                                onClick = {
-                                                    profileTargetSlotIdx = idx
-                                                    profileBrowserType = OrcaProfileType.FILAMENT
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                            ) { Text("GitHub") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = scaleStr,
+                                onValueChange = {
+                                    scaleStr = it
+                                    it.replace(",", ".").toFloatOrNull()?.let { v -> workspace.scale = v.coerceIn(0.05f, 5f) }
+                                },
+                                label = { Text(if (isCs) "Měřítko" else "Scale") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = rotStr,
+                                onValueChange = {
+                                    rotStr = it
+                                    it.replace(",", ".").toFloatOrNull()?.let { v -> workspace.rotationZDeg = v }
+                                },
+                                label = { Text("Z (°)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = copiesStr,
+                                onValueChange = {
+                                    copiesStr = it.filter { c -> c.isDigit() }
+                                    copiesStr.toIntOrNull()?.let { v -> workspace.copies = v.coerceIn(1, 25) }
+                                },
+                                label = { Text(if (isCs) "Kopie" else "Copies") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.9f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = offXStr,
+                                onValueChange = {
+                                    offXStr = it
+                                    it.replace(",", ".").toFloatOrNull()?.let { v -> workspace.offsetX = v }
+                                },
+                                label = { Text("X (mm)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.8f)
+                            )
+                            OutlinedTextField(
+                                value = offYStr,
+                                onValueChange = {
+                                    offYStr = it
+                                    it.replace(",", ".").toFloatOrNull()?.let { v -> workspace.offsetY = v }
+                                },
+                                label = { Text("Y (mm)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.8f)
+                            )
+                            OutlinedTextField(
+                                value = workspace.outputName,
+                                onValueChange = { workspace.outputName = it },
+                                label = { Text("G-code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.4f)
+                            )
+                        }
+                    }
+                }
+
+                // Hardware Sync & Multi-ACE / Toolhead Slots
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Hardware & Multi-ACE / Toolheads", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            AssistChip(onClick = {}, label = { Text(workspace.snapshot.feedMode.name) })
+                        }
+                        Text(
+                            String.format(
+                                Locale.US,
+                                "%s: %.0f × %.0f × %.0f mm • Nozzle %.2f mm",
+                                if (isCs) "Podložka" else "Bed",
+                                workspace.snapshot.bedWidth,
+                                workspace.snapshot.bedDepth,
+                                workspace.snapshot.maxPrintHeight,
+                                workspace.snapshot.nozzleDiameter
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = workspace.multiExtruderActive,
+                                onClick = { workspace.multiExtruderActive = !workspace.multiExtruderActive },
+                                label = { Text("Multi-filament") }
+                            )
+                            FilterChip(
+                                selected = workspace.jobSettings.useAceChangeToolMacro,
+                                onClick = {
+                                    workspace.jobSettings = workspace.jobSettings.copy(
+                                        useAceChangeToolMacro = !workspace.jobSettings.useAceChangeToolMacro
+                                    )
+                                },
+                                label = { Text("ACE_CHANGE_TOOL") }
+                            )
+                        }
+
+                        workspace.slots.forEachIndexed { idx, slot ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = slot.enabled,
+                                        onCheckedChange = { en ->
+                                            workspace.slots = workspace.slots.mapIndexed { i, x -> if (i == idx) x.copy(enabled = en) else x }
                                         }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color((slot.colorHex and 0xFFFFFFL) or 0xFF000000L))
+                                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                                            .clickable {
+                                                val curColor = Color((slot.colorHex and 0xFFFFFFL) or 0xFF000000L)
+                                                val curPos = DesktopSlicerPalette.indexOfFirst { it == curColor }
+                                                val nextColor = DesktopSlicerPalette[(curPos + 1) % DesktopSlicerPalette.size]
+                                                val argb = 0xFF000000L or
+                                                    ((nextColor.red * 255).toLong() shl 16) or
+                                                    ((nextColor.green * 255).toLong() shl 8) or
+                                                    (nextColor.blue * 255).toLong()
+                                                workspace.slots = workspace.slots.mapIndexed { i, x -> if (i == idx) x.copy(colorHex = argb) else x }
+                                            }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(slot.sourceLabel, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            "${slot.material} • ${slot.nozzleTemp}°C / ${slot.bedTemp}°C • PA ${slot.pressureAdvance}" +
+                                                if (slot.profileName.isNotBlank()) " • ${slot.profileName}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
+                                    FilterChip(
+                                        selected = workspace.primarySlotIdx == slot.slotIndex,
+                                        onClick = { workspace.primarySlotIdx = slot.slotIndex },
+                                        label = { Text("Primary") }
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            profileTargetSlotIdx = idx
+                                            profileBrowserType = OrcaProfileType.FILAMENT
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) { Text("GitHub") }
                                 }
                             }
                         }
                     }
+                }
 
-                    // Right column: Profiles + Print Settings + Slice Action & Result
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isCs) "OrcaSlicer GitHub Profily" else "OrcaSlicer GitHub Profiles",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                // PC-style Parameter Category Tabs
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val categories = listOf(
+                                DesktopSlicerCategory.QUALITY to (if (isCs) "Kvalita" else "Quality"),
+                                DesktopSlicerCategory.STRENGTH to (if (isCs) "Síla" else "Strength"),
+                                DesktopSlicerCategory.SPEED to (if (isCs) "Rychlost" else "Speed"),
+                                DesktopSlicerCategory.SUPPORT to (if (isCs) "Podpory" else "Support"),
+                                DesktopSlicerCategory.MULTI to (if (isCs) "Multimateriál" else "Multimaterial"),
+                                DesktopSlicerCategory.GCODE to "G-code"
+                            )
+                            categories.forEach { (cat, label) ->
+                                FilterChip(
+                                    selected = workspace.activeCategory == cat,
+                                    onClick = { workspace.activeCategory = cat },
+                                    label = { Text(label) }
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(if (isCs) "Tiskárna (Machine)" else "Machine Profile", fontWeight = FontWeight.Medium)
-                                        Text(
-                                            resolvedMachine?.name ?: if (isCs) "Klipper Hardware Sync" else "Klipper Hardware Sync",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    FilledTonalButton(onClick = { profileBrowserType = OrcaProfileType.MACHINE }) {
-                                        Text(if (isCs) "Procházet" else "Browse")
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(if (isCs) "Proces (Process)" else "Process Profile", fontWeight = FontWeight.Medium)
-                                        Text(
-                                            resolvedProcess?.name ?: if (isCs) "Vlastní parametry níže" else "Custom settings below",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    FilledTonalButton(onClick = { profileBrowserType = OrcaProfileType.PROCESS }) {
-                                        Text(if (isCs) "Procházet" else "Browse")
-                                    }
-                                }
                             }
                         }
 
-                        // Print parameters
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isCs) "Parametry tisku" else "Print Settings",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                        DesktopSlicerCategoryEditor(
+                            category = workspace.activeCategory,
+                            settings = workspace.jobSettings,
+                            activeSlotsCount = workspace.slots.count { it.enabled },
+                            isCs = isCs,
+                            onChange = { workspace.jobSettings = it }
+                        )
+                    }
+                }
+            }
+
+            // Right column: Large Interactive Viewport (3D Model <-> Embedded 2D/3D G-code) + Slice & Results
+            Column(
+                modifier = Modifier.weight(1.05f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = workspace.viewportMode == 0,
+                                    onClick = { workspace.viewportMode = 0 },
+                                    label = { Text(if (isCs) "3D Podložka" else "3D Build Plate") }
                                 )
-                                var layerStr by remember(jobSettings.layerHeight) { mutableStateOf(jobSettings.layerHeight.toString()) }
-                                var infillStr by remember(jobSettings.fillDensity) { mutableStateOf(((jobSettings.fillDensity * 100f).toInt()).toString()) }
-                                var wallsStr by remember(jobSettings.perimeters) { mutableStateOf(jobSettings.perimeters.toString()) }
-                                var speedStr by remember(jobSettings.printSpeed) { mutableStateOf(jobSettings.printSpeed.toInt().toString()) }
-                                var retractStr by remember(jobSettings.retractLength) { mutableStateOf(jobSettings.retractLength.toString()) }
-                                var brimStr by remember(jobSettings.brimWidth) { mutableStateOf(jobSettings.brimWidth.toString()) }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = layerStr,
-                                        onValueChange = {
-                                            layerStr = it
-                                            it.replace(",", ".").toFloatOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(layerHeight = v.coerceIn(0.06f, 0.4f))
-                                            }
-                                        },
-                                        label = { Text(if (isCs) "Vrstva (mm)" else "Layer (mm)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = infillStr,
-                                        onValueChange = {
-                                            infillStr = it.filter { c -> c.isDigit() }
-                                            infillStr.toIntOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(fillDensity = (v.coerceIn(0, 100) / 100f))
-                                            }
-                                        },
-                                        label = { Text(if (isCs) "Výplň (%)" else "Infill (%)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = wallsStr,
-                                        onValueChange = {
-                                            wallsStr = it.filter { c -> c.isDigit() }
-                                            wallsStr.toIntOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(perimeters = v.coerceIn(1, 12))
-                                            }
-                                        },
-                                        label = { Text(if (isCs) "Stěny" else "Walls") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = speedStr,
-                                        onValueChange = {
-                                            speedStr = it.filter { c -> c.isDigit() }
-                                            speedStr.toFloatOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(printSpeed = v.coerceIn(20f, 500f))
-                                            }
-                                        },
-                                        label = { Text(if (isCs) "Rychlost (mm/s)" else "Speed (mm/s)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = retractStr,
-                                        onValueChange = {
-                                            retractStr = it
-                                            it.replace(",", ".").toFloatOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(retractLength = v.coerceIn(0f, 10f))
-                                            }
-                                        },
-                                        label = { Text(if (isCs) "Retrakce (mm)" else "Retract (mm)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = brimStr,
-                                        onValueChange = {
-                                            brimStr = it
-                                            it.replace(",", ".").toFloatOrNull()?.let { v ->
-                                                jobSettings = jobSettings.copy(brimWidth = v.coerceIn(0f, 30f))
-                                            }
-                                        },
-                                        label = { Text("Brim (mm)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    FilterChip(
-                                        selected = !jobSettings.supportEnabled,
-                                        onClick = { jobSettings = jobSettings.copy(supportEnabled = false) },
-                                        label = { Text(if (isCs) "Bez podpor" else "No supports") }
-                                    )
-                                    FilterChip(
-                                        selected = jobSettings.supportEnabled && jobSettings.supportType == "normal",
-                                        onClick = { jobSettings = jobSettings.copy(supportEnabled = true, supportType = "normal") },
-                                        label = { Text(if (isCs) "Podpory Normal" else "Supports Normal") }
-                                    )
-                                    FilterChip(
-                                        selected = jobSettings.supportEnabled && jobSettings.supportType == "tree",
-                                        onClick = { jobSettings = jobSettings.copy(supportEnabled = true, supportType = "tree") },
-                                        label = { Text(if (isCs) "Podpory Tree" else "Supports Tree") }
-                                    )
-                                    FilterChip(
-                                        selected = jobSettings.wipeTowerEnabled,
-                                        onClick = { jobSettings = jobSettings.copy(wipeTowerEnabled = !jobSettings.wipeTowerEnabled) },
-                                        label = { Text(if (isCs) "Čisticí věž" else "Wipe Tower") }
-                                    )
-                                }
+                                FilterChip(
+                                    selected = workspace.viewportMode == 1,
+                                    enabled = workspace.sliceResult?.gcodeFile?.exists() == true,
+                                    onClick = { workspace.viewportMode = 1 },
+                                    label = { Text(if (isCs) "Náhled dráhy (2D/3D)" else "Toolpath Preview (2D/3D)") }
+                                )
                             }
                         }
 
-                        // Slice button
+                        val gFile = workspace.sliceResult?.gcodeFile
+                        if (workspace.viewportMode == 1 && gFile != null && gFile.exists()) {
+                            DesktopGcodeToolpathViewport(
+                                filename = workspace.outputName.ifBlank { gFile.name },
+                                moonraker = moonraker,
+                                state = state,
+                                localGcodeFile = gFile,
+                                initial3D = true,
+                                customToolColors = slotColors,
+                                canvasHeight = 430.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            DesktopBedModel3DCanvas(
+                                mesh = workspace.modelMesh,
+                                snapshot = workspace.snapshot,
+                                scale = workspace.scale,
+                                rotationZDeg = workspace.rotationZDeg,
+                                mirrorX = workspace.mirrorX,
+                                offsetX = workspace.offsetX,
+                                offsetY = workspace.offsetY,
+                                copies = workspace.copies,
+                                wipeTowerActive = workspace.multiExtruderActive && workspace.jobSettings.wipeTowerEnabled,
+                                wipeTowerWidth = workspace.jobSettings.wipeTowerWidth,
+                                modelColor = slotColors.getOrElse(workspace.primarySlotIdx) { Color(0xFF38BDF8) },
+                                isCs = isCs,
+                                fileName = workspace.modelFile.name,
+                                canvasHeight = 430.dp
+                            )
+                        }
+
                         Button(
                             onClick = {
                                 val bin = OrcaCliSlicer.detectOrcaSlicerBinary(cliPath)
                                 if (bin == null) {
-                                    sliceError = if (isCs) "OrcaSlicer CLI binárka nebyla nalezena." else "OrcaSlicer CLI binary not found."
+                                    workspace.sliceError = if (isCs) "OrcaSlicer CLI binárka nebyla nalezena." else "OrcaSlicer CLI binary not found."
                                     return@Button
                                 }
-                                isSlicing = true
-                                sliceError = null
-                                uploadStatus = null
-                                val jobDir = File(workDir, "job_${System.currentTimeMillis()}").apply { mkdirs() }
+                                val finalSettings = workspace.jobSettings.copy(primarySlotIndex = workspace.primarySlotIdx)
+                                workspace.presetStore.saveLastForPrinter(key, finalSettings)
+                                workspace.isSlicing = true
+                                workspace.sliceError = null
+                                workspace.uploadStatus = null
+                                val jobDir = File(workspace.workDir, "job_${System.currentTimeMillis()}").apply { mkdirs() }
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) {
                                         OrcaCliSlicer.sliceModel(
                                             binary = bin,
                                             request = OrcaCliSliceRequest(
-                                                modelFile = modelFile,
+                                                modelFile = workspace.modelFile,
                                                 outputDir = jobDir,
-                                                snapshot = snapshot,
-                                                slots = slots,
-                                                settings = jobSettings.copy(primarySlotIndex = primarySlotIdx),
-                                                multiExtruderActive = multiExtruderActive,
-                                                scale = scale,
-                                                rotationZDeg = rotationZDeg,
-                                                centerOnBed = centerOnBed,
-                                                resolvedMachine = resolvedMachine,
-                                                resolvedProcess = resolvedProcess,
-                                                resolvedFilaments = resolvedFilaments.toMap()
+                                                snapshot = workspace.snapshot,
+                                                slots = workspace.slots,
+                                                settings = finalSettings,
+                                                multiExtruderActive = workspace.multiExtruderActive,
+                                                scale = workspace.scale,
+                                                rotationZDeg = workspace.rotationZDeg,
+                                                mirrorX = workspace.mirrorX,
+                                                offsetX = workspace.offsetX,
+                                                offsetY = workspace.offsetY,
+                                                copies = workspace.copies,
+                                                centerOnBed = workspace.centerOnBed,
+                                                resolvedMachine = workspace.resolvedMachine,
+                                                resolvedProcess = workspace.resolvedProcess,
+                                                resolvedFilaments = workspace.resolvedFilaments.toMap()
                                             )
                                         )
                                     }
-                                    isSlicing = false
+                                    workspace.isSlicing = false
                                     if (res.success && res.gcodeFile != null) {
-                                        sliceResult = res
+                                        workspace.sliceResult = res
+                                        workspace.viewportMode = 1
                                     } else {
-                                        sliceError = res.error ?: "OrcaSlicer CLI failed"
+                                        workspace.sliceError = res.error ?: "OrcaSlicer CLI failed"
                                     }
                                 }
                             },
-                            enabled = cliStatus.available && !isSlicing,
+                            enabled = cliStatus.available && !workspace.isSlicing,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                if (isSlicing) {
+                                if (workspace.isSlicing) {
                                     if (isCs) "Slicuji v OrcaSlicer CLI..." else "Slicing with OrcaSlicer CLI..."
                                 } else {
                                     if (isCs) "Slicovat (Orca CLI)" else "Slice (Orca CLI)"
@@ -664,85 +873,85 @@ fun DesktopSlicerDialog(
                             )
                         }
 
-                        if (isSlicing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        sliceError?.let {
+                        if (workspace.isSlicing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        workspace.sliceError?.let {
                             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
 
-                        // Slice result
-                        sliceResult?.let { res ->
-                            val gcodeFile = res.gcodeFile
-                            if (gcodeFile != null && gcodeFile.exists()) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0x2234D399))
+                // Slice Result Card
+                workspace.sliceResult?.let { res ->
+                    val gcodeFile = res.gcodeFile
+                    if (gcodeFile != null && gcodeFile.exists()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color(0x2234D399))
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (isCs) "✅ Výsledek slicování" else "✅ Slice Result",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF34D399)
+                                )
+                                Text(
+                                    String.format(
+                                        Locale.US,
+                                        "%s: %d • %s • %.1f g (%.2f m) • %s",
+                                        if (isCs) "Vrstev" else "Layers",
+                                        res.totalLayers,
+                                        res.estimatedTimeText.ifBlank { "—" },
+                                        res.filamentGrams,
+                                        res.filamentMm / 1000.0,
+                                        formatSlicerBytes(res.gcodeSizeBytes)
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            if (isCs) "✅ Výsledek slicování" else "✅ Slice Result",
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF34D399)
-                                        )
-                                        Text(
-                                            String.format(
-                                                Locale.US,
-                                                "%s: %d • %s • %.1f g (%.2f m) • %s",
-                                                if (isCs) "Vrstev" else "Layers",
-                                                res.totalLayers,
-                                                res.estimatedTimeText.ifBlank { "—" },
-                                                res.filamentGrams,
-                                                res.filamentMm / 1000.0,
-                                                formatSlicerBytes(res.gcodeSizeBytes)
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            FilledTonalButton(onClick = { previewRequest = gcodeFile to true }) {
-                                                Text(if (isCs) "3D Náhled" else "3D Preview")
-                                            }
-                                            OutlinedButton(onClick = { previewRequest = gcodeFile to false }) {
-                                                Text(if (isCs) "2D Náhled" else "2D Preview")
-                                            }
-                                            OutlinedButton(onClick = { showGcodeHeaderDialog = true }) {
-                                                Text(if (isCs) "Hlavička" else "Header")
-                                            }
-                                            OutlinedButton(onClick = {
-                                                val fd = FileDialog(null as Frame?, s.save, FileDialog.SAVE)
-                                                fd.file = outputName.ifBlank { gcodeFile.name }
-                                                fd.isVisible = true
-                                                if (fd.directory != null && fd.file != null) {
-                                                    runCatching {
-                                                        gcodeFile.copyTo(File(fd.directory, fd.file), overwrite = true)
-                                                        uploadStatus = "${s.saved}: ${fd.file}"
-                                                    }.onFailure { uploadStatus = "${s.errorPrefix}: ${it.message}" }
-                                                }
-                                            }) {
-                                                Text(s.save)
-                                            }
-                                            Button(onClick = {
-                                                val bytes = gcodeFile.readBytes()
-                                                val targetName = outputName.trim().ifBlank { gcodeFile.name }
-                                                uploadStatus = "${s.uploading} $targetName..."
-                                                moonraker.uploadFileBytes("gcodes", targetName, bytes, startPrint = false) { ok, err ->
-                                                    uploadStatus = if (ok) "${s.saved}: $targetName" else "${s.errorPrefix}: $err"
-                                                }
-                                            }) {
-                                                Text(if (isCs) "Nahrát do tiskárny" else "Upload")
-                                            }
-                                            Button(
-                                                onClick = { confirmUploadAndPrint = true },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
-                                            ) {
-                                                Text(if (isCs) "Nahrát a Tisknout" else "Upload & Print")
-                                            }
-                                        }
-                                        uploadStatus?.let {
-                                            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                        }
+                                    FilledTonalButton(onClick = { previewRequest = gcodeFile to true }) {
+                                        Text(if (isCs) "3D Okno" else "3D Window")
                                     }
+                                    OutlinedButton(onClick = { previewRequest = gcodeFile to false }) {
+                                        Text(if (isCs) "2D Okno" else "2D Window")
+                                    }
+                                    OutlinedButton(onClick = { showGcodeHeaderDialog = true }) {
+                                        Text(if (isCs) "Hlavička" else "Header")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        val fd = FileDialog(null as Frame?, s.save, FileDialog.SAVE)
+                                        fd.file = workspace.outputName.ifBlank { gcodeFile.name }
+                                        fd.isVisible = true
+                                        if (fd.directory != null && fd.file != null) {
+                                            runCatching {
+                                                gcodeFile.copyTo(File(fd.directory, fd.file), overwrite = true)
+                                                workspace.uploadStatus = "${s.saved}: ${fd.file}"
+                                            }.onFailure { workspace.uploadStatus = "${s.errorPrefix}: ${it.message}" }
+                                        }
+                                    }) {
+                                        Text(s.save)
+                                    }
+                                    Button(onClick = {
+                                        val bytes = gcodeFile.readBytes()
+                                        val targetName = workspace.outputName.trim().ifBlank { gcodeFile.name }
+                                        workspace.uploadStatus = "${s.uploading} $targetName..."
+                                        moonraker.uploadFileBytes("gcodes", targetName, bytes, startPrint = false) { ok, err ->
+                                            workspace.uploadStatus = if (ok) "${s.saved}: $targetName" else "${s.errorPrefix}: $err"
+                                        }
+                                    }) {
+                                        Text(if (isCs) "Nahrát do tiskárny" else "Upload")
+                                    }
+                                    Button(
+                                        onClick = { confirmUploadAndPrint = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                                    ) {
+                                        Text(if (isCs) "Nahrát a Tisknout" else "Upload & Print")
+                                    }
+                                }
+                                workspace.uploadStatus?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -754,7 +963,7 @@ fun DesktopSlicerDialog(
 
     previewRequest?.let { (file, init3D) ->
         DesktopGcodeToolpathPreviewDialog(
-            filename = outputName.ifBlank { file.name },
+            filename = workspace.outputName.ifBlank { file.name },
             moonraker = moonraker,
             state = state,
             localGcodeFile = file,
@@ -765,7 +974,7 @@ fun DesktopSlicerDialog(
     }
 
     if (showGcodeHeaderDialog) {
-        val gFile = sliceResult?.gcodeFile
+        val gFile = workspace.sliceResult?.gcodeFile
         val headText = remember(gFile) {
             if (gFile != null && gFile.exists()) {
                 gFile.bufferedReader(Charsets.UTF_8).useLines { it.take(100).joinToString("\n") }
@@ -773,7 +982,7 @@ fun DesktopSlicerDialog(
         }
         AlertDialog(
             onDismissRequest = { showGcodeHeaderDialog = false },
-            title = { Text(outputName.ifBlank { "G-code" }) },
+            title = { Text(workspace.outputName.ifBlank { "G-code" }) },
             text = {
                 Box(
                     modifier = Modifier.widthIn(min = 500.dp, max = 760.dp).heightIn(max = 420.dp)
@@ -782,7 +991,7 @@ fun DesktopSlicerDialog(
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        headText + "\n\n--- CLI Log ---\n" + (sliceResult?.logs.orEmpty()),
+                        headText + "\n\n--- CLI Log ---\n" + (workspace.sliceResult?.logs.orEmpty()),
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFCBD5E1)
@@ -796,8 +1005,8 @@ fun DesktopSlicerDialog(
     }
 
     if (confirmUploadAndPrint) {
-        val gFile = sliceResult?.gcodeFile
-        val targetName = outputName.trim().ifBlank { gFile?.name ?: "model.gcode" }
+        val gFile = workspace.sliceResult?.gcodeFile
+        val targetName = workspace.outputName.trim().ifBlank { gFile?.name ?: "model.gcode" }
         AlertDialog(
             onDismissRequest = { confirmUploadAndPrint = false },
             title = { Text(s.startPrintTitle) },
@@ -810,9 +1019,8 @@ fun DesktopSlicerDialog(
                         moonraker.uploadFileBytes("gcodes", targetName, bytes, startPrint = true) { ok, err ->
                             if (ok) {
                                 onPrintStarted()
-                                onDismiss()
                             } else {
-                                uploadStatus = "${s.errorPrefix}: $err"
+                                workspace.uploadStatus = "${s.errorPrefix}: $err"
                             }
                         }
                     }
@@ -826,32 +1034,451 @@ fun DesktopSlicerDialog(
 
     profileBrowserType?.let { pType ->
         DesktopOrcaProfileBrowserDialog(
-            repo = repo,
+            repo = workspace.repo,
             type = pType,
             isCs = isCs,
             onDismiss = { profileBrowserType = null },
             onProfileResolved = { resolved ->
                 when (pType) {
                     OrcaProfileType.MACHINE -> {
-                        val (nextSnap, nextSet) = OrcaPrinterSync.applyMachineProfile(snapshot, jobSettings, resolved)
-                        snapshot = nextSnap
-                        jobSettings = nextSet
-                        resolvedMachine = resolved
+                        val (nextSnap, nextSet) = OrcaPrinterSync.applyMachineProfile(workspace.snapshot, workspace.jobSettings, resolved)
+                        workspace.snapshot = nextSnap
+                        workspace.jobSettings = nextSet
+                        workspace.resolvedMachine = resolved
                     }
                     OrcaProfileType.PROCESS -> {
-                        jobSettings = OrcaPrinterSync.applyProcessProfile(jobSettings, resolved)
-                        resolvedProcess = resolved
+                        workspace.jobSettings = OrcaPrinterSync.applyProcessProfile(workspace.jobSettings, resolved)
+                        workspace.resolvedProcess = resolved
                     }
                     OrcaProfileType.FILAMENT -> {
-                        val idx = profileTargetSlotIdx.coerceIn(0, slots.lastIndex)
-                        val updatedSlot = OrcaPrinterSync.applyFilamentProfile(slots[idx], resolved)
-                        slots = slots.mapIndexed { i, x -> if (i == idx) updatedSlot else x }
-                        resolvedFilaments[updatedSlot.slotIndex] = resolved
+                        val idx = profileTargetSlotIdx.coerceIn(0, workspace.slots.lastIndex)
+                        val updatedSlot = OrcaPrinterSync.applyFilamentProfile(workspace.slots[idx], resolved)
+                        workspace.slots = workspace.slots.mapIndexed { i, x -> if (i == idx) updatedSlot else x }
+                        workspace.resolvedFilaments[updatedSlot.slotIndex] = resolved
                     }
                 }
                 profileBrowserType = null
             }
         )
+    }
+}
+
+@Composable
+private fun DesktopSlicerCategoryEditor(
+    category: DesktopSlicerCategory,
+    settings: OrcaJobSettings,
+    activeSlotsCount: Int,
+    isCs: Boolean,
+    onChange: (OrcaJobSettings) -> Unit
+) {
+    when (category) {
+        DesktopSlicerCategory.QUALITY -> {
+            var layerStr by remember(settings.layerHeight) { mutableStateOf(settings.layerHeight.toString()) }
+            var firstStr by remember(settings.firstLayerHeight) { mutableStateOf(settings.firstLayerHeight.toString()) }
+            var lineWStr by remember(settings.lineWidth) { mutableStateOf(settings.lineWidth.toString()) }
+            var outerWStr by remember(settings.outerWallLineWidth) { mutableStateOf(settings.outerWallLineWidth.toString()) }
+            var elephantStr by remember(settings.elephantFootComp) { mutableStateOf(settings.elephantFootComp.toString()) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = layerStr,
+                    onValueChange = {
+                        layerStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(layerHeight = v.coerceIn(0.06f, 0.4f))) }
+                    },
+                    label = { Text(if (isCs) "Vrstva (mm)" else "Layer (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = firstStr,
+                    onValueChange = {
+                        firstStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(firstLayerHeight = v.coerceIn(0.1f, 0.45f))) }
+                    },
+                    label = { Text(if (isCs) "1. vrstva (mm)" else "First layer (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = lineWStr,
+                    onValueChange = {
+                        lineWStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(lineWidth = v.coerceIn(0.2f, 1.2f))) }
+                    },
+                    label = { Text(if (isCs) "Šířka čáry (mm)" else "Line width (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = outerWStr,
+                    onValueChange = {
+                        outerWStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(outerWallLineWidth = v.coerceIn(0.2f, 1.2f))) }
+                    },
+                    label = { Text(if (isCs) "Vnější stěna (mm)" else "Outer wall (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = elephantStr,
+                    onValueChange = {
+                        elephantStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(elephantFootComp = v.coerceIn(0f, 1f))) }
+                    },
+                    label = { Text(if (isCs) "Sloní noha (mm)" else "Elephant foot") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("classic" to "Classic", "arachne" to "Arachne").forEach { (wg, lbl) ->
+                    FilterChip(
+                        selected = settings.wallGenerator == wg,
+                        onClick = { onChange(settings.copy(wallGenerator = wg)) },
+                        label = { Text(lbl) }
+                    )
+                }
+                VerticalDivider(modifier = Modifier.height(26.dp))
+                listOf("aligned", "nearest", "back", "random").forEach { sm ->
+                    FilterChip(
+                        selected = settings.seamPosition == sm,
+                        onClick = { onChange(settings.copy(seamPosition = sm)) },
+                        label = { Text("Seam: $sm") }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "no ironing" to (if (isCs) "Bez žehlení" else "No ironing"),
+                    "top" to (if (isCs) "Žehlit horní" else "Iron top"),
+                    "topmost" to (if (isCs) "Žehlit nejvyšší" else "Iron topmost"),
+                    "all" to (if (isCs) "Žehlit vše" else "Iron all")
+                ).forEach { (ir, lbl) ->
+                    FilterChip(
+                        selected = settings.ironingType == ir,
+                        onClick = { onChange(settings.copy(ironingType = ir)) },
+                        label = { Text(lbl) }
+                    )
+                }
+            }
+        }
+        DesktopSlicerCategory.STRENGTH -> {
+            var wallsStr by remember(settings.perimeters) { mutableStateOf(settings.perimeters.toString()) }
+            var topStr by remember(settings.topSolidLayers) { mutableStateOf(settings.topSolidLayers.toString()) }
+            var botStr by remember(settings.bottomSolidLayers) { mutableStateOf(settings.bottomSolidLayers.toString()) }
+            var infillStr by remember(settings.fillDensity) { mutableStateOf((settings.fillDensity * 100f).toInt().toString()) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = wallsStr,
+                    onValueChange = {
+                        wallsStr = it.filter { c -> c.isDigit() }
+                        wallsStr.toIntOrNull()?.let { v -> onChange(settings.copy(perimeters = v.coerceIn(1, 12))) }
+                    },
+                    label = { Text(if (isCs) "Stěny" else "Walls") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = topStr,
+                    onValueChange = {
+                        topStr = it.filter { c -> c.isDigit() }
+                        topStr.toIntOrNull()?.let { v -> onChange(settings.copy(topSolidLayers = v.coerceIn(0, 20))) }
+                    },
+                    label = { Text(if (isCs) "Horní vrstvy" else "Top layers") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = botStr,
+                    onValueChange = {
+                        botStr = it.filter { c -> c.isDigit() }
+                        botStr.toIntOrNull()?.let { v -> onChange(settings.copy(bottomSolidLayers = v.coerceIn(0, 20))) }
+                    },
+                    label = { Text(if (isCs) "Spodní vrstvy" else "Bottom layers") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = infillStr,
+                    onValueChange = {
+                        infillStr = it.filter { c -> c.isDigit() }
+                        infillStr.toIntOrNull()?.let { v -> onChange(settings.copy(fillDensity = (v.coerceIn(0, 100) / 100f))) }
+                    },
+                    label = { Text(if (isCs) "Výplň (%)" else "Infill (%)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("gyroid", "grid", "rectilinear", "cubic", "triangles", "honeycomb").forEach { pat ->
+                    FilterChip(
+                        selected = settings.fillPattern == pat,
+                        onClick = { onChange(settings.copy(fillPattern = pat)) },
+                        label = { Text(pat) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = settings.wallSequence == "inner wall/outer wall",
+                    onClick = { onChange(settings.copy(wallSequence = "inner wall/outer wall")) },
+                    label = { Text(if (isCs) "Stěny: Vnitřní → Vnější" else "Inner → Outer") }
+                )
+                FilterChip(
+                    selected = settings.wallSequence == "outer wall/inner wall",
+                    onClick = { onChange(settings.copy(wallSequence = "outer wall/inner wall")) },
+                    label = { Text(if (isCs) "Stěny: Vnější → Vnitřní" else "Outer → Inner") }
+                )
+            }
+        }
+        DesktopSlicerCategory.SPEED -> {
+            var speedStr by remember(settings.printSpeed) { mutableStateOf(settings.printSpeed.toInt().toString()) }
+            var outerRatioStr by remember(settings.outerWallSpeedRatio) { mutableStateOf((settings.outerWallSpeedRatio * 100f).toInt().toString()) }
+            var travelStr by remember(settings.travelSpeed) { mutableStateOf(settings.travelSpeed.toInt().toString()) }
+            var firstSpStr by remember(settings.firstLayerSpeed) { mutableStateOf(settings.firstLayerSpeed.toInt().toString()) }
+            var retractStr by remember(settings.retractLength) { mutableStateOf(settings.retractLength.toString()) }
+            var retractSpStr by remember(settings.retractSpeed) { mutableStateOf(settings.retractSpeed.toInt().toString()) }
+            var zHopStr by remember(settings.zHop) { mutableStateOf(settings.zHop.toString()) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = speedStr,
+                    onValueChange = {
+                        speedStr = it.filter { c -> c.isDigit() }
+                        speedStr.toFloatOrNull()?.let { v -> onChange(settings.copy(printSpeed = v.coerceIn(20f, 500f))) }
+                    },
+                    label = { Text(if (isCs) "Tisk (mm/s)" else "Print (mm/s)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = outerRatioStr,
+                    onValueChange = {
+                        outerRatioStr = it.filter { c -> c.isDigit() }
+                        outerRatioStr.toFloatOrNull()?.let { v -> onChange(settings.copy(outerWallSpeedRatio = (v.coerceIn(20f, 150f) / 100f))) }
+                    },
+                    label = { Text(if (isCs) "Vnější stěna (%)" else "Outer wall (%)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = travelStr,
+                    onValueChange = {
+                        travelStr = it.filter { c -> c.isDigit() }
+                        travelStr.toFloatOrNull()?.let { v -> onChange(settings.copy(travelSpeed = v.coerceIn(50f, 800f))) }
+                    },
+                    label = { Text(if (isCs) "Přejezd (mm/s)" else "Travel (mm/s)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = firstSpStr,
+                    onValueChange = {
+                        firstSpStr = it.filter { c -> c.isDigit() }
+                        firstSpStr.toFloatOrNull()?.let { v -> onChange(settings.copy(firstLayerSpeed = v.coerceIn(10f, 150f))) }
+                    },
+                    label = { Text(if (isCs) "1. vrstva" else "1st layer") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = retractStr,
+                    onValueChange = {
+                        retractStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(retractLength = v.coerceIn(0f, 10f))) }
+                    },
+                    label = { Text(if (isCs) "Retrakce (mm)" else "Retract (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = retractSpStr,
+                    onValueChange = {
+                        retractSpStr = it.filter { c -> c.isDigit() }
+                        retractSpStr.toFloatOrNull()?.let { v -> onChange(settings.copy(retractSpeed = v.coerceIn(10f, 120f))) }
+                    },
+                    label = { Text(if (isCs) "Rychl. retr. (mm/s)" else "Retract spd") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = zHopStr,
+                    onValueChange = {
+                        zHopStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(zHop = v.coerceIn(0f, 3f))) }
+                    },
+                    label = { Text("Z-Hop (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        DesktopSlicerCategory.SUPPORT -> {
+            var supAngleStr by remember(settings.supportAngle) { mutableStateOf(settings.supportAngle.toInt().toString()) }
+            var supIntStr by remember(settings.supportInterfaceTopLayers) { mutableStateOf(settings.supportInterfaceTopLayers.toString()) }
+            var brimStr by remember(settings.brimWidth) { mutableStateOf(settings.brimWidth.toString()) }
+            var skirtStr by remember(settings.skirtLoops) { mutableStateOf(settings.skirtLoops.toString()) }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = !settings.supportEnabled,
+                    onClick = { onChange(settings.copy(supportEnabled = false)) },
+                    label = { Text(if (isCs) "Bez podpor" else "No supports") }
+                )
+                FilterChip(
+                    selected = settings.supportEnabled && settings.supportType == "normal",
+                    onClick = { onChange(settings.copy(supportEnabled = true, supportType = "normal")) },
+                    label = { Text("Normal") }
+                )
+                FilterChip(
+                    selected = settings.supportEnabled && settings.supportType == "tree",
+                    onClick = { onChange(settings.copy(supportEnabled = true, supportType = "tree")) },
+                    label = { Text("Tree") }
+                )
+                FilterChip(
+                    selected = settings.supportOnBuildPlateOnly,
+                    onClick = { onChange(settings.copy(supportOnBuildPlateOnly = !settings.supportOnBuildPlateOnly)) },
+                    label = { Text(if (isCs) "Jen z podložky" else "Build plate only") }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = supAngleStr,
+                    onValueChange = {
+                        supAngleStr = it.filter { c -> c.isDigit() }
+                        supAngleStr.toFloatOrNull()?.let { v -> onChange(settings.copy(supportAngle = v.coerceIn(10f, 80f))) }
+                    },
+                    label = { Text(if (isCs) "Úhel (°)" else "Angle (°)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = supIntStr,
+                    onValueChange = {
+                        supIntStr = it.filter { c -> c.isDigit() }
+                        supIntStr.toIntOrNull()?.let { v -> onChange(settings.copy(supportInterfaceTopLayers = v.coerceIn(0, 8))) }
+                    },
+                    label = { Text("Interface") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = brimStr,
+                    onValueChange = {
+                        brimStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(brimWidth = v.coerceIn(0f, 30f))) }
+                    },
+                    label = { Text("Brim (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = skirtStr,
+                    onValueChange = {
+                        skirtStr = it.filter { c -> c.isDigit() }
+                        skirtStr.toIntOrNull()?.let { v -> onChange(settings.copy(skirtLoops = v.coerceIn(0, 10))) }
+                    },
+                    label = { Text("Skirt") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("auto" to "Brim: Auto", "outer_only" to "Outer", "inner_only" to "Inner", "no_brim" to "None").forEach { (bt, lbl) ->
+                    FilterChip(
+                        selected = settings.brimType == bt,
+                        onClick = { onChange(settings.copy(brimType = bt)) },
+                        label = { Text(lbl) }
+                    )
+                }
+            }
+        }
+        DesktopSlicerCategory.MULTI -> {
+            var wipeWStr by remember(settings.wipeTowerWidth) { mutableStateOf(settings.wipeTowerWidth.toInt().toString()) }
+            var flushStr by remember(settings.flushMultiplier) { mutableStateOf(settings.flushMultiplier.toString()) }
+
+            FilterChip(
+                selected = settings.wipeTowerEnabled,
+                onClick = { onChange(settings.copy(wipeTowerEnabled = !settings.wipeTowerEnabled)) },
+                label = {
+                    Text(
+                        if (isCs) "Čisticí věž ($activeSlotsCount aktivních slotů)"
+                        else "Prime Tower ($activeSlotsCount active slots)"
+                    )
+                }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = wipeWStr,
+                    onValueChange = {
+                        wipeWStr = it.filter { c -> c.isDigit() }
+                        wipeWStr.toFloatOrNull()?.let { v -> onChange(settings.copy(wipeTowerWidth = v.coerceIn(25f, 80f))) }
+                    },
+                    label = { Text(if (isCs) "Šířka věže (mm)" else "Tower width (mm)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = flushStr,
+                    onValueChange = {
+                        flushStr = it
+                        it.replace(",", ".").toFloatOrNull()?.let { v -> onChange(settings.copy(flushMultiplier = v.coerceIn(0.2f, 3f))) }
+                    },
+                    label = { Text("Flush multiplier") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        DesktopSlicerCategory.GCODE -> {
+            FilterChip(
+                selected = settings.labelObjects,
+                onClick = { onChange(settings.copy(labelObjects = !settings.labelObjects)) },
+                label = { Text("Exclude Object (label_objects)") }
+            )
+            OutlinedTextField(
+                value = settings.startGcodeTemplate,
+                onValueChange = { onChange(settings.copy(startGcodeTemplate = it)) },
+                label = { Text("Start G-code (optional override)") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = settings.endGcodeTemplate,
+                onValueChange = { onChange(settings.copy(endGcodeTemplate = it)) },
+                label = { Text("End G-code (optional override)") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = settings.changeFilamentGcode,
+                onValueChange = { onChange(settings.copy(changeFilamentGcode = it)) },
+                label = { Text("Change Filament G-code (optional)") },
+                minLines = 2,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -870,11 +1497,16 @@ private fun DesktopBedModel3DCanvas(
     snapshot: OrcaHardwareSnapshot,
     scale: Float,
     rotationZDeg: Float,
+    mirrorX: Boolean = false,
+    offsetX: Float = 0f,
+    offsetY: Float = 0f,
+    copies: Int = 1,
     wipeTowerActive: Boolean,
     wipeTowerWidth: Float,
     modelColor: Color,
     isCs: Boolean,
-    fileName: String
+    fileName: String,
+    canvasHeight: Dp = 270.dp
 ) {
     var yaw by remember { mutableFloatStateOf(-0.65f) }
     var pitch by remember { mutableFloatStateOf(0.65f) }
@@ -884,6 +1516,8 @@ private fun DesktopBedModel3DCanvas(
     val rad = (rotationZDeg * PI / 180.0).toFloat()
     val cr = cos(rad)
     val sr = sin(rad)
+    val mir = if (mirrorX) -1f else 1f
+    val safeCopies = copies.coerceIn(1, 25)
     val bMinX = snapshot.bedMinX
     val bMinY = snapshot.bedMinY
     val bMaxX = snapshot.bedMaxX
@@ -897,35 +1531,69 @@ private fun DesktopBedModel3DCanvas(
     var outOfBounds by remember { mutableStateOf(false) }
     var dimsLabel by remember { mutableStateOf("") }
 
-    LaunchedEffect(mesh, scale, rotationZDeg, bMinX, bMaxX, bMinY, bMaxY, bH) {
+    val layout = remember(mesh, scale, rotationZDeg, mirrorX, offsetX, offsetY, safeCopies, midX, midY) {
         if (mesh == null) {
+            null
+        } else {
+            var sMinX = Float.POSITIVE_INFINITY
+            var sMaxX = Float.NEGATIVE_INFINITY
+            var sMinY = Float.POSITIVE_INFINITY
+            var sMaxY = Float.NEGATIVE_INFINITY
+            var sMaxZ = 0f
+            val pos = mesh.positions
+            val rotPos = FloatArray(pos.size)
+            var i = 0
+            while (i + 2 < pos.size) {
+                val lx = pos[i] * scale * mir
+                val ly = pos[i + 1] * scale
+                val lz = pos[i + 2] * scale
+                val rx = lx * cr - ly * sr
+                val ry = lx * sr + ly * cr
+                rotPos[i] = rx
+                rotPos[i + 1] = ry
+                rotPos[i + 2] = lz
+                if (rx < sMinX) sMinX = rx; if (rx > sMaxX) sMaxX = rx
+                if (ry < sMinY) sMinY = ry; if (ry > sMaxY) sMaxY = ry
+                if (lz > sMaxZ) sMaxZ = lz
+                i += 3
+            }
+            val itemW = (sMaxX - sMinX).coerceAtLeast(2f)
+            val itemD = (sMaxY - sMinY).coerceAtLeast(2f)
+            val spacing = 8f
+            val cols = ceil(sqrt(safeCopies.toDouble())).toInt().coerceAtLeast(1)
+            val rows = ((safeCopies + cols - 1) / cols).coerceAtLeast(1)
+            val gridW = cols * itemW + (cols - 1) * spacing
+            val gridD = rows * itemD + (rows - 1) * spacing
+            val centers = (0 until safeCopies).map { c ->
+                val col = c % cols
+                val row = c / cols
+                val cx = (midX + offsetX) - gridW * 0.5f + col * (itemW + spacing) + itemW * 0.5f
+                val cy = (midY + offsetY) - gridD * 0.5f + row * (itemD + spacing) + itemD * 0.5f
+                cx to cy
+            }
+            Triple(rotPos, centers, floatArrayOf(sMinX, sMaxX, sMinY, sMaxY, sMaxZ, itemW, itemD))
+        }
+    }
+
+    LaunchedEffect(layout, bMinX, bMaxX, bMinY, bMaxY, bH, fileName, mesh) {
+        if (mesh == null || layout == null) {
             outOfBounds = false
             dimsLabel = fileName
             return@LaunchedEffect
         }
-        var mnX = Float.POSITIVE_INFINITY
-        var mxX = Float.NEGATIVE_INFINITY
-        var mnY = Float.POSITIVE_INFINITY
-        var mxY = Float.NEGATIVE_INFINITY
-        var mxZ = 0f
-        val pos = mesh.positions
-        var i = 0
-        while (i + 2 < pos.size) {
-            val lx = pos[i] * scale
-            val ly = pos[i + 1] * scale
-            val lz = pos[i + 2] * scale
-            val wx = midX + (lx * cr - ly * sr)
-            val wy = midY + (lx * sr + ly * cr)
-            if (wx < mnX) mnX = wx; if (wx > mxX) mxX = wx
-            if (wy < mnY) mnY = wy; if (wy > mxY) mxY = wy
-            if (lz > mxZ) mxZ = lz
-            i += 3
-        }
-        outOfBounds = mnX < bMinX || mxX > bMaxX || mnY < bMinY || mxY > bMaxY || mxZ > bH
+        val (_, centers, metrics) = layout
+        val sMinX = metrics[0]; val sMaxX = metrics[1]
+        val sMinY = metrics[2]; val sMaxY = metrics[3]
+        val sMaxZ = metrics[4]; val itemW = metrics[5]; val itemD = metrics[6]
+        val mnX = centers.minOf { it.first + sMinX }
+        val mxX = centers.maxOf { it.first + sMaxX }
+        val mnY = centers.minOf { it.second + sMinY }
+        val mxY = centers.maxOf { it.second + sMaxY }
+        outOfBounds = mnX < bMinX || mxX > bMaxX || mnY < bMinY || mxY > bMaxY || sMaxZ > bH
         dimsLabel = String.format(
             Locale.US,
-            "%.1f × %.1f × %.1f mm (%d tris)",
-            mxX - mnX, mxY - mnY, mxZ, mesh.triangleCount
+            "%.1f × %.1f × %.1f mm • %d× (%d tris)",
+            itemW, itemD, sMaxZ, safeCopies, mesh.triangleCount
         )
     }
 
@@ -933,7 +1601,7 @@ private fun DesktopBedModel3DCanvas(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp)
+                .height(canvasHeight)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF0A0F18))
                 .clipToBounds()
@@ -1027,31 +1695,38 @@ private fun DesktopBedModel3DCanvas(
                     drawPath(wtPoly, color = Color(0xFFFB923C), style = Stroke(1.5f))
                 }
 
-                if (mesh != null) {
-                    val pos = mesh.positions
+                if (mesh != null && layout != null) {
+                    val (rotPos, centers, _) = layout
                     val norms = mesh.normals
-                    val tris = ArrayList<ProjectedTri>(mesh.triangleCount)
-                    for (t in 0 until mesh.triangleCount) {
-                        val b = t * 9
-                        val nb = t * 3
-                        val nx = norms[nb] * cr - norms[nb + 1] * sr
-                        val ny = norms[nb] * sr + norms[nb + 1] * cr
-                        val nz = norms[nb + 2]
+                    val triSkip = if (safeCopies > 4 && mesh.triangleCount > 2500) {
+                        max(1, (mesh.triangleCount * safeCopies) / 10_000)
+                    } else 1
+                    val tris = ArrayList<ProjectedTri>((mesh.triangleCount / triSkip) * safeCopies + 16)
+                    for ((cxM, cyM) in centers) {
+                        var t = 0
+                        while (t < mesh.triangleCount) {
+                            val b = t * 9
+                            val nb = t * 3
+                            val nx = (norms[nb] * mir) * cr - norms[nb + 1] * sr
+                            val ny = (norms[nb] * mir) * sr + norms[nb + 1] * cr
+                            val nz = norms[nb + 2]
 
-                        val v0 = proj(midX + (pos[b] * cr - pos[b + 1] * sr) * scale, midY + (pos[b] * sr + pos[b + 1] * cr) * scale, pos[b + 2] * scale)
-                        val v1 = proj(midX + (pos[b + 3] * cr - pos[b + 4] * sr) * scale, midY + (pos[b + 3] * sr + pos[b + 4] * cr) * scale, pos[b + 5] * scale)
-                        val v2 = proj(midX + (pos[b + 6] * cr - pos[b + 7] * sr) * scale, midY + (pos[b + 6] * sr + pos[b + 7] * cr) * scale, pos[b + 8] * scale)
+                            val v0 = proj(cxM + rotPos[b], cyM + rotPos[b + 1], rotPos[b + 2])
+                            val v1 = proj(cxM + rotPos[b + 3], cyM + rotPos[b + 4], rotPos[b + 5])
+                            val v2 = proj(cxM + rotPos[b + 6], cyM + rotPos[b + 7], rotPos[b + 8])
 
-                        val light = (0.45f + (nx * 0.25f - ny * 0.35f + nz * 0.7f) * 0.45f).coerceIn(0.28f, 1.0f)
-                        tris.add(
-                            ProjectedTri(
-                                v0.first, v0.second,
-                                v1.first, v1.second,
-                                v2.first, v2.second,
-                                (v0.third + v1.third + v2.third) / 3f,
-                                light
+                            val light = (0.45f + (nx * 0.25f - ny * 0.35f + nz * 0.7f) * 0.45f).coerceIn(0.28f, 1.0f)
+                            tris.add(
+                                ProjectedTri(
+                                    v0.first, v0.second,
+                                    v1.first, v1.second,
+                                    v2.first, v2.second,
+                                    (v0.third + v1.third + v2.third) / 3f,
+                                    light
+                                )
                             )
-                        )
+                            t += triSkip
+                        }
                     }
                     tris.sortByDescending { it.depth }
                     val triPath = Path()

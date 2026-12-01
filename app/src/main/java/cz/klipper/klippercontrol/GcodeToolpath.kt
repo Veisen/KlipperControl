@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.BufferedReader
 import java.io.File
@@ -493,6 +494,66 @@ fun GcodeToolpathPreviewDialog(
 ) {
     val s = LocalStrings.current
     val gs = remember(s.tabPrinter) { resolveGcodePreviewStrings(s.tabPrinter) }
+    var use3DMode by remember(filename, initial3D) { mutableStateOf(initial3D) }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (use3DMode) gs.title3d else gs.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        filename.substringAfterLast("/"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = s.close)
+                }
+            }
+        },
+        text = {
+            GcodeToolpathViewport(
+                filename = filename,
+                moonraker = moonraker,
+                state = state,
+                localGcodeFile = localGcodeFile,
+                initial3D = initial3D,
+                customToolColors = customToolColors,
+                onModeChanged = { use3DMode = it }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        }
+    )
+}
+
+@Composable
+fun GcodeToolpathViewport(
+    filename: String,
+    moonraker: MoonrakerClient,
+    state: PrinterState,
+    localGcodeFile: File? = null,
+    initial3D: Boolean = false,
+    customToolColors: List<Color>? = null,
+    canvasHeight: Dp? = null,
+    onModeChanged: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalStrings.current
+    val gs = remember(s.tabPrinter) { resolveGcodePreviewStrings(s.tabPrinter) }
     val activeToolColors = remember(customToolColors) {
         if (!customToolColors.isNullOrEmpty()) customToolColors else GcodeToolColors
     }
@@ -513,6 +574,10 @@ fun GcodeToolpathPreviewDialog(
     var selectedLayerIdx by remember(filename) { mutableIntStateOf(0) }
     var zoom by remember(filename) { mutableFloatStateOf(1f) }
     var panOffset by remember(filename) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(use3DMode) {
+        onModeChanged?.invoke(use3DMode)
+    }
 
     LaunchedEffect(filename, localGcodeFile) {
         isLoading = true
@@ -564,55 +629,27 @@ fun GcodeToolpathPreviewDialog(
         selectedLayerIdx = target
     }
 
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (isLoading) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(canvasHeight ?: 260.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        if (use3DMode) gs.title3d else gs.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        filename.substringAfterLast("/"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = s.close)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator()
+                    Text(gs.loading, style = MaterialTheme.typography.bodySmall)
                 }
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(260.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator()
-                            Text(gs.loading, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                } else if (errorMsg != null) {
-                    Text("${s.errorPrefix}: $errorMsg", color = MaterialTheme.colorScheme.error)
-                } else {
-                    val m = model
-                    if (m == null || m.layers.isEmpty()) {
-                        Text(gs.empty, style = MaterialTheme.typography.bodyMedium)
-                    } else {
+        } else if (errorMsg != null) {
+            Text("${s.errorPrefix}: $errorMsg", color = MaterialTheme.colorScheme.error)
+        } else {
+            val m = model
+            if (m == null || m.layers.isEmpty()) {
+                Text(gs.empty, style = MaterialTheme.typography.bodyMedium)
+            } else {
                         val safeIdx = selectedLayerIdx.coerceIn(0, m.layers.lastIndex)
                         val curLayer = m.layers[safeIdx]
                         val bedMinX = min(state.bedMinX, m.minX)
@@ -664,15 +701,20 @@ fun GcodeToolpathPreviewDialog(
                                 bedMaxX = max(state.bedMaxX, m.maxX),
                                 bedMaxY = max(state.bedMaxY, m.maxY),
                                 liveNozzlePos = livePos,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
+                                modifier = if (canvasHeight != null) {
+                                    Modifier.fillMaxWidth().height(canvasHeight)
+                                } else {
+                                    Modifier.fillMaxWidth().aspectRatio(1f)
+                                }
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(1f)
+                                    .then(
+                                        if (canvasHeight != null) Modifier.height(canvasHeight)
+                                        else Modifier.aspectRatio(1f)
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF0A0F18))
                                     .clipToBounds()
@@ -914,9 +956,4 @@ fun GcodeToolpathPreviewDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(s.close) }
         }
-    )
-}

@@ -6,8 +6,10 @@ import cz.klipper.klippercontrol.slicer.profiles.OrcaFilamentSlot
 import cz.klipper.klippercontrol.slicer.profiles.OrcaGitHubProfileRepository
 import cz.klipper.klippercontrol.slicer.profiles.OrcaHardwareSnapshot
 import cz.klipper.klippercontrol.slicer.profiles.OrcaJobSettings
+import cz.klipper.klippercontrol.slicer.profiles.OrcaPresetStore
 import cz.klipper.klippercontrol.slicer.profiles.OrcaPrinterSync
 import cz.klipper.klippercontrol.slicer.profiles.OrcaProfileType
+import cz.klipper.klippercontrol.slicer.profiles.OrcaSlicerPreset
 import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedAceSlot
 import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedAceUnit
 import cz.klipper.klippercontrol.slicer.profiles.OrcaSyncedToolhead
@@ -41,6 +43,7 @@ class WebSlicerService(httpClient: OkHttpClient) {
 
     private val resolvedCache = ConcurrentHashMap<String, ResolvedOrcaProfile>()
     private val jobs = ConcurrentHashMap<String, WebSliceJob>()
+    private val presetStore = OrcaPresetStore(File(WebDataPaths.dataDir(), "slicer_presets.json"))
 
     fun buildHardwareSnapshot(profileName: String, state: PrinterState): OrcaHardwareSnapshot {
         val heads = state.toolheads.map { th ->
@@ -100,10 +103,13 @@ class WebSlicerService(httpClient: OkHttpClient) {
         )
     }
 
-    fun buildStatusJson(customPath: String, profileName: String, state: PrinterState): JSONObject {
+    fun buildStatusJson(customPath: String, profileName: String, state: PrinterState, printerKey: String = profileName): JSONObject {
         val status = OrcaCliSlicer.inspectStatus(customPath)
         val snapshot = buildHardwareSnapshot(profileName, state)
         val slots = OrcaPrinterSync.resolveSlots(snapshot)
+        val storeSnap = presetStore.load()
+        val key = printerKey.ifBlank { "default" }
+        val lastSettings = storeSnap.lastByPrinter[key] ?: OrcaJobSettings(useAceChangeToolMacro = snapshot.hasChangeToolMacro)
         return JSONObject().apply {
             put("binaryAvailable", status.available)
             put("binaryPath", status.binaryPath ?: "")
@@ -111,6 +117,80 @@ class WebSlicerService(httpClient: OkHttpClient) {
             put("configuredPath", customPath)
             put("snapshot", snapshotToJson(snapshot))
             put("slots", slotsToJson(slots))
+            put("lastSettings", OrcaPrinterSync.jobSettingsToJson(lastSettings))
+            put("presets", presetsArrayToJson(storeSnap.presets))
+        }
+    }
+
+    fun getPresetsJson(printerKey: String): JSONObject {
+        val snap = presetStore.load()
+        val key = printerKey.ifBlank { "default" }
+        return JSONObject().apply {
+            put("presets", presetsArrayToJson(snap.presets))
+            put("lastSettings", OrcaPrinterSync.jobSettingsToJson(snap.lastByPrinter[key] ?: OrcaJobSettings()))
+        }
+    }
+
+    fun savePresetJson(printerKey: String, body: JSONObject): JSONObject {
+        val key = printerKey.ifBlank { "default" }
+        val sObj = body.optJSONObject("settings") ?: JSONObject()
+        val settings = OrcaPrinterSync.jobSettingsFromJson(sObj)
+        val action = body.optString("action", "preset")
+        val snap = if (action == "last") {
+            presetStore.saveLastForPrinter(key, settings)
+        } else {
+            val id = body.optString("id", "").ifBlank { "preset_${System.currentTimeMillis()}" }
+            val name = body.optString("name", "").trim().ifBlank { "Preset" }
+            presetStore.upsertPreset(
+                OrcaSlicerPreset(
+                    id = id,
+                    name = name,
+                    printerKey = key,
+                    settings = settings,
+                    primarySlotIndex = body.optInt("primarySlotIndex", settings.primarySlotIndex),
+                    multiExtruderActive = body.optBoolean("multiExtruderActive", false),
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+        return JSONObject().apply {
+            put("ok", true)
+            put("presets", presetsArrayToJson(snap.presets))
+            put("lastSettings", OrcaPrinterSync.jobSettingsToJson(snap.lastByPrinter[key] ?: settings))
+        }
+    }
+
+    fun deletePresetJson(printerKey: String, id: String): JSONObject {
+        val snap = presetStore.deletePreset(id)
+        val key = printerKey.ifBlank { "default" }
+        return JSONObject().apply {
+            put("ok", true)
+            put("presets", presetsArrayToJson(snap.presets))
+            put("lastSettings", OrcaPrinterSync.jobSettingsToJson(snap.lastByPrinter[key] ?: OrcaJobSettings()))
+        }
+    }
+
+    suspend fun parseModelForPreviewJson(fileName: String, bytes: ByteArray): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mesh = SimpleStlParser.parseAnyModelBytes(fileName, bytes, maxPreviewTriangles = 12_000)
+                ?: error("Unsupported or empty 3D model ($fileName)")
+            JSONObject().apply {
+                put("fileName", fileName)
+                put("triangleCount", mesh.triangleCount)
+                put("totalTrianglesInFile", mesh.totalTrianglesInFile)
+                put("minX", mesh.minX.toDouble())
+                put("maxX", mesh.maxX.toDouble())
+                put("minY", mesh.minY.toDouble())
+                put("maxY", mesh.maxY.toDouble())
+                put("minZ", mesh.minZ.toDouble())
+                put("maxZ", mesh.maxZ.toDouble())
+                val posArr = JSONArray()
+                for (v in mesh.positions) posArr.put(v.toDouble())
+                val normArr = JSONArray()
+                for (n in mesh.normals) normArr.put(n.toDouble())
+                put("positions", posArr)
+                put("normals", normArr)
+            }
         }
     }
 
@@ -258,31 +338,11 @@ class WebSlicerService(httpClient: OkHttpClient) {
             val baseSlots = OrcaPrinterSync.resolveSlots(snapshot)
             val parsedSlots = parseSlotsArray(paramsJson.optJSONArray("slots"), baseSlots)
             val sObj = paramsJson.optJSONObject("settings") ?: JSONObject()
-            val jobSettings = OrcaJobSettings(
-                layerHeight = sObj.optDouble("layerHeight", 0.2).toFloat(),
-                firstLayerHeight = sObj.optDouble("firstLayerHeight", 0.25).toFloat(),
-                perimeters = sObj.optInt("perimeters", 2),
-                topSolidLayers = sObj.optInt("topSolidLayers", 4),
-                bottomSolidLayers = sObj.optInt("bottomSolidLayers", 4),
-                fillDensity = sObj.optDouble("fillDensity", 0.15).toFloat(),
-                fillPattern = sObj.optString("fillPattern", "gyroid").ifBlank { "gyroid" },
-                printSpeed = sObj.optDouble("printSpeed", 180.0).toFloat(),
-                travelSpeed = sObj.optDouble("travelSpeed", 350.0).toFloat(),
-                firstLayerSpeed = sObj.optDouble("firstLayerSpeed", 50.0).toFloat(),
-                retractLength = sObj.optDouble("retractLength", 0.8).toFloat(),
-                retractSpeed = sObj.optDouble("retractSpeed", 45.0).toFloat(),
-                supportEnabled = sObj.optBoolean("supportEnabled", false),
-                supportType = sObj.optString("supportType", "normal"),
-                supportAngle = sObj.optDouble("supportAngle", 45.0).toFloat(),
-                brimWidth = sObj.optDouble("brimWidth", 0.0).toFloat(),
-                skirtLoops = sObj.optInt("skirtLoops", 1),
-                wipeTowerEnabled = sObj.optBoolean("wipeTowerEnabled", true),
-                wipeTowerWidth = sObj.optDouble("wipeTowerWidth", 50.0).toFloat(),
-                primarySlotIndex = sObj.optInt("primarySlotIndex", 0),
-                useAceChangeToolMacro = sObj.optBoolean("useAceChangeToolMacro", snapshot.hasChangeToolMacro),
-                processProfileName = sObj.optString("processProfileName", ""),
-                machineProfileName = sObj.optString("machineProfileName", "")
+            val jobSettings = OrcaPrinterSync.jobSettingsFromJson(
+                sObj,
+                OrcaJobSettings(useAceChangeToolMacro = snapshot.hasChangeToolMacro)
             )
+            presetStore.saveLastForPrinter(profileName.ifBlank { "default" }, jobSettings)
 
             val resolvedMachine = lookupResolved(paramsJson.optJSONObject("machineProfile"), OrcaProfileType.MACHINE)
             val resolvedProcess = lookupResolved(paramsJson.optJSONObject("processProfile"), OrcaProfileType.PROCESS)
@@ -298,6 +358,10 @@ class WebSlicerService(httpClient: OkHttpClient) {
             val multiExtruderActive = paramsJson.optBoolean("multiExtruderActive", false)
             val scale = paramsJson.optDouble("scale", 1.0).toFloat()
             val rotationZ = paramsJson.optDouble("rotationZDeg", 0.0).toFloat()
+            val mirrorX = paramsJson.optBoolean("mirrorX", false)
+            val offsetX = paramsJson.optDouble("offsetX", 0.0).toFloat()
+            val offsetY = paramsJson.optDouble("offsetY", 0.0).toFloat()
+            val copies = paramsJson.optInt("copies", 1).coerceIn(1, 25)
             val centerOnBed = paramsJson.optBoolean("centerOnBed", true)
             val requestedOutName = paramsJson.optString("outputName", "").trim()
                 .ifBlank { modelFile.nameWithoutExtension + ".gcode" }
@@ -314,6 +378,10 @@ class WebSlicerService(httpClient: OkHttpClient) {
                     multiExtruderActive = multiExtruderActive,
                     scale = scale,
                     rotationZDeg = rotationZ,
+                    mirrorX = mirrorX,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    copies = copies,
                     centerOnBed = centerOnBed,
                     resolvedMachine = resolvedMachine,
                     resolvedProcess = resolvedProcess,
@@ -481,4 +549,18 @@ class WebSlicerService(httpClient: OkHttpClient) {
                 })
             }
         }
+
+    private fun presetsArrayToJson(presets: List<OrcaSlicerPreset>): JSONArray = JSONArray().apply {
+        presets.forEach { p ->
+            put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("printerKey", p.printerKey)
+                put("primarySlotIndex", p.primarySlotIndex)
+                put("multiExtruderActive", p.multiExtruderActive)
+                put("updatedAtMs", p.updatedAtMs)
+                put("settings", OrcaPrinterSync.jobSettingsToJson(p.settings))
+            })
+        }
+    }
 }
