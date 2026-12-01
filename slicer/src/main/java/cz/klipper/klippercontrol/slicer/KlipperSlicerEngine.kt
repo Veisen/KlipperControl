@@ -1,13 +1,16 @@
 package cz.klipper.klippercontrol.slicer
 
+import android.util.Log
 import com.u1.slicer.NativeLibrary
 import com.u1.slicer.data.ModelInfo
 import com.u1.slicer.data.SliceConfig
 import com.u1.slicer.data.SliceResult
+import com.u1.slicer.viewer.NativePreviewMesh
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 data class SlicerObjectSummary(
     val objectIndex: Int,
@@ -183,6 +186,27 @@ object KlipperSlicerEngine {
             try {
                 lib.getModelInfo()
             } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    suspend fun getPreviewMesh(maxTriangles: Int = 120_000): NativePreviewMesh? = withContext(Dispatchers.IO) {
+        val lib = native ?: return@withContext null
+        NativeLibrary.previewMutex.withLock {
+            try {
+                val mesh = lib.getPreparePreviewMesh(maxTriangles)
+                if (mesh != null) {
+                    val sampleExtruders = mesh.extruderIndices.take(16).map { it.toInt() and 0xFF }.distinct()
+                    val firstTri = mesh.trianglePositions.take(9).joinToString(",") { String.format(Locale.US, "%.2f", it) }
+                    Log.d(
+                        "KlipperSlicerEngine",
+                        "PreviewMesh tris=${mesh.triangleCount}, modStart=${mesh.modifierBlockStartTriangle}, extruders=$sampleExtruders, firstTri=[$firstTri]"
+                    )
+                }
+                mesh
+            } catch (t: Throwable) {
+                Log.w("KlipperSlicerEngine", "getPreparePreviewMesh failed: ${t.message}")
                 null
             }
         }

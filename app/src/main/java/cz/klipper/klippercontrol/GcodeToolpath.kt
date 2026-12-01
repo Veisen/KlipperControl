@@ -3,7 +3,9 @@ package cz.klipper.klippercontrol
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -348,7 +350,9 @@ private data class GcodePreviewStrings(
     val resetView: String,
     val loading: String,
     val empty: String,
-    val truncatedHint: String
+    val truncatedHint: String,
+    val title3d: String,
+    val colorHeightLabel: String
 )
 
 private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings {
@@ -372,7 +376,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Reset",
             loading = "Načítám a parsuji G-code...",
             empty = "Soubor neobsahuje žádné tiskové dráhy.",
-            truncatedHint = "Velký soubor zkrácen pro rychlý náhled"
+            truncatedHint = "Velký soubor zkrácen pro rychlý náhled",
+            title3d = "3D Náhled dráhy (G-code)",
+            colorHeightLabel = "Barva dle Z"
         )
         "de" -> GcodePreviewStrings(
             title = "2D Werkzeugweg-Vorschau",
@@ -384,7 +390,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Reset",
             loading = "G-Code wird geladen...",
             empty = "Keine Druckpfade gefunden.",
-            truncatedHint = "Große Datei für schnelle Vorschau gekürzt"
+            truncatedHint = "Große Datei für schnelle Vorschau gekürzt",
+            title3d = "3D Werkzeugweg-Vorschau",
+            colorHeightLabel = "Farbe nach Z"
         )
         "pl" -> GcodePreviewStrings(
             title = "Podgląd ścieżki 2D (G-code)",
@@ -396,7 +404,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Reset",
             loading = "Ładowanie i analiza G-code...",
             empty = "Brak ścieżek druku w pliku.",
-            truncatedHint = "Duży plik skrócony dla szybkości"
+            truncatedHint = "Duży plik skrócony dla szybkości",
+            title3d = "Podgląd ścieżki 3D (G-code)",
+            colorHeightLabel = "Kolor wg Z"
         )
         "es" -> GcodePreviewStrings(
             title = "Vista 2D de trayectoria",
@@ -408,7 +418,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Reiniciar",
             loading = "Cargando y analizando G-code...",
             empty = "No hay trayectorias de impresión.",
-            truncatedHint = "Archivo grande truncado para vista rápida"
+            truncatedHint = "Archivo grande truncado para vista rápida",
+            title3d = "Vista 3D de trayectoria",
+            colorHeightLabel = "Color por Z"
         )
         "fr" -> GcodePreviewStrings(
             title = "Aperçu 2D du parcours",
@@ -420,7 +432,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Réinitialiser",
             loading = "Chargement et analyse du G-code...",
             empty = "Aucun parcours d'impression trouvé.",
-            truncatedHint = "Fichier volumineux tronqué pour la fluidité"
+            truncatedHint = "Fichier volumineux tronqué pour la fluidité",
+            title3d = "Aperçu 3D du parcours",
+            colorHeightLabel = "Couleur par Z"
         )
         "zh" -> GcodePreviewStrings(
             title = "2D 刀路预览 (G-code)",
@@ -432,7 +446,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "重置",
             loading = "正在加载并解析 G-code...",
             empty = "文件中没有打印路径。",
-            truncatedHint = "文件过大，已截断以保持流畅"
+            truncatedHint = "文件过大，已截断以保持流畅",
+            title3d = "3D 刀路预览 (G-code)",
+            colorHeightLabel = "按 Z 高度着色"
         )
         else -> GcodePreviewStrings(
             title = "2D G-Code Toolpath Preview",
@@ -444,7 +460,9 @@ private fun resolveGcodePreviewStrings(tabPrinter: String): GcodePreviewStrings 
             resetView = "Reset",
             loading = "Loading & parsing G-code...",
             empty = "No printable toolpaths found.",
-            truncatedHint = "Large file truncated for fast preview"
+            truncatedHint = "Large file truncated for fast preview",
+            title3d = "3D G-Code Toolpath Preview",
+            colorHeightLabel = "Z-Height Color"
         )
     }
 }
@@ -469,10 +487,15 @@ fun GcodeToolpathPreviewDialog(
     moonraker: MoonrakerClient,
     state: PrinterState,
     onDismiss: () -> Unit,
-    localGcodeFile: File? = null
+    localGcodeFile: File? = null,
+    initial3D: Boolean = false,
+    customToolColors: List<Color>? = null
 ) {
     val s = LocalStrings.current
     val gs = remember(s.tabPrinter) { resolveGcodePreviewStrings(s.tabPrinter) }
+    val activeToolColors = remember(customToolColors) {
+        if (!customToolColors.isNullOrEmpty()) customToolColors else GcodeToolColors
+    }
     var model by remember(filename, localGcodeFile) { mutableStateOf<GcodeToolpathModel?>(null) }
     var isLoading by remember(filename, localGcodeFile) { mutableStateOf(true) }
     var errorMsg by remember(filename, localGcodeFile) { mutableStateOf<String?>(null) }
@@ -482,6 +505,8 @@ fun GcodeToolpathPreviewDialog(
             state.filename.substringAfterLast("/").equals(filename.substringAfterLast("/"), ignoreCase = true)
     ) && (state.printState == "printing" || state.printState == "paused")
 
+    var use3DMode by remember(filename, initial3D) { mutableStateOf(initial3D) }
+    var colorByHeight by remember(filename) { mutableStateOf(false) }
     var autoFollow by remember(filename) { mutableStateOf(isPrintingSameFile) }
     var showTravel by remember { mutableStateOf(false) }
     var showGhost by remember { mutableStateOf(true) }
@@ -504,7 +529,9 @@ fun GcodeToolpathPreviewDialog(
             isLoading = false
             parsed.onSuccess {
                 model = it
-                if (it.layers.isNotEmpty()) selectedLayerIdx = 0
+                if (it.layers.isNotEmpty()) {
+                    selectedLayerIdx = if (use3DMode) it.layers.lastIndex else 0
+                }
             }.onFailure { err ->
                 errorMsg = err.message ?: s.errorPrefix
             }
@@ -514,7 +541,7 @@ fun GcodeToolpathPreviewDialog(
                 if (parsed != null) {
                     model = parsed
                     if (!isPrintingSameFile && parsed.layers.isNotEmpty()) {
-                        selectedLayerIdx = 0
+                        selectedLayerIdx = if (use3DMode) parsed.layers.lastIndex else 0
                     }
                 } else {
                     errorMsg = err ?: s.errorPrefix
@@ -546,7 +573,11 @@ fun GcodeToolpathPreviewDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(gs.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (use3DMode) gs.title3d else gs.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         filename.substringAfterLast("/"),
                         style = MaterialTheme.typography.labelSmall,
@@ -591,152 +622,200 @@ fun GcodeToolpathPreviewDialog(
                         val worldW = max(50f, bedMaxX - bedMinX)
                         val worldH = max(50f, bedMaxY - bedMinY)
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0A0F18))
-                                .clipToBounds()
-                                .pointerInput(m) {
-                                    detectTransformGestures { _, pan, zChange, _ ->
-                                        val nextZoom = (zoom * zChange).coerceIn(0.75f, 12f)
-                                        zoom = nextZoom
-                                        panOffset = Offset(panOffset.x + pan.x, panOffset.y + pan.y)
-                                    }
-                                }
+                        // 2D / 3D Switcher
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val padPx = 14f
-                                val baseScale = min(
-                                    (size.width - padPx * 2f) / worldW,
-                                    (size.height - padPx * 2f) / worldH
-                                )
-                                val effScale = baseScale * zoom
-                                val cx = size.width / 2f + panOffset.x
-                                val cy = size.height / 2f + panOffset.y
-                                val worldMidX = (bedMinX + bedMaxX) / 2f
-                                val worldMidY = (bedMinY + bedMaxY) / 2f
-
-                                fun sx(wx: Float): Float = cx + (wx - worldMidX) * effScale
-                                fun sy(wy: Float): Float = cy - (wy - worldMidY) * effScale
-
-                                // Bed outline & 50mm grid
-                                val bedL = sx(state.bedMinX)
-                                val bedR = sx(state.bedMaxX)
-                                val bedT = sy(state.bedMaxY)
-                                val bedB = sy(state.bedMinY)
-                                drawRect(
-                                    color = Color(0xFF1E293B),
-                                    topLeft = Offset(bedL, bedT),
-                                    size = androidx.compose.ui.geometry.Size(bedR - bedL, bedB - bedT),
-                                    style = Stroke(width = 1.5f)
-                                )
-                                val stepMm = 50f
-                                var gx = kotlin.math.ceil(state.bedMinX / stepMm) * stepMm
-                                while (gx < state.bedMaxX) {
-                                    val px = sx(gx)
-                                    drawLine(Color(0xFF141C2B), Offset(px, bedT), Offset(px, bedB), strokeWidth = 1f)
-                                    gx += stepMm
-                                }
-                                var gy = kotlin.math.ceil(state.bedMinY / stepMm) * stepMm
-                                while (gy < state.bedMaxY) {
-                                    val py = sy(gy)
-                                    drawLine(Color(0xFF141C2B), Offset(bedL, py), Offset(bedR, py), strokeWidth = 1f)
-                                    gy += stepMm
-                                }
-
-                                // Exclude object polygons (if active print or known)
-                                val excludedSet = state.excludedObjectNames.toSet()
-                                state.excludeObjects.forEach { obj ->
-                                    if (obj.polygon.size >= 3) {
-                                        val poly = Path()
-                                        obj.polygon.forEachIndexed { i, pt ->
-                                            val px = sx(pt.first)
-                                            val py = sy(pt.second)
-                                            if (i == 0) poly.moveTo(px, py) else poly.lineTo(px, py)
-                                        }
-                                        poly.close()
-                                        val isEx = obj.name in excludedSet
-                                        val isCur = state.currentObject == obj.name
-                                        val c = when {
-                                            isEx -> Color(0x55F87171)
-                                            isCur -> Color(0x4434D399)
-                                            else -> Color(0x2860A5FA)
-                                        }
-                                        drawPath(poly, color = c)
+                            FilterChip(
+                                selected = !use3DMode,
+                                onClick = { use3DMode = false },
+                                label = { Text("2D") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = use3DMode,
+                                onClick = {
+                                    if (!use3DMode && safeIdx == 0 && !isPrintingSameFile && m.layers.size > 1) {
+                                        selectedLayerIdx = m.layers.lastIndex
                                     }
-                                }
+                                    use3DMode = true
+                                },
+                                label = { Text("3D") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                                // Ghost background layers (sampled lightly for speed)
-                                if (showGhost && safeIdx > 0) {
-                                    val stepLayer = max(1, safeIdx / 25)
-                                    var li = 0
-                                    while (li < safeIdx) {
-                                        val arr = m.layers[li].packed
-                                        val segStep = max(1, (arr.size / 6) / 300) * 6
-                                        var i = 0
-                                        while (i + 5 < arr.size) {
-                                            if (arr[i + 5] < 0.5f) {
-                                                drawLine(
-                                                    color = Color(0x2A94A3B8),
-                                                    start = Offset(sx(arr[i]), sy(arr[i + 1])),
-                                                    end = Offset(sx(arr[i + 2]), sy(arr[i + 3])),
-                                                    strokeWidth = 1.2f
-                                                )
-                                            }
-                                            i += segStep
-                                        }
-                                        li += stepLayer
-                                    }
-                                }
-
-                                // Current layer toolpath
-                                val arr = curLayer.packed
-                                val strokeW = (1.6f * zoom.coerceIn(1f, 3f)).coerceAtMost(4f)
-                                var i = 0
-                                while (i + 5 < arr.size) {
-                                    val isTravel = arr[i + 5] >= 0.5f
-                                    if (!isTravel || showTravel) {
-                                        val toolIdx = arr[i + 4].toInt().coerceIn(0, GcodeToolColors.lastIndex)
-                                        val color = if (isTravel) Color(0x4464748B) else GcodeToolColors[toolIdx]
-                                        drawLine(
-                                            color = color,
-                                            start = Offset(sx(arr[i]), sy(arr[i + 1])),
-                                            end = Offset(sx(arr[i + 2]), sy(arr[i + 3])),
-                                            strokeWidth = if (isTravel) 1f else strokeW,
-                                            cap = StrokeCap.Round
-                                        )
-                                    }
-                                    i += 6
-                                }
-
-                                // Live nozzle crosshair
-                                if (isPrintingSameFile && state.toolheadX != null && state.toolheadY != null) {
-                                    val nx = sx(state.toolheadX)
-                                    val ny = sy(state.toolheadY)
-                                    drawCircle(Color(0xFFEF4444), radius = 6f, center = Offset(nx, ny), style = Stroke(2.2f))
-                                    drawCircle(Color(0xFFFCA5A5), radius = 2.5f, center = Offset(nx, ny))
-                                }
-                            }
-
-                            // Zoom overlay buttons
-                            Row(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (use3DMode) {
+                            val livePos = if (isPrintingSameFile &&
+                                state.toolheadX != null && state.toolheadY != null && state.toolheadZ != null
                             ) {
-                                FilledTonalIconButton(
-                                    onClick = { zoom = (zoom * 1.35f).coerceAtMost(12f) },
-                                    modifier = Modifier.size(30.dp)
-                                ) { Icon(Icons.Default.Add, contentDescription = "+", modifier = Modifier.size(16.dp)) }
-                                FilledTonalIconButton(
-                                    onClick = { zoom = (zoom / 1.35f).coerceAtLeast(0.75f) },
-                                    modifier = Modifier.size(30.dp)
-                                ) { Text("−", fontWeight = FontWeight.Bold) }
-                                FilledTonalIconButton(
-                                    onClick = { zoom = 1f; panOffset = Offset.Zero },
-                                    modifier = Modifier.size(30.dp)
-                                ) { Icon(Icons.Default.Refresh, contentDescription = gs.resetView, modifier = Modifier.size(16.dp)) }
+                                Triple(state.toolheadX, state.toolheadY, state.toolheadZ)
+                            } else null
+
+                            Gcode3DToolpathView(
+                                model = m,
+                                maxLayerIdx = safeIdx,
+                                showTravel = showTravel,
+                                colorByHeight = colorByHeight,
+                                toolColors = activeToolColors,
+                                bedMinX = state.bedMinX,
+                                bedMinY = state.bedMinY,
+                                bedMaxX = max(state.bedMaxX, m.maxX),
+                                bedMaxY = max(state.bedMaxY, m.maxY),
+                                liveNozzlePos = livePos,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0A0F18))
+                                    .clipToBounds()
+                                    .pointerInput(m) {
+                                        detectTransformGestures { _, pan, zChange, _ ->
+                                            val nextZoom = (zoom * zChange).coerceIn(0.75f, 12f)
+                                            zoom = nextZoom
+                                            panOffset = Offset(panOffset.x + pan.x, panOffset.y + pan.y)
+                                        }
+                                    }
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val padPx = 14f
+                                    val baseScale = min(
+                                        (size.width - padPx * 2f) / worldW,
+                                        (size.height - padPx * 2f) / worldH
+                                    )
+                                    val effScale = baseScale * zoom
+                                    val cx = size.width / 2f + panOffset.x
+                                    val cy = size.height / 2f + panOffset.y
+                                    val worldMidX = (bedMinX + bedMaxX) / 2f
+                                    val worldMidY = (bedMinY + bedMaxY) / 2f
+
+                                    fun sx(wx: Float): Float = cx + (wx - worldMidX) * effScale
+                                    fun sy(wy: Float): Float = cy - (wy - worldMidY) * effScale
+
+                                    // Bed outline & 50mm grid
+                                    val bedL = sx(state.bedMinX)
+                                    val bedR = sx(state.bedMaxX)
+                                    val bedT = sy(state.bedMaxY)
+                                    val bedB = sy(state.bedMinY)
+                                    drawRect(
+                                        color = Color(0xFF1E293B),
+                                        topLeft = Offset(bedL, bedT),
+                                        size = androidx.compose.ui.geometry.Size(bedR - bedL, bedB - bedT),
+                                        style = Stroke(width = 1.5f)
+                                    )
+                                    val stepMm = 50f
+                                    var gx = kotlin.math.ceil(state.bedMinX / stepMm) * stepMm
+                                    while (gx < state.bedMaxX) {
+                                        val px = sx(gx)
+                                        drawLine(Color(0xFF141C2B), Offset(px, bedT), Offset(px, bedB), strokeWidth = 1f)
+                                        gx += stepMm
+                                    }
+                                    var gy = kotlin.math.ceil(state.bedMinY / stepMm) * stepMm
+                                    while (gy < state.bedMaxY) {
+                                        val py = sy(gy)
+                                        drawLine(Color(0xFF141C2B), Offset(bedL, py), Offset(bedR, py), strokeWidth = 1f)
+                                        gy += stepMm
+                                    }
+
+                                    // Exclude object polygons (if active print or known)
+                                    val excludedSet = state.excludedObjectNames.toSet()
+                                    state.excludeObjects.forEach { obj ->
+                                        if (obj.polygon.size >= 3) {
+                                            val poly = Path()
+                                            obj.polygon.forEachIndexed { i, pt ->
+                                                val px = sx(pt.first)
+                                                val py = sy(pt.second)
+                                                if (i == 0) poly.moveTo(px, py) else poly.lineTo(px, py)
+                                            }
+                                            poly.close()
+                                            val isEx = obj.name in excludedSet
+                                            val isCur = state.currentObject == obj.name
+                                            val c = when {
+                                                isEx -> Color(0x55F87171)
+                                                isCur -> Color(0x4434D399)
+                                                else -> Color(0x2860A5FA)
+                                            }
+                                            drawPath(poly, color = c)
+                                        }
+                                    }
+
+                                    // Ghost background layers (sampled lightly for speed)
+                                    if (showGhost && safeIdx > 0) {
+                                        val stepLayer = max(1, safeIdx / 25)
+                                        var li = 0
+                                        while (li < safeIdx) {
+                                            val arr = m.layers[li].packed
+                                            val segStep = max(1, (arr.size / 6) / 300) * 6
+                                            var i = 0
+                                            while (i + 5 < arr.size) {
+                                                if (arr[i + 5] < 0.5f) {
+                                                    drawLine(
+                                                        color = Color(0x2A94A3B8),
+                                                        start = Offset(sx(arr[i]), sy(arr[i + 1])),
+                                                        end = Offset(sx(arr[i + 2]), sy(arr[i + 3])),
+                                                        strokeWidth = 1.2f
+                                                    )
+                                                }
+                                                i += segStep
+                                            }
+                                            li += stepLayer
+                                        }
+                                    }
+
+                                    // Current layer toolpath
+                                    val arr = curLayer.packed
+                                    val strokeW = (1.6f * zoom.coerceIn(1f, 3f)).coerceAtMost(4f)
+                                    var i = 0
+                                    while (i + 5 < arr.size) {
+                                        val isTravel = arr[i + 5] >= 0.5f
+                                        if (!isTravel || showTravel) {
+                                            val toolIdx = arr[i + 4].toInt().coerceIn(0, activeToolColors.lastIndex)
+                                            val color = if (isTravel) Color(0x4464748B) else activeToolColors[toolIdx]
+                                            drawLine(
+                                                color = color,
+                                                start = Offset(sx(arr[i]), sy(arr[i + 1])),
+                                                end = Offset(sx(arr[i + 2]), sy(arr[i + 3])),
+                                                strokeWidth = if (isTravel) 1f else strokeW,
+                                                cap = StrokeCap.Round
+                                            )
+                                        }
+                                        i += 6
+                                    }
+
+                                    // Live nozzle crosshair
+                                    if (isPrintingSameFile && state.toolheadX != null && state.toolheadY != null) {
+                                        val nx = sx(state.toolheadX)
+                                        val ny = sy(state.toolheadY)
+                                        drawCircle(Color(0xFFEF4444), radius = 6f, center = Offset(nx, ny), style = Stroke(2.2f))
+                                        drawCircle(Color(0xFFFCA5A5), radius = 2.5f, center = Offset(nx, ny))
+                                    }
+                                }
+
+                                // Zoom overlay buttons
+                                Row(
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = { zoom = (zoom * 1.35f).coerceAtMost(12f) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) { Icon(Icons.Default.Add, contentDescription = "+", modifier = Modifier.size(16.dp)) }
+                                    FilledTonalIconButton(
+                                        onClick = { zoom = (zoom / 1.35f).coerceAtLeast(0.75f) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) { Text("−", fontWeight = FontWeight.Bold) }
+                                    FilledTonalIconButton(
+                                        onClick = { zoom = 1f; panOffset = Offset.Zero },
+                                        modifier = Modifier.size(30.dp)
+                                    ) { Icon(Icons.Default.Refresh, contentDescription = gs.resetView, modifier = Modifier.size(16.dp)) }
+                                }
                             }
                         }
 
@@ -795,7 +874,7 @@ fun GcodeToolpathPreviewDialog(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             FilterChip(
@@ -803,11 +882,19 @@ fun GcodeToolpathPreviewDialog(
                                 onClick = { showTravel = !showTravel },
                                 label = { Text(gs.showTravel, maxLines = 1) }
                             )
-                            FilterChip(
-                                selected = showGhost,
-                                onClick = { showGhost = !showGhost },
-                                label = { Text(gs.ghostLayers, maxLines = 1) }
-                            )
+                            if (use3DMode) {
+                                FilterChip(
+                                    selected = colorByHeight,
+                                    onClick = { colorByHeight = !colorByHeight },
+                                    label = { Text(gs.colorHeightLabel, maxLines = 1) }
+                                )
+                            } else {
+                                FilterChip(
+                                    selected = showGhost,
+                                    onClick = { showGhost = !showGhost },
+                                    label = { Text(gs.ghostLayers, maxLines = 1) }
+                                )
+                            }
                             if (isPrintingSameFile) {
                                 FilterChip(
                                     selected = autoFollow,

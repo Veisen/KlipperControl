@@ -40,12 +40,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.u1.slicer.data.SliceResult
+import com.u1.slicer.viewer.NativePreviewMesh
 import cz.klipper.klippercontrol.slicer.KlipperSlicerEngine
+import cz.klipper.klippercontrol.slicer.PreparedMeshGeometry
 import cz.klipper.klippercontrol.slicer.SlicerFeedMode
 import cz.klipper.klippercontrol.slicer.SlicerFilamentSlot
 import cz.klipper.klippercontrol.slicer.SlicerHardwareSnapshot
 import cz.klipper.klippercontrol.slicer.SlicerJobSettings
 import cz.klipper.klippercontrol.slicer.SlicerLoadedModel
+import cz.klipper.klippercontrol.slicer.SlicerPreviewMeshMath
 import cz.klipper.klippercontrol.slicer.SlicerPrinterSync
 import cz.klipper.klippercontrol.slicer.SlicerTestGeometry
 import cz.klipper.klippercontrol.slicer.SyncedAceSlot
@@ -58,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.min
 
 fun PrinterState.toSlicerHardwareSnapshot(): SlicerHardwareSnapshot {
     val syncedHeads = toolheads.map { th ->
@@ -160,6 +164,8 @@ private data class SlicerUiStrings(
     val sliceBtn: String,
     val cancelSliceBtn: String,
     val outputNameLabel: String,
+    val preview3dTitle: String,
+    val preview3dGcodeBtn: String,
     val preview2dBtn: String,
     val previewTextBtn: String,
     val uploadBtn: String,
@@ -228,6 +234,8 @@ private fun rememberSlicerUiStrings(): SlicerUiStrings {
                 sliceBtn = "Slicovat v telefonu",
                 cancelSliceBtn = "Zrušit",
                 outputNameLabel = "Název G-codu v tiskárně",
+                preview3dTitle = "3D Náhled na podložce",
+                preview3dGcodeBtn = "3D Náhled",
                 preview2dBtn = "2D Náhled",
                 previewTextBtn = "Hlavička G-codu",
                 uploadBtn = "Nahrát do tiskárny",
@@ -291,6 +299,8 @@ private fun rememberSlicerUiStrings(): SlicerUiStrings {
                 sliceBtn = "Slice on Phone",
                 cancelSliceBtn = "Cancel",
                 outputNameLabel = "Target G-code filename",
+                preview3dTitle = "3D Build Plate Preview",
+                preview3dGcodeBtn = "3D Preview",
                 preview2dBtn = "2D Preview",
                 previewTextBtn = "G-code Snippet",
                 uploadBtn = "Upload to Printer",
@@ -346,6 +356,11 @@ fun SlicerDialog(
     }
 
     var loadedModel by remember { mutableStateOf<SlicerLoadedModel?>(null) }
+    var rawPreviewMesh by remember { mutableStateOf<NativePreviewMesh?>(null) }
+    var previewMeshGeometry by remember { mutableStateOf<PreparedMeshGeometry?>(null) }
+    var isLoadingMesh by remember { mutableStateOf(false) }
+    var showFullscreen3DBed by remember { mutableStateOf(false) }
+
     var modelDisplayName by remember { mutableStateOf("") }
     var outputFileName by remember { mutableStateOf("model.gcode") }
     var currentScale by remember { mutableFloatStateOf(1f) }
@@ -360,9 +375,35 @@ fun SlicerDialog(
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    var show2dPreviewFile by remember { mutableStateOf<File?>(null) }
+    var gcodePreviewDialogState by remember { mutableStateOf<Pair<File, Boolean>?>(null) }
     var gcodeSnippetText by remember { mutableStateOf<String?>(null) }
     var profileBrowserCategory by remember { mutableStateOf<OrcaProfileType?>(null) }
+
+    suspend fun rebuildMeshColors(mesh: NativePreviewMesh?) {
+        if (mesh == null) {
+            previewMeshGeometry = null
+            return
+        }
+        val colors = slots.map { SlicerPreviewMeshMath.argbLongToRgbFloat(it.colorHex) }
+        val geom = withContext(Dispatchers.Default) {
+            SlicerPreviewMeshMath.buildColoredVertexBuffer(mesh, colors)
+        }
+        previewMeshGeometry = geom
+    }
+
+    suspend fun refreshPreviewMesh() {
+        isLoadingMesh = true
+        val mesh = KlipperSlicerEngine.getPreviewMesh()
+        rawPreviewMesh = mesh
+        rebuildMeshColors(mesh)
+        isLoadingMesh = false
+    }
+
+    LaunchedEffect(slots, rawPreviewMesh) {
+        if (rawPreviewMesh != null) {
+            rebuildMeshColors(rawPreviewMesh)
+        }
+    }
 
     fun syncFromPrinter(showToast: Boolean) {
         val fresh = printerState.toSlicerHardwareSnapshot()
@@ -385,6 +426,8 @@ fun SlicerDialog(
             isBusyModel = true
             errorText = null
             sliceResult = null
+            rawPreviewMesh = null
+            previewMeshGeometry = null
             val res = KlipperSlicerEngine.loadModel(file, workDir)
             isBusyModel = false
             res.onSuccess { model ->
@@ -401,6 +444,7 @@ fun SlicerDialog(
                     bedWidth = snapshot.bedWidth,
                     bedDepth = snapshot.bedDepth
                 )
+                refreshPreviewMesh()
             }.onFailure { err ->
                 errorText = err.message ?: s.errorPrefix
             }
@@ -952,6 +996,27 @@ fun SlicerDialog(
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
 
+                            val wipeW = jobSettings.wipeTowerWidth.coerceIn(25f, min(80f, snapshot.bedWidth * 0.35f))
+                            val wipeX = (snapshot.bedMinX + snapshot.bedWidth - wipeW - 15f).coerceAtLeast(snapshot.bedMinX + 10f)
+                            val wipeY = (snapshot.bedMinY + snapshot.bedDepth - 45f).coerceAtLeast(snapshot.bedMinY + 15f)
+
+                            Slicer3DBedModelView(
+                                meshGeometry = previewMeshGeometry,
+                                bedMinX = snapshot.bedMinX,
+                                bedMinY = snapshot.bedMinY,
+                                bedWidth = snapshot.bedWidth,
+                                bedDepth = snapshot.bedDepth,
+                                wipeTowerEnabled = multiExtruderActive && jobSettings.wipeTowerEnabled,
+                                wipeTowerX = wipeX,
+                                wipeTowerY = wipeY,
+                                wipeTowerWidth = wipeW,
+                                isLoadingMesh = isLoadingMesh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(250.dp),
+                                onExpandFullscreen = { showFullscreen3DBed = true }
+                            )
+
                             loadedModel?.let { model ->
                                 HorizontalDivider()
                                 Text(
@@ -981,6 +1046,7 @@ fun SlicerDialog(
                                                     snapshot.bedWidth,
                                                     snapshot.bedDepth
                                                 )
+                                                refreshPreviewMesh()
                                                 statusText = ui.centerBtn
                                             }
                                         },
@@ -993,6 +1059,7 @@ fun SlicerDialog(
                                                 KlipperSlicerEngine.getModelInfo()?.let { updatedInfo ->
                                                     loadedModel = model.copy(modelInfo = updatedInfo)
                                                 }
+                                                refreshPreviewMesh()
                                             }
                                         },
                                         label = { Text(ui.autoOrientBtn) }
@@ -1005,6 +1072,7 @@ fun SlicerDialog(
                                                 KlipperSlicerEngine.getModelInfo()?.let { updatedInfo ->
                                                     loadedModel = model.copy(modelInfo = updatedInfo)
                                                 }
+                                                refreshPreviewMesh()
                                             }
                                         },
                                         label = { Text(ui.rotateZBtn) }
@@ -1035,6 +1103,7 @@ fun SlicerDialog(
                                                                 snapshot.bedDepth
                                                             )
                                                         }
+                                                        refreshPreviewMesh()
                                                     }
                                                 }
                                             },
@@ -1073,6 +1142,7 @@ fun SlicerDialog(
                                                                     }
                                                                     loadedModel = model.copy(objects = updatedObjs)
                                                                     multiExtruderActive = true
+                                                                    refreshPreviewMesh()
                                                                 }
                                                             }
                                                         },
@@ -1302,32 +1372,41 @@ fun SlicerDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val f = File(res.gcodePath)
+                                            if (f.exists()) gcodePreviewDialogState = f to true
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(ui.preview3dGcodeBtn, maxLines = 1)
+                                    }
                                     OutlinedButton(
                                         onClick = {
                                             val f = File(res.gcodePath)
-                                            if (f.exists()) show2dPreviewFile = f
+                                            if (f.exists()) gcodePreviewDialogState = f to false
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(ui.preview2dBtn, maxLines = 1)
                                     }
-                                    OutlinedButton(
-                                        onClick = {
-                                            scope.launch(Dispatchers.IO) {
-                                                val f = File(res.gcodePath)
-                                                val txt = if (f.exists()) f.bufferedReader().useLines { it.take(90).joinToString("\n") }
-                                                else KlipperSlicerEngine.getGcodePreview(80)
-                                                withContext(Dispatchers.Main) {
-                                                    gcodeSnippetText = txt
-                                                }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            val f = File(res.gcodePath)
+                                            val txt = if (f.exists()) f.bufferedReader().useLines { it.take(90).joinToString("\n") }
+                                            else KlipperSlicerEngine.getGcodePreview(80)
+                                            withContext(Dispatchers.Main) {
+                                                gcodeSnippetText = txt
                                             }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Info, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(ui.previewTextBtn, maxLines = 1)
-                                    }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Info, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(ui.previewTextBtn, maxLines = 1)
                                 }
 
                                 if (isUploading) {
@@ -1365,13 +1444,81 @@ fun SlicerDialog(
         }
     }
 
-    show2dPreviewFile?.let { localFile ->
+    if (showFullscreen3DBed) {
+        val wipeW = jobSettings.wipeTowerWidth.coerceIn(25f, min(80f, snapshot.bedWidth * 0.35f))
+        val wipeX = (snapshot.bedMinX + snapshot.bedWidth - wipeW - 15f).coerceAtLeast(snapshot.bedMinX + 10f)
+        val wipeY = (snapshot.bedMinY + snapshot.bedDepth - 45f).coerceAtLeast(snapshot.bedMinY + 15f)
+        AppDialog(
+            onDismissRequest = { showFullscreen3DBed = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ui.preview3dTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (modelDisplayName.isNotBlank()) {
+                                Text(
+                                    text = modelDisplayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showFullscreen3DBed = false }) {
+                            Icon(Icons.Default.Close, contentDescription = s.close)
+                        }
+                    }
+                    Slicer3DBedModelView(
+                        meshGeometry = previewMeshGeometry,
+                        bedMinX = snapshot.bedMinX,
+                        bedMinY = snapshot.bedMinY,
+                        bedWidth = snapshot.bedWidth,
+                        bedDepth = snapshot.bedDepth,
+                        wipeTowerEnabled = multiExtruderActive && jobSettings.wipeTowerEnabled,
+                        wipeTowerX = wipeX,
+                        wipeTowerY = wipeY,
+                        wipeTowerWidth = wipeW,
+                        isLoadingMesh = isLoadingMesh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(8.dp),
+                        onExpandFullscreen = null
+                    )
+                }
+            }
+        }
+    }
+
+    gcodePreviewDialogState?.let { (localFile, init3D) ->
         GcodeToolpathPreviewDialog(
             filename = outputFileName,
             moonraker = moonraker,
             state = printerState,
-            onDismiss = { show2dPreviewFile = null },
-            localGcodeFile = localFile
+            onDismiss = { gcodePreviewDialogState = null },
+            localGcodeFile = localFile,
+            initial3D = init3D,
+            customToolColors = slots.map { Color(it.colorHex or 0xFF000000L) }
         )
     }
 
