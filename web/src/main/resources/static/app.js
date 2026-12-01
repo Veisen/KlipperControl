@@ -1251,6 +1251,7 @@
               <button class="btn btn-sm" data-preset="pla">PLA</button>
               <button class="btn btn-sm" data-preset="petg">PETG</button>
               <button class="btn btn-sm" data-preset="abs">ABS</button>
+              <button class="btn btn-sm" data-preset="tpu">TPU</button>
               <button class="btn btn-sm btn-tonal" id="btnCooldown">${esc(s.cooldown)}</button>
             </div>
           </div>
@@ -1260,10 +1261,10 @@
       document.getElementById('btnCooldown').onclick = () => sendCmd('cooldown');
       tempChartSlot.querySelectorAll('[data-preset]').forEach(b => {
         b.onclick = () => {
-          const activeObj = p.activeExtruder || 'extruder';
-          if (b.dataset.preset === 'pla') { sendCmd('tool_temp', { objectName: activeObj, temp: 210 }); sendCmd('bed_temp', { temp: 60 }); }
-          if (b.dataset.preset === 'petg') { sendCmd('tool_temp', { objectName: activeObj, temp: 240 }); sendCmd('bed_temp', { temp: 80 }); }
-          if (b.dataset.preset === 'abs') { sendCmd('tool_temp', { objectName: activeObj, temp: 260 }); sendCmd('bed_temp', { temp: 100 }); }
+          if (b.dataset.preset === 'pla') sendCmd('preheat', { nozzle: 210, bed: 60 });
+          if (b.dataset.preset === 'petg') sendCmd('preheat', { nozzle: 240, bed: 80 });
+          if (b.dataset.preset === 'abs') sendCmd('preheat', { nozzle: 260, bed: 100 });
+          if (b.dataset.preset === 'tpu') sendCmd('preheat', { nozzle: 225, bed: 50 });
         };
       });
     } else {
@@ -1278,7 +1279,13 @@
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">${esc(s.cardHeadsBed || s.tempsTitle)}</h3>
-            <button class="btn btn-sm btn-tonal" id="btnHeadsCooldown">${esc(s.cooldown)}</button>
+            <div class="row">
+              <button class="btn btn-sm" data-hb-preset="pla">PLA</button>
+              <button class="btn btn-sm" data-hb-preset="petg">PETG</button>
+              <button class="btn btn-sm" data-hb-preset="abs">ABS</button>
+              <button class="btn btn-sm" data-hb-preset="tpu">TPU</button>
+              <button class="btn btn-sm btn-tonal" id="btnHeadsCooldown">${esc(s.cooldown)}</button>
+            </div>
           </div>
           <div class="metric-grid">
             ${(p.toolheads || []).map((t, idx) => {
@@ -1307,6 +1314,14 @@
         </div>
       `;
       document.getElementById('btnHeadsCooldown').onclick = () => sendCmd('cooldown');
+      headsBedSlot.querySelectorAll('[data-hb-preset]').forEach(b => {
+        b.onclick = () => {
+          if (b.dataset.hbPreset === 'pla') sendCmd('preheat', { nozzle: 210, bed: 60 });
+          if (b.dataset.hbPreset === 'petg') sendCmd('preheat', { nozzle: 240, bed: 80 });
+          if (b.dataset.hbPreset === 'abs') sendCmd('preheat', { nozzle: 260, bed: 100 });
+          if (b.dataset.hbPreset === 'tpu') sendCmd('preheat', { nozzle: 225, bed: 50 });
+        };
+      });
       headsBedSlot.querySelectorAll('[data-pick-head]').forEach(btn => {
         btn.onclick = (e) => {
           e.stopPropagation();
@@ -2763,6 +2778,8 @@
               <button class="btn btn-tonal btn-sm" id="btnBedMesh" ${disCal}>${esc(s.bedMesh)}</button>
               <button class="btn btn-sm" id="btnEddyTap" ${disCal}>EDDYng Tap</button>
               ${p.hasProbe ? `<button class="btn btn-tonal btn-sm" id="btnProbeWizard" ${disCal}>${esc(s.probeWizardBtn || 'Paper Test')}</button>` : ''}
+              ${p.hasZTilt ? `<button class="btn btn-sm" id="btnZTiltAdjust" ${disCal}>Z_TILT_ADJUST</button>` : ''}
+              ${p.hasQuadGantryLevel ? `<button class="btn btn-sm" id="btnQuadGantryLevel" ${disCal}>QUAD_GANTRY_LEVEL</button>` : ''}
               <button class="btn btn-sm" id="btnScrewsTilt" ${disCal}>${esc(s.screwsTiltBtn || 'SCREWS_TILT')}</button>
               <button class="btn btn-primary btn-sm" id="btnSaveConfig" ${disCal}>${esc(s.saveConfig)}</button>
             </div>
@@ -2807,6 +2824,8 @@
     document.getElementById('btnRetract').onclick = () => sendCmd('extrude', { dist: -appState.extrudeDist });
     document.getElementById('btnBedMesh').onclick = () => sendCmd('bed_mesh');
     document.getElementById('btnProbeWizard')?.addEventListener('click', openProbeWizardModal);
+    document.getElementById('btnZTiltAdjust')?.addEventListener('click', () => sendCmd('z_tilt_adjust'));
+    document.getElementById('btnQuadGantryLevel')?.addEventListener('click', () => sendCmd('quad_gantry_level'));
     document.getElementById('btnScrewsTilt')?.addEventListener('click', () => sendCmd('screws_tilt'));
     document.getElementById('btnShaperCalibrate')?.addEventListener('click', () => sendCmd('shaper_calibrate'));
     document.getElementById('btnEddyTap').onclick = () => sendCmd('gcode', { script: 'PROBE_EDDY_NG_TAP' });
@@ -4199,13 +4218,15 @@
     const s = S();
     let currentStats = null;
     let currentUpdates = null;
+    let currentTimelapse = null;
     let activeLogName = null;
     let activeLogText = '';
     let activeLogLoading = false;
 
-    const renderModal = (stats, updates, loading, msg = '') => {
+    const renderModal = (stats, updates, loading, msg = '', tl = currentTimelapse) => {
       currentStats = stats;
       currentUpdates = updates;
+      currentTimelapse = tl;
       const repos = updates?.repos || [];
       const anyUpdate = repos.some(r => r.hasUpdate);
       const thrFlags = stats?.throttledFlags || [];
@@ -4312,6 +4333,29 @@
               </div>
             ` : ''}
           ` : ''}
+          ${tl ? `
+            <div class="col-stack" style="border-top:1px solid var(--border);padding-top:10px">
+              <div style="font-weight:700;font-size:14px">${esc(s.timelapseTitle || 'Timelapse (moonraker-timelapse)')}</div>
+              <label class="row-between"><span class="subtext">${esc(s.timelapseEnabled || 'Record timelapse')}</span><input type="checkbox" id="mTlEnabled" ${tl.enabled ? 'checked' : ''}/></label>
+              <label class="row-between"><span class="subtext">${esc(s.timelapseParkHead || 'Park toolhead')}</span><input type="checkbox" id="mTlPark" ${tl.parkhead ? 'checked' : ''}/></label>
+              <label class="row-between"><span class="subtext">${esc(s.timelapseAutoRender || 'Auto-render')}</span><input type="checkbox" id="mTlAuto" ${tl.autorender ? 'checked' : ''}/></label>
+              <div class="row">
+                <select class="select input-inline" id="mTlMode">
+                  <option value="layermacro" ${tl.mode === 'layermacro' ? 'selected' : ''}>layermacro</option>
+                  <option value="hyperlapse" ${tl.mode === 'hyperlapse' ? 'selected' : ''}>hyperlapse</option>
+                </select>
+                <select class="select input-inline" id="mTlFps">
+                  <option value="24" ${Number(tl.output_framerate) === 24 ? 'selected' : ''}>24 fps</option>
+                  <option value="30" ${Number(tl.output_framerate || 30) === 30 ? 'selected' : ''}>30 fps</option>
+                  <option value="60" ${Number(tl.output_framerate) === 60 ? 'selected' : ''}>60 fps</option>
+                </select>
+              </div>
+              <div class="row">
+                <button class="btn btn-primary btn-sm" id="mTlSave">${esc(s.save || 'Save')}</button>
+                <button class="btn btn-tonal btn-sm" id="mTlRender">${esc(s.timelapseRenderBtn || 'Render video')}</button>
+              </div>
+            </div>
+          ` : ''}
           ${repos.length > 0 ? `
             <div class="col-stack">
               <div class="row-between">
@@ -4341,12 +4385,35 @@
       });
       document.getElementById('mSysLogClose')?.addEventListener('click', () => {
         activeLogName = null;
-        renderModal(currentStats, currentUpdates, false);
+        renderModal(currentStats, currentUpdates, false, '', currentTimelapse);
+      });
+      document.getElementById('mTlSave')?.addEventListener('click', async () => {
+        const nextTl = {
+          enabled: document.getElementById('mTlEnabled').checked,
+          parkhead: document.getElementById('mTlPark').checked,
+          autorender: document.getElementById('mTlAuto').checked,
+          mode: document.getElementById('mTlMode').value,
+          output_framerate: Number(document.getElementById('mTlFps').value) || 30
+        };
+        try {
+          await apiJson('/api/timelapse/settings', { method: 'POST', body: JSON.stringify(nextTl) });
+          renderModal(currentStats, currentUpdates, false, S().timelapseSaved || 'Timelapse saved', nextTl);
+        } catch (e) {
+          toast('Timelapse', e.message, 'error');
+        }
+      });
+      document.getElementById('mTlRender')?.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/timelapse/render', { method: 'POST' });
+          renderModal(currentStats, currentUpdates, false, S().timelapseRenderStarted || 'Render started', currentTimelapse);
+        } catch (e) {
+          toast('Timelapse', e.message, 'error');
+        }
       });
       document.getElementById('mSysUpdateAll')?.addEventListener('click', async () => {
         try {
           await apiJson('/api/system/upgrade', { method: 'POST', body: JSON.stringify({ target: 'all' }) });
-          renderModal(stats, updates, false, S().fullUpdateStarted || 'Full update started');
+          renderModal(stats, updates, false, S().fullUpdateStarted || 'Full update started', currentTimelapse);
         } catch (e) {
           toast('Update', e.message, 'error');
         }
@@ -4355,7 +4422,7 @@
         b.onclick = async () => {
           try {
             await apiJson('/api/system/service', { method: 'POST', body: JSON.stringify({ service: b.dataset.sysSvc, action: 'restart' }) });
-            renderModal(stats, updates, false, `Restart: ${b.dataset.sysSvc} OK`);
+            renderModal(stats, updates, false, `Restart: ${b.dataset.sysSvc} OK`, currentTimelapse);
           } catch (e) {
             toast(S().serviceLabel || 'Service', e.message, 'error');
           }
@@ -4365,7 +4432,7 @@
         b.onclick = async () => {
           try {
             await apiJson('/api/system/upgrade', { method: 'POST', body: JSON.stringify({ target: b.dataset.sysUp }) });
-            renderModal(stats, updates, false, `${S().updatingTarget || 'Updating'} ${b.dataset.sysUp}...`);
+            renderModal(stats, updates, false, `${S().updatingTarget || 'Updating'} ${b.dataset.sysUp}...`, currentTimelapse);
           } catch (e) {
             toast('Update', e.message, 'error');
           }
@@ -4376,7 +4443,7 @@
       activeLogName = name;
       activeLogLoading = true;
       activeLogText = '';
-      renderModal(currentStats, currentUpdates, false);
+      renderModal(currentStats, currentUpdates, false, '', currentTimelapse);
       try {
         const res = await apiJson(`/api/system/log?name=${encodeURIComponent(name)}`);
         activeLogText = res.content || '';
@@ -4384,15 +4451,16 @@
         activeLogText = `${S().errorTitle || 'Error'}: ${e.message}`;
       }
       activeLogLoading = false;
-      renderModal(currentStats, currentUpdates, false);
+      renderModal(currentStats, currentUpdates, false, '', currentTimelapse);
     };
     const loadAll = async () => {
-      renderModal(null, null, true);
-      const [statsRes, updRes] = await Promise.all([
+      renderModal(null, null, true, '', null);
+      const [statsRes, updRes, tlRes] = await Promise.all([
         apiJson('/api/system/stats').catch(() => null),
-        apiJson('/api/system/updates').catch(() => ({ repos: [] }))
+        apiJson('/api/system/updates').catch(() => ({ repos: [] })),
+        apiJson('/api/timelapse/settings').catch(() => ({ supported: false }))
       ]);
-      renderModal(statsRes, updRes, false);
+      renderModal(statsRes, updRes, false, '', tlRes?.supported ? (tlRes.settings || {}) : null);
     };
     loadAll();
   }

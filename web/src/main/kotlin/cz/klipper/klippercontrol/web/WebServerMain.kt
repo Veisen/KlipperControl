@@ -978,6 +978,9 @@ fun main(args: Array<String>) {
                         "probe_abort" -> m.probeAbort()
                         "screws_tilt" -> m.screwsTiltCalculate()
                         "shaper_calibrate" -> m.shaperCalibrate(o.optString("axis", "").ifBlank { null })
+                        "z_tilt_adjust" -> m.zTiltAdjust()
+                        "quad_gantry_level" -> m.quadGantryLevel()
+                        "preheat" -> m.preheat(o.optInt("nozzle", 210), o.optInt("bed", 60))
                         else -> {
                             call.respondJson(JSONObject().put("error", "Neznámá akce: $action"), HttpStatusCode.BadRequest)
                             return@post
@@ -1065,6 +1068,34 @@ fun main(args: Array<String>) {
                     val (ok, err) = backend.moonraker.upgradeUpdateTarget(target)
                     if (!ok) {
                         call.respondJson(JSONObject().put("error", err ?: "Aktualizace selhala"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                get("/timelapse/settings") {
+                    val cfg = backend.moonraker.fetchTimelapseSettingsJson()
+                    if (cfg == null) {
+                        call.respondJson(JSONObject().put("supported", false))
+                    } else {
+                        call.respondJson(JSONObject().put("supported", true).put("settings", cfg))
+                    }
+                }
+
+                post("/timelapse/settings") {
+                    val o = JSONObject(call.receiveText())
+                    val (ok, err) = backend.moonraker.updateTimelapseSettingsJson(o)
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Timelapse chyba"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                post("/timelapse/render") {
+                    val (ok, err) = backend.moonraker.renderTimelapse()
+                    if (!ok) {
+                        call.respondJson(JSONObject().put("error", err ?: "Timelapse render chyba"), HttpStatusCode.BadGateway)
                     } else {
                         call.respondJson(JSONObject().put("ok", true))
                     }

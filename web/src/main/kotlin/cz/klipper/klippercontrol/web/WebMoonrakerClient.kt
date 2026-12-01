@@ -270,6 +270,8 @@ data class PrinterState(
     val bedMesh: BedMeshState = BedMeshState(),
     val hasBedMesh: Boolean = false,
     val hasProbe: Boolean = false,
+    val hasZTilt: Boolean = false,
+    val hasQuadGantryLevel: Boolean = false,
     val hasInputShaper: Boolean = false,
     val shaperTypeX: String = "",
     val shaperFreqX: Double = 0.0,
@@ -469,6 +471,8 @@ data class PrinterState(
             })
         })
         put("hasProbe", hasProbe)
+        put("hasZTilt", hasZTilt)
+        put("hasQuadGantryLevel", hasQuadGantryLevel)
         put("hasInputShaper", hasInputShaper)
         put("shaperTypeX", shaperTypeX)
         put("shaperFreqX", shaperFreqX)
@@ -1206,6 +1210,12 @@ class WebMoonrakerClient {
     fun probeAbort() = sendGcode("ABORT")
     fun screwsTiltCalculate() = sendGcode("SCREWS_TILT_CALCULATE")
     fun shaperCalibrate(axis: String? = null) = sendGcode(if (axis.isNullOrBlank()) "SHAPER_CALIBRATE" else "SHAPER_CALIBRATE AXIS=$axis")
+    fun zTiltAdjust() = sendGcode("Z_TILT_ADJUST")
+    fun quadGantryLevel() = sendGcode("QUAD_GANTRY_LEVEL")
+    fun preheat(nozzleTemp: Int, bedTemp: Int) {
+        val targetExtruder = _state.value.activeExtruder.ifBlank { "extruder" }
+        sendGcode("SET_HEATER_TEMPERATURE HEATER=$targetExtruder TARGET=$nozzleTemp\nSET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=$bedTemp")
+    }
     fun motorsOff() = sendGcode("M84")
     fun saveConfig() = sendGcode("SAVE_CONFIG")
     fun pidCalibrate(heater: String, target: Int) = sendGcode("PID_CALIBRATE HEATER=$heater TARGET=$target")
@@ -1392,6 +1402,8 @@ class WebMoonrakerClient {
                 if (settings != null) {
                     val hasProbeCfg = settings.has("probe") || settings.has("bltouch") ||
                         settings.has("beacon") || settings.has("scanner") || settings.has("eddy")
+                    val hasZTiltCfg = settings.has("z_tilt")
+                    val hasQglCfg = settings.has("quad_gantry_level")
                     val shaperObj = settings.optJSONObject("input_shaper")
                     val hasShaper = shaperObj != null
                     val sxType = shaperObj?.optString("shaper_type_x", shaperObj.optString("shaper_type", "")).orEmpty()
@@ -1423,6 +1435,8 @@ class WebMoonrakerClient {
                         cur.copy(
                             macroInfos = updatedMacros,
                             hasProbe = cur.hasProbe || hasProbeCfg,
+                            hasZTilt = cur.hasZTilt || hasZTiltCfg,
+                            hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglCfg,
                             hasInputShaper = hasShaper,
                             shaperTypeX = sxType,
                             shaperFreqX = sxFreq,
@@ -1451,6 +1465,8 @@ class WebMoonrakerClient {
                 var hasFilamentDetect = false
                 var hasBedMesh = false
                 var hasProbeObj = false
+                var hasZTiltObj = false
+                var hasQglObj = false
                 var hasSetMaterialMacro = false
                 var hasSetColorMacro = false
 
@@ -1462,6 +1478,8 @@ class WebMoonrakerClient {
                         name == "print_task_config" -> hasPrintTaskConfig = true
                         name == "filament_detect" -> hasFilamentDetect = true
                         name == "bed_mesh" -> hasBedMesh = true
+                        name == "z_tilt" -> hasZTiltObj = true
+                        name == "quad_gantry_level" -> hasQglObj = true
                         name == "probe" || name == "bltouch" || name.startsWith("probe ") -> hasProbeObj = true
                         name == "mcu" || name.startsWith("mcu ") -> foundMcus.add(name)
                         name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
@@ -1555,6 +1573,8 @@ class WebMoonrakerClient {
                         macroInfos = builtMacros,
                         hasBedMesh = hasBedMesh,
                         hasProbe = cur.hasProbe || hasProbeObj,
+                        hasZTilt = cur.hasZTilt || hasZTiltObj,
+                        hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglObj,
                         hasFirmwareRetraction = hasFirmwareRetraction,
                         supportsPrinterFilamentConfig = hasSetMaterialMacro && hasSetColorMacro
                     )
@@ -2789,6 +2809,62 @@ class WebMoonrakerClient {
                 }
             })
         }
+
+    suspend fun fetchTimelapseSettingsJson(): JSONObject? = suspendCancellableCoroutine { cont ->
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val req = Request.Builder().url("$base/machine/timelapse/settings").get().build()
+        val call = httpClient.newCall(req)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resume(null)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        if (cont.isActive) cont.resume(null)
+                        return
+                    }
+                    val obj = runCatching {
+                        JSONObject(res.body.string()).optJSONObject("result")
+                    }.getOrNull()
+                    if (cont.isActive) cont.resume(obj)
+                }
+            }
+        })
+    }
+
+    suspend fun updateTimelapseSettingsJson(body: JSONObject): Pair<Boolean, String?> =
+        suspendCancellableCoroutine { cont ->
+            val base = baseHttpUrl()
+            if (base.isBlank()) {
+                cont.resume(false to "Offline")
+                return@suspendCancellableCoroutine
+            }
+            val req = Request.Builder()
+                .url("$base/machine/timelapse/settings")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(false to (e.message ?: "Chyba sítě"))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (cont.isActive) cont.resume(res.isSuccessful to if (res.isSuccessful) null else "HTTP ${res.code}")
+                    }
+                }
+            })
+        }
+
+    suspend fun renderTimelapse(): Pair<Boolean, String?> =
+        postSimpleSuspend("/machine/timelapse/render") {}
 
     private suspend fun postSimpleSuspend(path: String, onSuccess: () -> Unit): Pair<Boolean, String?> =
         suspendCancellableCoroutine { cont ->

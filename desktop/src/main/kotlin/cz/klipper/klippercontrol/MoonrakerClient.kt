@@ -169,6 +169,8 @@ data class PrinterState(
     val bedMesh: BedMeshState = BedMeshState(),
     val hasBedMesh: Boolean = false,
     val hasProbe: Boolean = false,
+    val hasZTilt: Boolean = false,
+    val hasQuadGantryLevel: Boolean = false,
     val hasInputShaper: Boolean = false,
     val shaperTypeX: String = "",
     val shaperFreqX: Double = 0.0,
@@ -260,6 +262,15 @@ data class UpdateRepoInfo(
     val remoteVersion: String = "",
     val hasUpdate: Boolean = false,
     val isDirty: Boolean = false
+)
+
+data class TimelapseSettingsInfo(
+    val enabled: Boolean = true,
+    val mode: String = "layermacro",
+    val outputFramerate: Int = 30,
+    val parkhead: Boolean = false,
+    val autorender: Boolean = true,
+    val constantRateFactor: Int = 23
 )
 
 data class JobQueueItem(
@@ -938,6 +949,12 @@ class MoonrakerClient {
     }
 
     fun cooldownAll() = sendGcode("TURN_OFF_HEATERS")
+    fun preheat(nozzleTemp: Int, bedTemp: Int) {
+        val targetExtruder = _state.value.activeExtruder.ifBlank { "extruder" }
+        sendGcode("SET_HEATER_TEMPERATURE HEATER=$targetExtruder TARGET=$nozzleTemp\nSET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=$bedTemp")
+    }
+    fun zTiltAdjust() = sendGcode("Z_TILT_ADJUST")
+    fun quadGantryLevel() = sendGcode("QUAD_GANTRY_LEVEL")
     fun selectToolhead(index: Int) = sendGcode("T$index")
     fun detachToolhead() = sendGcode("PARK_EXTRUDER")
 
@@ -1213,6 +1230,8 @@ class MoonrakerClient {
                 if (settings != null) {
                     val hasProbeCfg = settings.has("probe") || settings.has("bltouch") ||
                         settings.has("beacon") || settings.has("scanner") || settings.has("eddy")
+                    val hasZTiltCfg = settings.has("z_tilt")
+                    val hasQglCfg = settings.has("quad_gantry_level")
                     val shaperObj = settings.optJSONObject("input_shaper")
                     val hasShaper = shaperObj != null
                     val sxType = shaperObj?.optString("shaper_type_x", shaperObj.optString("shaper_type", "")).orEmpty()
@@ -1244,6 +1263,8 @@ class MoonrakerClient {
                         cur.copy(
                             macroInfos = updatedMacros,
                             hasProbe = cur.hasProbe || hasProbeCfg,
+                            hasZTilt = cur.hasZTilt || hasZTiltCfg,
+                            hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglCfg,
                             hasInputShaper = hasShaper,
                             shaperTypeX = sxType,
                             shaperFreqX = sxFreq,
@@ -1273,6 +1294,8 @@ class MoonrakerClient {
                 var hasFilamentDetect = false
                 var hasBedMesh = false
                 var hasProbeObj = false
+                var hasZTiltObj = false
+                var hasQglObj = false
                 var hasSetMaterialMacro = false
                 var hasSetColorMacro = false
 
@@ -1284,6 +1307,8 @@ class MoonrakerClient {
                         name == "print_task_config" -> hasPrintTaskConfig = true
                         name == "filament_detect" -> hasFilamentDetect = true
                         name == "bed_mesh" -> hasBedMesh = true
+                        name == "z_tilt" -> hasZTiltObj = true
+                        name == "quad_gantry_level" -> hasQglObj = true
                         name == "probe" || name == "bltouch" || name.startsWith("probe ") -> hasProbeObj = true
                         name == "mcu" || name.startsWith("mcu ") -> foundMcus.add(name)
                         name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
@@ -1377,6 +1402,8 @@ class MoonrakerClient {
                         macroInfos = builtMacros,
                         hasBedMesh = hasBedMesh,
                         hasProbe = cur.hasProbe || hasProbeObj,
+                        hasZTilt = cur.hasZTilt || hasZTiltObj,
+                        hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglObj,
                         hasFirmwareRetraction = hasFirmwareRetraction,
                         supportsPrinterFilamentConfig = hasSetMaterialMacro && hasSetColorMacro
                     )
@@ -2638,6 +2665,93 @@ class MoonrakerClient {
                         runOnMain { onResult(obj, null) }
                     } catch (e: Exception) {
                         runOnMain { onResult(null, e.localizedMessage) }
+                    }
+                }
+            }
+        })
+    }
+
+    fun fetchTimelapseSettings(onResult: (TimelapseSettingsInfo?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onResult(null) }
+            return
+        }
+        val req = Request.Builder().url("$base/machine/timelapse/settings").get().build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnMain { onResult(null) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        runOnMain { onResult(null) }
+                        return
+                    }
+                    val parsed = runCatching {
+                        val r = JSONObject(res.body?.string().orEmpty()).optJSONObject("result") ?: return@runCatching null
+                        TimelapseSettingsInfo(
+                            enabled = r.optBoolean("enabled", true),
+                            mode = r.optString("mode", "layermacro").ifBlank { "layermacro" },
+                            outputFramerate = r.optInt("output_framerate", 30).coerceIn(1, 120),
+                            parkhead = r.optBoolean("parkhead", false),
+                            autorender = r.optBoolean("autorender", true),
+                            constantRateFactor = r.optInt("constant_rate_factor", 23).coerceIn(0, 51)
+                        )
+                    }.getOrNull()
+                    runOnMain { onResult(parsed) }
+                }
+            }
+        })
+    }
+
+    fun updateTimelapseSettings(settings: TimelapseSettingsInfo, onDone: (Boolean, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onDone(false, "Offline") }
+            return
+        }
+        val body = JSONObject().apply {
+            put("enabled", settings.enabled)
+            put("mode", settings.mode)
+            put("output_framerate", settings.outputFramerate)
+            put("parkhead", settings.parkhead)
+            put("autorender", settings.autorender)
+            put("constant_rate_factor", settings.constantRateFactor)
+        }
+        val req = Request.Builder()
+            .url("$base/machine/timelapse/settings")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnMain { onDone(false, e.localizedMessage) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    runOnMain {
+                        if (res.isSuccessful) onDone(true, null) else onDone(false, "HTTP ${res.code}")
+                    }
+                }
+            }
+        })
+    }
+
+    fun renderTimelapse(onDone: (Boolean, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            runOnMain { onDone(false, "Offline") }
+            return
+        }
+        val req = Request.Builder().url("$base/machine/timelapse/render").post("".toRequestBody(null)).build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnMain { onDone(false, e.localizedMessage) }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    runOnMain {
+                        if (res.isSuccessful) onDone(true, null) else onDone(false, "HTTP ${res.code}")
                     }
                 }
             }

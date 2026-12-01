@@ -1546,6 +1546,29 @@ fun PrinterTab(
                 }
             }
 
+            if (!isCarSurface) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        Triple("PLA", 210, 60),
+                        Triple("PETG", 240, 80),
+                        Triple("ABS", 260, 100),
+                        Triple("TPU", 225, 50)
+                    ).forEach { (mat, noz, bed) ->
+                        OutlinedButton(
+                            enabled = state.connected,
+                            onClick = { moonraker.preheat(noz, bed) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("$mat ${noz}/${bed}°", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
             state.toolheads.chunked(if (isMultiTool) 2 else 1).forEach { rowTools ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),

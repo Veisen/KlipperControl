@@ -99,7 +99,14 @@ internal data class PrinterToolsStrings(
     val throttleAlertTitle: String,
     val throttleAlertDesc: String,
     val logsTitle: String,
-    val logEmpty: String
+    val logEmpty: String,
+    val timelapseTitle: String,
+    val timelapseEnabled: String,
+    val timelapseParkHead: String,
+    val timelapseAutoRender: String,
+    val timelapseRenderBtn: String,
+    val timelapseSaved: String,
+    val timelapseRenderStarted: String
 )
 
 private fun detectPrinterToolsLang(tabPrinter: String): String = when (tabPrinter) {
@@ -185,7 +192,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Varování napájení / přehřátí (Throttle)",
         throttleAlertDesc = "Hostitel hlásí omezení výkonu nebo podpětí. Zkontroluj zdroj a chlazení.",
         logsTitle = "Logy Klipper / Moonraker",
-        logEmpty = "Log je prázdný nebo nedostupný."
+        logEmpty = "Log je prázdný nebo nedostupný.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Nahrávat timelapse",
+        timelapseParkHead = "Parkovat hlavu",
+        timelapseAutoRender = "Auto-render po tisku",
+        timelapseRenderBtn = "Vykreslit video",
+        timelapseSaved = "Timelapse uložen",
+        timelapseRenderStarted = "Spuštěn render timelapse"
     )
     "de" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -256,7 +270,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Netzteil- / Drosselungswarnung (Throttle)",
         throttleAlertDesc = "Host meldet Drosselung oder Unterspannung. Netzteil und Kühlung prüfen.",
         logsTitle = "Klipper / Moonraker Logs",
-        logEmpty = "Log ist leer oder nicht verfügbar."
+        logEmpty = "Log ist leer oder nicht verfügbar.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Timelapse aufnehmen",
+        timelapseParkHead = "Druckkopf parken",
+        timelapseAutoRender = "Auto-Render nach Druck",
+        timelapseRenderBtn = "Video rendern",
+        timelapseSaved = "Timelapse gespeichert",
+        timelapseRenderStarted = "Timelapse-Rendering gestartet"
     )
     "pl" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Mapa stołu)",
@@ -327,7 +348,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Ostrzeżenie zasilania / throttlingu",
         throttleAlertDesc = "Host zgłasza ograniczenie mocy lub spadek napięcia. Sprawdź zasilacz i chłodzenie.",
         logsTitle = "Logi Klipper / Moonraker",
-        logEmpty = "Log jest pusty lub niedostępny."
+        logEmpty = "Log jest pusty lub niedostępny.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Nagrywaj timelapse",
+        timelapseParkHead = "Parkuj głowicę",
+        timelapseAutoRender = "Auto-render po druku",
+        timelapseRenderBtn = "Renderuj wideo",
+        timelapseSaved = "Zapisano timelapse",
+        timelapseRenderStarted = "Rozpoczęto renderowanie timelapse"
     )
     "es" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Malla de cama)",
@@ -398,7 +426,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Alerta de energía / throttling",
         throttleAlertDesc = "El host informa limitación térmica o bajo voltaje. Revisa fuente y refrigeración.",
         logsTitle = "Logs de Klipper / Moonraker",
-        logEmpty = "El registro está vacío o no disponible."
+        logEmpty = "El registro está vacío o no disponible.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Grabar timelapse",
+        timelapseParkHead = "Aparcar cabezal",
+        timelapseAutoRender = "Auto-render tras imprimir",
+        timelapseRenderBtn = "Renderizar vídeo",
+        timelapseSaved = "Timelapse guardado",
+        timelapseRenderStarted = "Render de timelapse iniciado"
     )
     "fr" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Maillage plateau)",
@@ -469,7 +504,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Alerte alimentation / throttling",
         throttleAlertDesc = "L'hôte signale une sous-tension ou limitation thermique. Vérifiez l'alimentation.",
         logsTitle = "Journaux Klipper / Moonraker",
-        logEmpty = "Journal vide ou indisponible."
+        logEmpty = "Journal vide ou indisponible.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Enregistrer timelapse",
+        timelapseParkHead = "Parquer la tête",
+        timelapseAutoRender = "Auto-rendu après impression",
+        timelapseRenderBtn = "Rendre la vidéo",
+        timelapseSaved = "Timelapse enregistré",
+        timelapseRenderStarted = "Rendu timelapse lancé"
     )
     "zh" -> PrinterToolsStrings(
         bedMeshTitle = "热床网格 (Bed Mesh)",
@@ -540,7 +582,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "供电 / 降频警告 (Throttle)",
         throttleAlertDesc = "主机报告降频或欠压。请检查电源适配器与散热。",
         logsTitle = "Klipper / Moonraker 日志",
-        logEmpty = "日志为空或不可用。"
+        logEmpty = "日志为空或不可用。",
+        timelapseTitle = "延时摄影 (moonraker-timelapse)",
+        timelapseEnabled = "录制延时摄影",
+        timelapseParkHead = "停靠打印头",
+        timelapseAutoRender = "打印后自动渲染",
+        timelapseRenderBtn = "渲染视频",
+        timelapseSaved = "延时摄影设置已保存",
+        timelapseRenderStarted = "已开始渲染延时摄影"
     )
     else -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -611,7 +660,14 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         throttleAlertTitle = "Power / Thermal Throttle Warning",
         throttleAlertDesc = "Host reports throttling or under-voltage. Check PSU and cooling.",
         logsTitle = "Klipper / Moonraker Logs",
-        logEmpty = "Log is empty or unavailable."
+        logEmpty = "Log is empty or unavailable.",
+        timelapseTitle = "Timelapse (moonraker-timelapse)",
+        timelapseEnabled = "Record timelapse",
+        timelapseParkHead = "Park toolhead",
+        timelapseAutoRender = "Auto-render after print",
+        timelapseRenderBtn = "Render video",
+        timelapseSaved = "Timelapse settings saved",
+        timelapseRenderStarted = "Timelapse render started"
     )
 }
 
@@ -686,7 +742,14 @@ internal fun printerToolsDefaultStringsMap(isCzech: Boolean): Map<String, String
         "throttleAlertTitle" to d.throttleAlertTitle,
         "throttleAlertDesc" to d.throttleAlertDesc,
         "logsTitle" to d.logsTitle,
-        "logEmpty" to d.logEmpty
+        "logEmpty" to d.logEmpty,
+        "timelapseTitle" to d.timelapseTitle,
+        "timelapseEnabled" to d.timelapseEnabled,
+        "timelapseParkHead" to d.timelapseParkHead,
+        "timelapseAutoRender" to d.timelapseAutoRender,
+        "timelapseRenderBtn" to d.timelapseRenderBtn,
+        "timelapseSaved" to d.timelapseSaved,
+        "timelapseRenderStarted" to d.timelapseRenderStarted
     )
 }
 
@@ -767,7 +830,14 @@ internal fun rememberPrinterToolsStrings(): PrinterToolsStrings {
             throttleAlertTitle = g("throttleAlertTitle", base.throttleAlertTitle),
             throttleAlertDesc = g("throttleAlertDesc", base.throttleAlertDesc),
             logsTitle = g("logsTitle", base.logsTitle),
-            logEmpty = g("logEmpty", base.logEmpty)
+            logEmpty = g("logEmpty", base.logEmpty),
+            timelapseTitle = g("timelapseTitle", base.timelapseTitle),
+            timelapseEnabled = g("timelapseEnabled", base.timelapseEnabled),
+            timelapseParkHead = g("timelapseParkHead", base.timelapseParkHead),
+            timelapseAutoRender = g("timelapseAutoRender", base.timelapseAutoRender),
+            timelapseRenderBtn = g("timelapseRenderBtn", base.timelapseRenderBtn),
+            timelapseSaved = g("timelapseSaved", base.timelapseSaved),
+            timelapseRenderStarted = g("timelapseRenderStarted", base.timelapseRenderStarted)
         )
     }
 }
@@ -1021,6 +1091,22 @@ fun CalibrationAndShaperCard(state: PrinterState, moonraker: MoonrakerClient) {
                         onClick = { showProbeWizard = true }
                     ) {
                         Text(f.probeWizardBtn, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (state.hasZTilt) {
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.zTiltAdjust() }
+                    ) {
+                        Text("Z_TILT_ADJUST", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (state.hasQuadGantryLevel) {
+                    OutlinedButton(
+                        enabled = !isPrinting,
+                        onClick = { moonraker.quadGantryLevel() }
+                    ) {
+                        Text("QUAD_GANTRY_LEVEL", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 OutlinedButton(
@@ -1441,6 +1527,7 @@ fun SystemHealthAndUpdatesDialog(
     val s = LocalStrings.current
     var stats by remember { mutableStateOf<SystemStatsInfo?>(null) }
     var updates by remember { mutableStateOf<List<UpdateRepoInfo>>(emptyList()) }
+    var timelapse by remember { mutableStateOf<TimelapseSettingsInfo?>(null) }
     var loading by remember { mutableStateOf(true) }
     var actionMsg by remember { mutableStateOf<String?>(null) }
     var activeLogName by remember { mutableStateOf<String?>(null) }
@@ -1455,6 +1542,9 @@ fun SystemHealthAndUpdatesDialog(
         }
         moonraker.fetchUpdateStatus { list, _ ->
             updates = list
+        }
+        moonraker.fetchTimelapseSettings { tl ->
+            timelapse = tl
         }
     }
 
@@ -1631,6 +1721,57 @@ fun SystemHealthAndUpdatesDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                timelapse?.let { tl ->
+                    HorizontalDivider()
+                    Text(f.timelapseTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.timelapseEnabled, style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = tl.enabled, onCheckedChange = { timelapse = tl.copy(enabled = it) })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.timelapseParkHead, style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = tl.parkhead, onCheckedChange = { timelapse = tl.copy(parkhead = it) })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.timelapseAutoRender, style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = tl.autorender, onCheckedChange = { timelapse = tl.copy(autorender = it) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("layermacro", "hyperlapse").forEach { mode ->
+                            FilterChip(
+                                selected = tl.mode == mode,
+                                onClick = { timelapse = tl.copy(mode = mode) },
+                                label = { Text(mode, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        listOf(24, 30, 60).forEach { fps ->
+                            FilterChip(
+                                selected = tl.outputFramerate == fps,
+                                onClick = { timelapse = tl.copy(outputFramerate = fps) },
+                                label = { Text("${fps}fps", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                moonraker.updateTimelapseSettings(tl) { ok, err ->
+                                    actionMsg = if (ok) f.timelapseSaved else "${s.errorPrefix}: $err"
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(s.save, style = MaterialTheme.typography.labelSmall) }
+                        FilledTonalButton(
+                            onClick = {
+                                moonraker.renderTimelapse { ok, err ->
+                                    actionMsg = if (ok) f.timelapseRenderStarted else "${s.errorPrefix}: $err"
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(f.timelapseRenderBtn, style = MaterialTheme.typography.labelSmall) }
                     }
                 }
 
