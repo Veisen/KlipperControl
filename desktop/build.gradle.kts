@@ -11,6 +11,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":slicer-profiles"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)

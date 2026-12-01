@@ -2230,13 +2230,13 @@
     });
   }
 
-  async function openGcodePreviewModal(filename) {
+  async function openGcodePreviewModal(filename, customPreviewUrl = null, init3D = false) {
     const s = S();
     const shortName = String(filename || '').split('/').pop();
     openModal(`
       <div class="card-header">
         <div style="min-width:0;flex:1">
-          <h3 class="card-title">${esc(s.gcodePreviewTitle || '2D G-Code Toolpath Preview')}</h3>
+          <h3 class="card-title" id="gcModalTitle">${esc(s.gcodePreviewTitle || 'G-Code Toolpath Preview')}</h3>
           <div class="subtext" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(shortName)}</div>
         </div>
         <button class="btn btn-sm" id="mClose">✕</button>
@@ -2248,7 +2248,8 @@
     document.getElementById('mClose').onclick = closeModal;
 
     try {
-      const data = await apiJson(`/api/files/gcode-preview?path=${encodeURIComponent(filename)}`);
+      const fetchUrl = customPreviewUrl || `/api/files/gcode-preview?path=${encodeURIComponent(filename)}`;
+      const data = await apiJson(fetchUrl);
       const body = document.getElementById('gcodePreviewBody');
       if (!body) return;
       const layers = data.layers || [];
@@ -2258,23 +2259,33 @@
       }
 
       const isPrintingSame = () => {
+        if (customPreviewUrl) return false;
         const p = appState.printer;
         const pf = String(p.filename || '');
         if (!pf || (p.printState !== 'printing' && p.printState !== 'paused')) return false;
         return pf === filename || pf.split('/').pop() === shortName;
       };
 
-      let layerIdx = 0;
+      let viewMode = init3D ? '3D' : '2D';
+      let layerIdx = viewMode === '3D' ? layers.length - 1 : 0;
       let zoom = 1;
       let panX = 0;
       let panY = 0;
+      let yaw3d = -0.65;
+      let pitch3d = 0.68;
+      let zoom3d = 1.0;
+      let colorByZ = false;
       let showTravel = false;
       let showGhost = true;
       let autoFollow = isPrintingSame();
 
       body.innerHTML = `
         <div style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;overflow:hidden">
-          <canvas id="gcodeCanvas" width="760" height="460" style="width:100%;height:420px;display:block;cursor:grab;touch-action:none"></canvas>
+          <canvas id="gcodeCanvas" width="760" height="460" style="width:100%;height:430px;display:block;cursor:grab;touch-action:none"></canvas>
+          <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
+            <button class="chip ${viewMode === '2D' ? 'active' : ''}" id="gcMode2D">${esc(s.gcodeView2D || '2D')}</button>
+            <button class="chip ${viewMode === '3D' ? 'active' : ''}" id="gcMode3D">${esc(s.gcodeView3D || '3D')}</button>
+          </div>
           <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
             <button class="btn btn-sm" id="gcZoomIn">+</button>
             <button class="btn btn-sm" id="gcZoomOut">−</button>
@@ -2288,13 +2299,14 @@
         ${layers.length > 1 ? `
           <div class="row" style="gap:8px">
             <button class="btn btn-sm" id="gcLayerPrev">−</button>
-            <input type="range" id="gcLayerSlider" min="0" max="${layers.length - 1}" value="0" style="flex:1;accent-color:var(--primary)"/>
+            <input type="range" id="gcLayerSlider" min="0" max="${layers.length - 1}" value="${layerIdx}" style="flex:1;accent-color:var(--primary)"/>
             <button class="btn btn-sm" id="gcLayerNext">+</button>
           </div>
         ` : ''}
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button class="chip" id="gcToggleTravel">${esc(s.gcodeShowTravel || 'Travel')}</button>
           <button class="chip active" id="gcToggleGhost">${esc(s.gcodeGhostLayers || 'All layers')}</button>
+          <button class="chip ${colorByZ ? 'active' : ''} ${viewMode === '3D' ? '' : 'hidden'}" id="gcToggleColorZ">${esc(s.gcodeColorByZ || 'Color by Z')}</button>
           ${isPrintingSame() ? `<button class="chip ${autoFollow ? 'active' : ''}" id="gcToggleAuto">${esc(s.gcodeAutoFollow || 'Follow live')}</button>` : ''}
         </div>
         ${data.truncated ? `<div class="subtext" style="color:var(--warning)">${esc(s.gcodeTruncated || 'Large file truncated for fast preview')}</div>` : ''}
@@ -2306,6 +2318,20 @@
       const layerInfo = document.getElementById('gcLayerInfo');
       const nozzleInfo = document.getElementById('gcNozzleInfo');
       const toolColors = ['#38bdf8', '#fb923c', '#34d399', '#c084fc', '#facc15', '#f472b6'];
+
+      const zColorForRatio = (t) => {
+        const r = Math.max(0, Math.min(1, t));
+        if (r < 0.33) {
+          const k = r / 0.33;
+          return `rgb(${Math.round(56 + k * 20)},${Math.round(189 + k * 40)},${Math.round(248 - k * 80)})`;
+        }
+        if (r < 0.66) {
+          const k = (r - 0.33) / 0.33;
+          return `rgb(${Math.round(76 + k * 174)},${Math.round(229 - k * 35)},${Math.round(168 - k * 140)})`;
+        }
+        const k = (r - 0.66) / 0.34;
+        return `rgb(${Math.round(250 - k * 6)},${Math.round(194 - k * 100)},${Math.round(28 + k * 154)})`;
+      };
 
       const syncLiveLayer = () => {
         if (!autoFollow || !isPrintingSame()) return;
@@ -2320,6 +2346,150 @@
             if (d < bestDiff) { bestDiff = d; best = i; }
           }
           layerIdx = best;
+        }
+      };
+
+      const draw3D = (p, bedMinX, bedMaxX, bedMinY, bedMaxY, worldW, worldH) => {
+        const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
+        const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
+        const maxZ = Math.max(20, Number(layers[layers.length - 1]?.z || 20));
+        const midX = (bMinX + bMaxX) / 2;
+        const midY = (bMinY + bMaxY) / 2;
+        const midZ = Math.min(maxZ * 0.4, 80);
+        const span = Math.max(bMaxX - bMinX, bMaxY - bMinY, maxZ, 80);
+        const effScale = (Math.min(canvas.width, canvas.height) * 0.62 / span) * zoom3d;
+
+        const cy = Math.cos(yaw3d), sy_ = Math.sin(yaw3d);
+        const cp = Math.cos(pitch3d), sp = Math.sin(pitch3d);
+        const camDist = span * 2.8;
+
+        const proj = (wx, wy, wz) => {
+          const dx = wx - midX;
+          const dy = wy - midY;
+          const dz = wz - midZ;
+          const x1 = dx * cy - dy * sy_;
+          const y1 = dx * sy_ + dy * cy;
+          const y2 = y1 * cp - dz * sp;
+          const z2 = y1 * sp + dz * cp;
+          const persp = camDist / Math.max(20, camDist + y2);
+          return [
+            canvas.width / 2 + x1 * effScale * persp,
+            canvas.height * 0.56 - z2 * effScale * persp
+          ];
+        };
+
+        // Bed polygon
+        const [p0x, p0y] = proj(bMinX, bMinY, 0);
+        const [p1x, p1y] = proj(bMaxX, bMinY, 0);
+        const [p2x, p2y] = proj(bMaxX, bMaxY, 0);
+        const [p3x, p3y] = proj(bMinX, bMaxY, 0);
+        ctx.fillStyle = 'rgba(20, 30, 48, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Bed grid at Z=0
+        ctx.strokeStyle = 'rgba(51,65,85,0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+          const [ax, ay] = proj(gx, bMinY, 0);
+          const [bx, by] = proj(gx, bMaxY, 0);
+          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        }
+        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+          const [ax, ay] = proj(bMinX, gy, 0);
+          const [bx, by] = proj(bMaxX, gy, 0);
+          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+
+        // Origin axes
+        const [ox, oy] = proj(bMinX, bMinY, 0);
+        const [xx, xy] = proj(bMinX + 35, bMinY, 0);
+        const [yx, yy] = proj(bMinX, bMinY + 35, 0);
+        const [zx, zy] = proj(bMinX, bMinY, 35);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(xx, xy); ctx.stroke();
+        ctx.strokeStyle = '#22c55e'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(yx, yy); ctx.stroke();
+        ctx.strokeStyle = '#3b82f6'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(zx, zy); ctx.stroke();
+
+        // Extrusion layers up to layerIdx
+        const startLi = showGhost ? 0 : layerIdx;
+        let estSegs = 0;
+        for (let li = startLi; li < layerIdx; li++) estSegs += Math.floor((layers[li].segs || []).length / 6);
+        const maxBgSegs = 16000;
+        const segSkip = estSegs > maxBgSegs ? Math.ceil(estSegs / maxBgSegs) * 6 : 6;
+
+        for (let li = startLi; li <= layerIdx; li++) {
+          const lyr = layers[li];
+          const segs = lyr.segs || [];
+          const lz = Number(lyr.z || 0);
+          const isCur = li === layerIdx;
+          const step = isCur ? 6 : segSkip;
+          if (colorByZ) {
+            ctx.strokeStyle = zColorForRatio(lz / maxZ);
+            ctx.lineWidth = isCur ? 2.2 : 1.15;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < segs.length; i += step) {
+              if (segs[i + 5] === 0) {
+                const [ax, ay] = proj(segs[i], segs[i + 1], lz);
+                const [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
+                ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+              }
+            }
+            ctx.stroke();
+          } else {
+            for (let t = 0; t < toolColors.length; t++) {
+              let started = false;
+              for (let i = 0; i + 5 < segs.length; i += step) {
+                if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
+                  if (!started) {
+                    ctx.strokeStyle = toolColors[t];
+                    ctx.globalAlpha = isCur ? 1.0 : 0.72;
+                    ctx.lineWidth = isCur ? 2.2 : 1.15;
+                    ctx.beginPath();
+                    started = true;
+                  }
+                  const [ax, ay] = proj(segs[i], segs[i + 1], lz);
+                  const [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
+                  ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+                }
+              }
+              if (started) ctx.stroke();
+            }
+            ctx.globalAlpha = 1.0;
+          }
+        }
+
+        if (showTravel) {
+          const curSegs = layers[layerIdx].segs || [];
+          const lz = Number(layers[layerIdx].z || 0);
+          ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let i = 0; i + 5 < curSegs.length; i += 6) {
+            if (curSegs[i + 5] === 1) {
+              const [ax, ay] = proj(curSegs[i], curSegs[i + 1], lz);
+              const [bx, by] = proj(curSegs[i + 2], curSegs[i + 3], lz);
+              ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+            }
+          }
+          ctx.stroke();
+        }
+
+        if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
+          const nz = p.toolheadZ != null ? p.toolheadZ : Number(layers[layerIdx].z || 0);
+          const [nx, ny] = proj(p.toolheadX, p.toolheadY, nz);
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(nx, ny, 7, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = '#fca5a5';
+          ctx.beginPath(); ctx.arc(nx, ny, 3, 0, Math.PI * 2); ctx.fill();
         }
       };
 
@@ -2338,116 +2508,110 @@
         const worldW = Math.max(50, bedMaxX - bedMinX);
         const worldH = Math.max(50, bedMaxY - bedMinY);
 
-        const pad = 18;
-        const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
-        const effScale = baseScale * zoom;
-        const cx = canvas.width / 2 + panX;
-        const cy = canvas.height / 2 + panY;
-        const midX = (bedMinX + bedMaxX) / 2;
-        const midY = (bedMinY + bedMaxY) / 2;
-        const sx = (wx) => cx + (wx - midX) * effScale;
-        const sy = (wy) => cy - (wy - midY) * effScale;
-
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        // Bed grid
-        const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
-        const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
-        ctx.strokeStyle = '#141c2b';
-        ctx.lineWidth = 1;
-        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-          ctx.beginPath();
-          ctx.moveTo(sx(gx), sy(bMaxY));
-          ctx.lineTo(sx(gx), sy(bMinY));
-          ctx.stroke();
-        }
-        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-          ctx.beginPath();
-          ctx.moveTo(sx(bMinX), sy(gy));
-          ctx.lineTo(sx(bMaxX), sy(gy));
-          ctx.stroke();
-        }
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
+        const cur = layers[layerIdx];
+        const segs = cur.segs || [];
 
-        // Exclude object polygons
-        const exSet = new Set(p.excludedObjectNames || []);
-        (p.excludeObjects || []).forEach(obj => {
-          if (!obj.polygon || obj.polygon.length < 3) return;
-          ctx.beginPath();
-          obj.polygon.forEach(([x, y], i) => {
-            if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
-          });
-          ctx.closePath();
-          ctx.fillStyle = exSet.has(obj.name) ? 'rgba(248,113,113,0.3)' : (p.currentObject === obj.name ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.14)');
-          ctx.fill();
-        });
+        if (viewMode === '3D') {
+          draw3D(p, bedMinX, bedMaxX, bedMinY, bedMaxY, worldW, worldH);
+        } else {
+          const pad = 18;
+          const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
+          const effScale = baseScale * zoom;
+          const cx = canvas.width / 2 + panX;
+          const cy = canvas.height / 2 + panY;
+          const midX = (bedMinX + bedMaxX) / 2;
+          const midY = (bedMinY + bedMaxY) / 2;
+          const sx = (wx) => cx + (wx - midX) * effScale;
+          const sy = (wy) => cy - (wy - midY) * effScale;
 
-        // Ghost background layers
-        if (showGhost && layerIdx > 0) {
-          ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+          const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
+          const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
+          ctx.strokeStyle = '#141c2b';
           ctx.lineWidth = 1;
-          const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
-          for (let li = 0; li < layerIdx; li += stepLayer) {
-            const segs = layers[li].segs || [];
-            const segStep = Math.max(1, Math.floor((segs.length / 6) / 300)) * 6;
+          for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+            ctx.beginPath(); ctx.moveTo(sx(gx), sy(bMaxY)); ctx.lineTo(sx(gx), sy(bMinY)); ctx.stroke();
+          }
+          for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+            ctx.beginPath(); ctx.moveTo(sx(bMinX), sy(gy)); ctx.lineTo(sx(bMaxX), sy(gy)); ctx.stroke();
+          }
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
+
+          const exSet = new Set(p.excludedObjectNames || []);
+          (p.excludeObjects || []).forEach(obj => {
+            if (!obj.polygon || obj.polygon.length < 3) return;
             ctx.beginPath();
-            for (let i = 0; i + 5 < segs.length; i += segStep) {
-              if (segs[i + 5] === 0) {
+            obj.polygon.forEach(([x, y], i) => {
+              if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
+            });
+            ctx.closePath();
+            ctx.fillStyle = exSet.has(obj.name) ? 'rgba(248,113,113,0.3)' : (p.currentObject === obj.name ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.14)');
+            ctx.fill();
+          });
+
+          if (showGhost && layerIdx > 0) {
+            ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+            ctx.lineWidth = 1;
+            const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
+            for (let li = 0; li < layerIdx; li += stepLayer) {
+              const bSegs = layers[li].segs || [];
+              const segStep = Math.max(1, Math.floor((bSegs.length / 6) / 300)) * 6;
+              ctx.beginPath();
+              for (let i = 0; i + 5 < bSegs.length; i += segStep) {
+                if (bSegs[i + 5] === 0) {
+                  ctx.moveTo(sx(bSegs[i]), sy(bSegs[i + 1]));
+                  ctx.lineTo(sx(bSegs[i + 2]), sy(bSegs[i + 3]));
+                }
+              }
+              ctx.stroke();
+            }
+          }
+
+          if (showTravel) {
+            ctx.strokeStyle = 'rgba(100,116,139,0.32)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < segs.length; i += 6) {
+              if (segs[i + 5] === 1) {
                 ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
                 ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
               }
             }
             ctx.stroke();
           }
-        }
-
-        // Current layer
-        const cur = layers[layerIdx];
-        const segs = cur.segs || [];
-        if (showTravel) {
-          ctx.strokeStyle = 'rgba(100,116,139,0.32)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          for (let i = 0; i + 5 < segs.length; i += 6) {
-            if (segs[i + 5] === 1) {
-              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
-              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
-            }
-          }
-          ctx.stroke();
-        }
-        for (let t = 0; t < toolColors.length; t++) {
-          let started = false;
-          for (let i = 0; i + 5 < segs.length; i += 6) {
-            if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
-              if (!started) {
-                ctx.strokeStyle = toolColors[t];
-                ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, zoom)));
-                ctx.lineCap = 'round';
-                ctx.beginPath();
-                started = true;
+          for (let t = 0; t < toolColors.length; t++) {
+            let started = false;
+            for (let i = 0; i + 5 < segs.length; i += 6) {
+              if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
+                if (!started) {
+                  ctx.strokeStyle = toolColors[t];
+                  ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, zoom)));
+                  ctx.lineCap = 'round';
+                  ctx.beginPath();
+                  started = true;
+                }
+                ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+                ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
               }
-              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
-              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
             }
+            if (started) ctx.stroke();
           }
-          if (started) ctx.stroke();
-        }
 
-        // Live nozzle crosshair
-        if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
-          const nx = sx(p.toolheadX), ny = sy(p.toolheadY);
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(nx, ny, 6, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = '#fca5a5';
-          ctx.beginPath();
-          ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
-          ctx.fill();
+          if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
+            const nx = sx(p.toolheadX), ny = sy(p.toolheadY);
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(nx, ny, 6, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = '#fca5a5';
+            ctx.beginPath();
+            ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
         if (slider) slider.value = String(layerIdx);
@@ -2468,26 +2632,56 @@
         draw();
       };
 
+      const updateModeUi = () => {
+        document.getElementById('gcMode2D')?.classList.toggle('active', viewMode === '2D');
+        document.getElementById('gcMode3D')?.classList.toggle('active', viewMode === '3D');
+        document.getElementById('gcToggleColorZ')?.classList.toggle('hidden', viewMode !== '3D');
+        const titleEl = document.getElementById('gcModalTitle');
+        if (titleEl) titleEl.textContent = `${viewMode} ${s.gcodePreviewTitle || 'G-Code Toolpath Preview'}`;
+      };
+      updateModeUi();
+
       let dragging = false, lastX = 0, lastY = 0;
       canvas.onpointerdown = (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; };
       canvas.onpointermove = (e) => {
         if (!dragging) return;
-        panX += e.clientX - lastX;
-        panY += e.clientY - lastY;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
         lastX = e.clientX;
         lastY = e.clientY;
+        if (viewMode === '3D') {
+          yaw3d -= dx * 0.008;
+          pitch3d = Math.max(-0.2, Math.min(1.5, pitch3d + dy * 0.008));
+        } else {
+          panX += dx;
+          panY += dy;
+        }
         draw();
       };
       canvas.onpointerup = () => { dragging = false; canvas.style.cursor = 'grab'; };
       canvas.onwheel = (e) => {
         e.preventDefault();
-        zoom = Math.max(0.6, Math.min(14, zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
+        const f = e.deltaY < 0 ? 1.15 : 0.87;
+        if (viewMode === '3D') zoom3d = Math.max(0.4, Math.min(8, zoom3d * f));
+        else zoom = Math.max(0.6, Math.min(14, zoom * f));
         draw();
       };
 
-      document.getElementById('gcZoomIn').onclick = () => { zoom = Math.min(14, zoom * 1.35); draw(); };
-      document.getElementById('gcZoomOut').onclick = () => { zoom = Math.max(0.6, zoom / 1.35); draw(); };
-      document.getElementById('gcZoomReset').onclick = () => { zoom = 1; panX = 0; panY = 0; draw(); };
+      document.getElementById('gcMode2D').onclick = () => { viewMode = '2D'; updateModeUi(); draw(); };
+      document.getElementById('gcMode3D').onclick = () => { viewMode = '3D'; if (layerIdx === 0 && layers.length > 1) layerIdx = layers.length - 1; updateModeUi(); draw(); };
+      document.getElementById('gcZoomIn').onclick = () => {
+        if (viewMode === '3D') zoom3d = Math.min(8, zoom3d * 1.3); else zoom = Math.min(14, zoom * 1.35);
+        draw();
+      };
+      document.getElementById('gcZoomOut').onclick = () => {
+        if (viewMode === '3D') zoom3d = Math.max(0.4, zoom3d / 1.3); else zoom = Math.max(0.6, zoom / 1.35);
+        draw();
+      };
+      document.getElementById('gcZoomReset').onclick = () => {
+        if (viewMode === '3D') { yaw3d = -0.65; pitch3d = 0.68; zoom3d = 1.0; }
+        else { zoom = 1; panX = 0; panY = 0; }
+        draw();
+      };
       if (slider) {
         slider.oninput = () => {
           autoFollow = false;
@@ -2518,6 +2712,11 @@
         e.currentTarget.classList.toggle('active', showGhost);
         draw();
       };
+      document.getElementById('gcToggleColorZ').onclick = (e) => {
+        colorByZ = !colorByZ;
+        e.currentTarget.classList.toggle('active', colorByZ);
+        draw();
+      };
       document.getElementById('gcToggleAuto')?.addEventListener('click', (e) => {
         autoFollow = !autoFollow;
         e.currentTarget.classList.toggle('active', autoFollow);
@@ -2526,6 +2725,938 @@
       });
     } catch (e) {
       const body = document.getElementById('gcodePreviewBody');
+      if (body) body.innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
+    }
+  }
+
+  function buildCalibrationCubeStlModel(sizeMm = 20) {
+    const h = sizeMm / 2;
+    const v = [
+      [-h, -h, 0], [h, -h, 0], [h, h, 0], [-h, h, 0],
+      [-h, -h, sizeMm], [h, -h, sizeMm], [h, h, sizeMm], [-h, h, sizeMm]
+    ];
+    const quads = [
+      [[0, 2, 1], [0, 3, 2], [0, 0, -1]],
+      [[4, 5, 6], [4, 6, 7], [0, 0, 1]],
+      [[0, 1, 5], [0, 5, 4], [0, -1, 0]],
+      [[1, 2, 6], [1, 6, 5], [1, 0, 0]],
+      [[2, 3, 7], [2, 7, 6], [0, 1, 0]],
+      [[3, 0, 4], [3, 4, 7], [-1, 0, 0]]
+    ];
+    const tris = new Float32Array(12 * 12);
+    let o = 0;
+    quads.forEach(([t1, t2, n]) => {
+      [t1, t2].forEach(tri => {
+        tris[o++] = n[0]; tris[o++] = n[1]; tris[o++] = n[2];
+        tri.forEach(vi => { tris[o++] = v[vi][0]; tris[o++] = v[vi][1]; tris[o++] = v[vi][2]; });
+      });
+    });
+    return {
+      tris,
+      triCount: 12,
+      minX: -h, maxX: h,
+      minY: -h, maxY: h,
+      minZ: 0, maxZ: sizeMm,
+      sizeX: sizeMm, sizeY: sizeMm, sizeZ: sizeMm
+    };
+  }
+
+  function parseStlBuffer(arrayBuffer) {
+    const MAX_TRIS = 12000;
+    const len = arrayBuffer.byteLength;
+    const dv = new DataView(arrayBuffer);
+    let isBinary = false;
+    if (len >= 84) {
+      const count = dv.getUint32(80, true);
+      if (84 + count * 50 === len || (count > 0 && count < 5000000 && 84 + count * 50 <= len)) {
+        isBinary = true;
+      }
+    }
+
+    const raw = [];
+    if (isBinary) {
+      const count = dv.getUint32(80, true);
+      const step = Math.max(1, Math.ceil(count / MAX_TRIS));
+      for (let i = 0; i < count; i += step) {
+        const off = 84 + i * 50;
+        if (off + 48 > len) break;
+        const nx = dv.getFloat32(off, true);
+        const ny = dv.getFloat32(off + 4, true);
+        const nz = dv.getFloat32(off + 8, true);
+        const x1 = dv.getFloat32(off + 12, true), y1 = dv.getFloat32(off + 16, true), z1 = dv.getFloat32(off + 20, true);
+        const x2 = dv.getFloat32(off + 24, true), y2 = dv.getFloat32(off + 28, true), z2 = dv.getFloat32(off + 32, true);
+        const x3 = dv.getFloat32(off + 36, true), y3 = dv.getFloat32(off + 40, true), z3 = dv.getFloat32(off + 44, true);
+        raw.push(nx, ny, nz, x1, y1, z1, x2, y2, z2, x3, y3, z3);
+      }
+    } else {
+      const text = new TextDecoder('utf-8').decode(arrayBuffer);
+      const lines = text.split(/\r?\n/);
+      let n = [0, 0, 1];
+      let verts = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (line.startsWith('facet normal')) {
+          const p = line.split(/\s+/);
+          n = [parseFloat(p[2]) || 0, parseFloat(p[3]) || 0, parseFloat(p[4]) || 1];
+          verts = [];
+        } else if (line.startsWith('vertex')) {
+          const p = line.split(/\s+/);
+          verts.push([parseFloat(p[1]) || 0, parseFloat(p[2]) || 0, parseFloat(p[3]) || 0]);
+          if (verts.length === 3) {
+            raw.push(n[0], n[1], n[2], ...verts[0], ...verts[1], ...verts[2]);
+            verts = [];
+          }
+        }
+      }
+    }
+
+    const totalTris = Math.floor(raw.length / 12);
+    if (totalTris === 0) return null;
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < totalTris; i++) {
+      const b = i * 12;
+      for (let k = 0; k < 3; k++) {
+        const x = raw[b + 3 + k * 3];
+        const y = raw[b + 4 + k * 3];
+        const z = raw[b + 5 + k * 3];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      }
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const step = Math.max(1, Math.ceil(totalTris / MAX_TRIS));
+    const kept = [];
+    for (let i = 0; i < totalTris; i += step) {
+      const b = i * 12;
+      kept.push(
+        raw[b], raw[b + 1], raw[b + 2],
+        raw[b + 3] - cx, raw[b + 4] - cy, raw[b + 5] - minZ,
+        raw[b + 6] - cx, raw[b + 7] - cy, raw[b + 8] - minZ,
+        raw[b + 9] - cx, raw[b + 10] - cy, raw[b + 11] - minZ
+      );
+    }
+    return {
+      tris: new Float32Array(kept),
+      triCount: Math.floor(kept.length / 12),
+      minX: minX - cx, maxX: maxX - cx,
+      minY: minY - cy, maxY: maxY - cy,
+      minZ: 0, maxZ: maxZ - minZ,
+      sizeX: maxX - minX, sizeY: maxY - minY, sizeZ: maxZ - minZ
+    };
+  }
+
+  async function openOrcaProfileBrowserModal(category, onSelect) {
+    const s = S();
+    const host = document.createElement('div');
+    host.className = 'modal-backdrop';
+    host.style.zIndex = '115';
+    host.innerHTML = `
+      <div class="modal-box" style="max-width:780px">
+        <div class="card-header">
+          <h3 class="card-title">GitHub OrcaSlicer Profily (${esc(category)})</h3>
+          <button class="btn btn-sm" id="obClose">✕</button>
+        </div>
+        <div id="obBody" class="col-stack">
+          <div class="subtext">${esc(s.loading || 'Načítám...')}</div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(host);
+    const closeSub = () => host.remove();
+    host.querySelector('#obClose').onclick = closeSub;
+
+    try {
+      const vData = await apiJson('/api/slicer/profiles/vendors');
+      const vendors = vData.vendors || [];
+      let curVendor = vendors.includes('Snapmaker') ? 'Snapmaker' : (vendors.includes('Generic') ? 'Generic' : (vendors[0] || ''));
+      let bundle = null;
+      let search = '';
+      let showBase = false;
+
+      const body = host.querySelector('#obBody');
+      const renderBrowser = () => {
+        const listRaw = !bundle ? [] : (
+          category === 'MACHINE' ? (bundle.machines || []) :
+          category === 'PROCESS' ? (bundle.processes || []) :
+          (bundle.filaments || [])
+        );
+        const filtered = listRaw.filter(it => {
+          if (!showBase && it.isBase) return false;
+          if (search.trim() && !it.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
+          return true;
+        });
+
+        body.innerHTML = `
+          <div class="row">
+            <div class="field"><label>Vendor</label>
+              <select class="select" id="obVendor">
+                ${vendors.map(v => `<option value="${esc(v)}" ${v === curVendor ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>${esc(s.searchFilePlaceholder || 'Hledat')}</label>
+              <input class="input" id="obSearch" value="${esc(search)}" placeholder="PLA, 0.20mm, Snapmaker..."/>
+            </div>
+            <button class="btn btn-sm" id="obRefresh">${esc(s.refresh || 'Obnovit')}</button>
+          </div>
+          <div class="row-between">
+            <label class="switch"><input type="checkbox" id="obShowBase" ${showBase ? 'checked' : ''}/><span>Zobrazit i @base šablony</span></label>
+            <span class="subtext">${filtered.length} profilů</span>
+          </div>
+          <div id="obList" class="col-stack" style="max-height:360px;overflow-y:auto">
+            ${filtered.slice(0, 120).map(it => `
+              <div class="file-row" data-ob-pick="${esc(it.name)}" style="cursor:pointer;padding:8px 10px">
+                <div class="file-meta">
+                  <div class="file-name">${esc(it.name)}</div>
+                  <div class="subtext">${esc(it.vendor)}${it.isBase ? ' • @base' : ''}</div>
+                </div>
+                <button class="btn btn-sm btn-tonal">Použít</button>
+              </div>
+            `).join('') || `<div class="subtext">Žádné profily neodpovídají filtru.</div>`}
+          </div>
+        `;
+
+        body.querySelector('#obVendor').onchange = async (e) => {
+          curVendor = e.target.value;
+          await loadVendor(false);
+        };
+        body.querySelector('#obRefresh').onclick = () => loadVendor(true);
+        body.querySelector('#obSearch').oninput = (e) => { search = e.target.value; renderBrowser(); };
+        body.querySelector('#obShowBase').onchange = (e) => { showBase = e.target.checked; renderBrowser(); };
+        body.querySelectorAll('[data-ob-pick]').forEach(row => {
+          row.onclick = async () => {
+            const name = row.dataset.obPick;
+            row.style.opacity = '0.5';
+            try {
+              const resolved = await apiJson('/api/slicer/profiles/resolve', {
+                method: 'POST',
+                body: JSON.stringify({ vendor: curVendor, name, type: category })
+              });
+              closeSub();
+              onSelect(resolved);
+            } catch (err) {
+              row.style.opacity = '1';
+              toast(s.errorTitle || 'Chyba', err.message, 'error');
+            }
+          };
+        });
+      };
+
+      const loadVendor = async (force) => {
+        body.innerHTML = `<div class="subtext">${esc(s.loading || 'Načítám...')} (${esc(curVendor)})</div>`;
+        bundle = await apiJson(`/api/slicer/profiles/bundle?vendor=${encodeURIComponent(curVendor)}${force ? '&refresh=1' : ''}`);
+        renderBrowser();
+      };
+
+      if (curVendor) await loadVendor(false);
+    } catch (e) {
+      host.querySelector('#obBody').innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
+    }
+  }
+
+  async function openSlicerModal() {
+    const s = S();
+    const st = {
+      status: null,
+      snapshot: {
+        printerName: appState.activeProfile?.name || 'Klipper',
+        bedMinX: appState.printer.bedMinX ?? 0,
+        bedMinY: appState.printer.bedMinY ?? 0,
+        bedMaxX: appState.printer.bedMaxX ?? 270,
+        bedMaxY: appState.printer.bedMaxY ?? 270,
+        bedWidth: Math.max(50, (appState.printer.bedMaxX ?? 270) - (appState.printer.bedMinX ?? 0)),
+        bedDepth: Math.max(50, (appState.printer.bedMaxY ?? 270) - (appState.printer.bedMinY ?? 0)),
+        maxPrintHeight: 270,
+        nozzleDiameter: 0.4,
+        feedMode: 'SINGLE_EXTRUDER',
+        hasChangeToolMacro: false
+      },
+      slots: [],
+      multiExtruderActive: false,
+      useAceChangeToolMacro: false,
+      primarySlotIndex: 0,
+      settings: {
+        layerHeight: 0.2,
+        firstLayerHeight: 0.25,
+        perimeters: 2,
+        topSolidLayers: 4,
+        bottomSolidLayers: 4,
+        fillDensity: 0.15,
+        fillPattern: 'gyroid',
+        printSpeed: 180,
+        travelSpeed: 350,
+        firstLayerSpeed: 50,
+        retractLength: 0.8,
+        retractSpeed: 45,
+        supportEnabled: false,
+        supportType: 'normal',
+        supportAngle: 45,
+        brimWidth: 0,
+        skirtLoops: 1,
+        wipeTowerEnabled: true,
+        wipeTowerWidth: 50
+      },
+      machineProfile: null,
+      processProfile: null,
+      filamentProfiles: {},
+      file: null,
+      fileName: 'calibration_cube_20mm.stl',
+      useCalibrationCube: true,
+      model3d: buildCalibrationCubeStlModel(20),
+      scale: 1.0,
+      rotationZDeg: 0,
+      centerOnBed: true,
+      outputName: 'calibration_cube_20mm.gcode',
+      yaw: -0.65,
+      pitch: 0.65,
+      zoom: 1.0,
+      wireframe: false,
+      slicing: false,
+      sliceResult: null,
+      sliceError: ''
+    };
+
+    openModal(`
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">🔪 ${esc(s.orcaSlicerTitle || 'Orca Slicer (Multi-ACE & Profily)')}</h3>
+          <div class="subtext" id="slHeaderSub">${esc(s.loading || 'Načítám...')}</div>
+        </div>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div id="slBody" class="col-stack">
+        <div class="card subtext" style="text-align:center;padding:30px">${esc(s.loading || 'Načítám...')}</div>
+      </div>
+    `, true);
+    document.getElementById('mClose').onclick = closeModal;
+
+    const loadStatus = async (preserveSlots = false) => {
+      const data = await apiJson('/api/slicer/status');
+      st.status = data;
+      if (data.snapshot) st.snapshot = Object.assign({}, st.snapshot, data.snapshot);
+      if (!preserveSlots || st.slots.length === 0) {
+        st.slots = (data.slots || []).map(sl => Object.assign({}, sl));
+        st.multiExtruderActive = st.slots.filter(x => x.enabled).length > 1;
+        st.useAceChangeToolMacro = !!st.snapshot.hasChangeToolMacro;
+      }
+      const subEl = document.getElementById('slHeaderSub');
+      if (subEl) {
+        subEl.textContent = data.binaryAvailable
+          ? `OrcaSlicer CLI: ${data.version || 'OK'} • ${st.snapshot.printerName}`
+          : (s.orcaBinaryMissing || 'OrcaSlicer CLI nenalezen');
+      }
+    };
+
+    const drawBedModelPreview = () => {
+      const canvas = document.getElementById('slModelCanvas');
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const bMinX = st.snapshot.bedMinX ?? 0;
+      const bMinY = st.snapshot.bedMinY ?? 0;
+      const bW = Math.max(50, st.snapshot.bedWidth ?? 270);
+      const bD = Math.max(50, st.snapshot.bedDepth ?? 270);
+      const bMaxX = bMinX + bW;
+      const bMaxY = bMinY + bD;
+      const bH = Math.max(50, st.snapshot.maxPrintHeight ?? 270);
+      const midX = (bMinX + bMaxX) / 2;
+      const midY = (bMinY + bMaxY) / 2;
+      const span = Math.max(bW, bD, bH * 0.65);
+      const effScale = (Math.min(canvas.width, canvas.height) * 0.6 / span) * st.zoom;
+
+      const cy = Math.cos(st.yaw), sy_ = Math.sin(st.yaw);
+      const cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+      const camDist = span * 3.0;
+
+      const proj = (wx, wy, wz) => {
+        const dx = wx - midX;
+        const dy = wy - midY;
+        const dz = wz - Math.min(45, bH * 0.15);
+        const x1 = dx * cy - dy * sy_;
+        const y1 = dx * sy_ + dy * cy;
+        const y2 = y1 * cp - dz * sp;
+        const z2 = y1 * sp + dz * cp;
+        const persp = camDist / Math.max(30, camDist + y2);
+        return [
+          canvas.width / 2 + x1 * effScale * persp,
+          canvas.height * 0.6 - z2 * effScale * persp,
+          y2
+        ];
+      };
+
+      // Build plate surface
+      const c0 = proj(bMinX, bMinY, 0), c1 = proj(bMaxX, bMinY, 0), c2 = proj(bMaxX, bMaxY, 0), c3 = proj(bMinX, bMaxY, 0);
+      ctx.fillStyle = 'rgba(20, 30, 48, 0.82)';
+      ctx.beginPath(); ctx.moveTo(c0[0], c0[1]); ctx.lineTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]); ctx.lineTo(c3[0], c3[1]); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      // Grid 50mm
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+        const a = proj(gx, bMinY, 0), b = proj(gx, bMaxY, 0);
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      }
+      for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+        const a = proj(bMinX, gy, 0), b = proj(bMaxX, gy, 0);
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      }
+      ctx.stroke();
+
+      // Top volume frame outline
+      const t0 = proj(bMinX, bMinY, bH), t1 = proj(bMaxX, bMinY, bH), t2 = proj(bMaxX, bMaxY, bH), t3 = proj(bMinX, bMaxY, bH);
+      ctx.strokeStyle = 'rgba(51,65,85,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(c0[0], c0[1]); ctx.lineTo(t0[0], t0[1]);
+      ctx.moveTo(c1[0], c1[1]); ctx.lineTo(t1[0], t1[1]);
+      ctx.moveTo(c2[0], c2[1]); ctx.lineTo(t2[0], t2[1]);
+      ctx.moveTo(c3[0], c3[1]); ctx.lineTo(t3[0], t3[1]);
+      ctx.moveTo(t0[0], t0[1]); ctx.lineTo(t1[0], t1[1]); ctx.lineTo(t2[0], t2[1]); ctx.lineTo(t3[0], t3[1]); ctx.closePath();
+      ctx.stroke();
+
+      // Wipe tower footprint
+      if (st.multiExtruderActive && st.settings.wipeTowerEnabled) {
+        const wtw = Math.max(25, Math.min(80, st.settings.wipeTowerWidth || 50));
+        const wx1 = bMaxX - 18, wx0 = wx1 - wtw, wy1 = bMaxY - 18, wy0 = wy1 - 24;
+        const p0 = proj(wx0, wy0, 0), p1 = proj(wx1, wy0, 0), p2 = proj(wx1, wy1, 0), p3 = proj(wx0, wy1, 0);
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.25)';
+        ctx.strokeStyle = '#fb923c';
+        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+
+      // 3D Model triangles
+      const mdl = st.model3d;
+      let outOfBounds = false;
+      const dimEl = document.getElementById('slModelDims');
+      const oobEl = document.getElementById('slOobWarn');
+
+      if (mdl && mdl.tris) {
+        const rad = (st.rotationZDeg * Math.PI) / 180;
+        const cr = Math.cos(rad), sr = Math.sin(rad);
+        const sc = Math.max(0.05, Number(st.scale) || 1);
+        const cxM = midX, cyM = midY;
+        const primarySlot = st.slots.find(sl => sl.slotIndex === st.primarySlotIndex) || st.slots[0];
+        const baseCss = primarySlot?.colorCss || '#38bdf8';
+        const rgb = parseInt(baseCss.replace('#', ''), 16) || 0x38bdf8;
+        const baseR = (rgb >> 16) & 255, baseG = (rgb >> 8) & 255, baseB = rgb & 255;
+
+        let minMX = Infinity, maxMX = -Infinity, minMY = Infinity, maxMY = -Infinity, maxMZ = 0;
+        const trisToDraw = [];
+        const tris = mdl.tris;
+        for (let i = 0; i < mdl.triCount; i++) {
+          const b = i * 12;
+          const nx = tris[b] * cr - tris[b + 1] * sr;
+          const ny = tris[b] * sr + tris[b + 1] * cr;
+          const nz = tris[b + 2];
+
+          const pts = [];
+          let depthSum = 0;
+          for (let k = 0; k < 3; k++) {
+            const lx = tris[b + 3 + k * 3] * sc;
+            const ly = tris[b + 4 + k * 3] * sc;
+            const lz = tris[b + 5 + k * 3] * sc;
+            const wx = cxM + (lx * cr - ly * sr);
+            const wy = cyM + (lx * sr + ly * cr);
+            if (wx < minMX) minMX = wx; if (wx > maxMX) maxMX = wx;
+            if (wy < minMY) minMY = wy; if (wy > maxMY) maxMY = wy;
+            if (lz > maxMZ) maxMZ = lz;
+            const pr = proj(wx, wy, lz);
+            pts.push(pr[0], pr[1]);
+            depthSum += pr[2];
+          }
+          const light = Math.max(0.28, Math.min(1.0, 0.45 + (nx * 0.25 - ny * 0.35 + nz * 0.7) * 0.45));
+          trisToDraw.push({ pts, depth: depthSum / 3, light });
+        }
+
+        trisToDraw.sort((a, b) => b.depth - a.depth);
+        if (st.wireframe) {
+          ctx.strokeStyle = baseCss;
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          for (const t of trisToDraw) {
+            ctx.moveTo(t.pts[0], t.pts[1]);
+            ctx.lineTo(t.pts[2], t.pts[3]);
+            ctx.lineTo(t.pts[4], t.pts[5]);
+            ctx.closePath();
+          }
+          ctx.stroke();
+        } else {
+          for (const t of trisToDraw) {
+            const r = Math.min(255, Math.round(baseR * t.light));
+            const g = Math.min(255, Math.round(baseG * t.light));
+            const bl = Math.min(255, Math.round(baseB * t.light));
+            ctx.fillStyle = `rgb(${r},${g},${bl})`;
+            ctx.strokeStyle = `rgba(${r},${g},${bl},0.85)`;
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.moveTo(t.pts[0], t.pts[1]);
+            ctx.lineTo(t.pts[2], t.pts[3]);
+            ctx.lineTo(t.pts[4], t.pts[5]);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        outOfBounds = minMX < bMinX || maxMX > bMaxX || minMY < bMinY || maxMY > bMaxY || maxMZ > bH;
+        if (dimEl) dimEl.textContent = `${(maxMX - minMX).toFixed(1)} × ${(maxMY - minMY).toFixed(1)} × ${maxMZ.toFixed(1)} mm (${mdl.triCount} tris)`;
+      } else {
+        if (dimEl) dimEl.textContent = `${st.fileName} (Náhled 3D pouze pro STL – slicování Orca CLI podporuje i 3MF/OBJ/STEP)`;
+      }
+      if (oobEl) oobEl.classList.toggle('hidden', !outOfBounds);
+    };
+
+    const renderSlicerBody = () => {
+      const body = document.getElementById('slBody');
+      if (!body) return;
+      const binaryOk = !!st.status?.binaryAvailable;
+      const activeSlots = st.slots.filter(x => x.enabled);
+      const feedBadge = st.snapshot.feedMode || 'SINGLE_EXTRUDER';
+
+      body.innerHTML = `
+        <div class="card col-stack" style="padding:10px 12px;border-color:${binaryOk ? 'rgba(52,211,153,0.35)' : 'rgba(248,113,113,0.45)'}">
+          <div class="row-between">
+            <div>
+              <strong>${binaryOk ? '✅ ' + esc(s.orcaBinaryDetected || 'Detekováno') : '⚠️ ' + esc(s.orcaBinaryMissing || 'Nenalezeno')}</strong>
+              <div class="subtext">${esc(st.status?.binaryPath || st.status?.configuredPath || 'orca-slicer CLI')}</div>
+            </div>
+            <button class="btn btn-sm" id="slBtnRefreshStatus">${esc(s.slicerSyncBtn || 'Synchronizovat')}</button>
+          </div>
+          <div class="row">
+            <input class="input" id="slCliPathInput" placeholder="${esc(s.orcaBinaryPath || 'Cesta k orca-slicer CLI')}" value="${esc(st.status?.configuredPath || st.status?.binaryPath || '')}" style="flex:1"/>
+            <button class="btn btn-sm btn-tonal" id="slSaveCliPath">${esc(s.save || 'Uložit')}</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="col-stack">
+            <div class="card col-stack">
+              <div class="row-between">
+                <h4 class="card-title">${esc(s.slicerModelSection || '3D Model & Podložka')}</h4>
+                <span class="subtext" id="slModelDims"></span>
+              </div>
+              <div style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;overflow:hidden">
+                <canvas id="slModelCanvas" width="520" height="290" style="width:100%;height:280px;display:block;cursor:grab;touch-action:none"></canvas>
+                <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
+                  <button class="btn btn-sm" id="slCamIso">Iso</button>
+                  <button class="btn btn-sm" id="slCamTop">Top</button>
+                  <button class="btn btn-sm" id="slCamFront">Front</button>
+                  <button class="chip ${st.wireframe ? 'active' : ''}" id="slCamWire">${esc(s.slicerWireframe || 'Wire')}</button>
+                </div>
+                <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
+                  <button class="btn btn-sm" id="slCamZoomIn">+</button>
+                  <button class="btn btn-sm" id="slCamZoomOut">−</button>
+                </div>
+              </div>
+              <div id="slOobWarn" class="banner-error hidden" style="padding:8px 10px">${esc(s.slicerOutOfBounds || 'Pozor: model přesahuje hranice podložky!')}</div>
+              <div class="row">
+                <label class="btn btn-sm btn-primary" style="cursor:pointer">
+                  ${esc(s.slicerPickModel || 'Vybrat STL / 3MF / OBJ')}
+                  <input type="file" id="slPickModelFile" accept=".stl,.3mf,.obj,.step,.stp" class="hidden"/>
+                </label>
+                <button class="btn btn-sm" id="slUseCube">${esc(s.slicerCalibCube || 'Testovací kostka 20 mm')}</button>
+              </div>
+              <div class="row">
+                <div class="field" style="max-width:120px"><label>Měřítko (${Math.round(st.scale * 100)}%)</label>
+                  <input class="input" type="number" step="0.05" min="0.1" max="5" id="slScale" value="${st.scale}"/>
+                </div>
+                <div class="field" style="max-width:120px"><label>Rotace Z (°)</label>
+                  <input class="input" type="number" step="15" id="slRotZ" value="${st.rotationZDeg}"/>
+                </div>
+                <div class="field"><label>Výstupní G-code</label>
+                  <input class="input" id="slOutName" value="${esc(st.outputName)}"/>
+                </div>
+              </div>
+              <div class="row" style="gap:6px">
+                ${[0.5, 1.0, 1.5, 2.0].map(sc => `<button class="chip ${Math.abs(st.scale - sc) < 0.01 ? 'active' : ''}" data-sl-scale="${sc}">${Math.round(sc * 100)}%</button>`).join('')}
+                <button class="btn btn-sm" id="slRotPlus45">+45° Z</button>
+                <label class="switch"><input type="checkbox" id="slCenterBed" ${st.centerOnBed ? 'checked' : ''}/><span>${esc(s.slicerCenterBed || 'Vystředit')}</span></label>
+              </div>
+            </div>
+
+            <div class="card col-stack">
+              <div class="row-between">
+                <h4 class="card-title">Hardware & Multi-ACE / Hlavy</h4>
+                <span class="chip chip-success">${esc(feedBadge)}</span>
+              </div>
+              <div class="subtext">Podložka: ${Math.round(st.snapshot.bedWidth)} × ${Math.round(st.snapshot.bedDepth)} × ${Math.round(st.snapshot.maxPrintHeight)} mm • Tryska ${st.snapshot.nozzleDiameter} mm</div>
+              <div class="row">
+                <label class="switch"><input type="checkbox" id="slMultiExtruder" ${st.multiExtruderActive ? 'checked' : ''}/><span>Multi-filament / Multi-extruder</span></label>
+                <label class="switch"><input type="checkbox" id="slAceMacro" ${st.useAceChangeToolMacro ? 'checked' : ''}/><span>ACE_CHANGE_TOOL makro</span></label>
+              </div>
+              <div class="col-stack" style="max-height:240px;overflow-y:auto">
+                ${st.slots.map((slot, idx) => `
+                  <div class="file-row" style="padding:8px 10px;gap:8px;flex-wrap:wrap">
+                    <input type="checkbox" data-slot-en="${idx}" ${slot.enabled ? 'checked' : ''}/>
+                    <input type="color" data-slot-col="${idx}" value="${esc(slot.colorCss || '#1E88E5')}" style="width:28px;height:28px;border:none;background:none;padding:0;cursor:pointer"/>
+                    <div style="min-width:110px;flex:1">
+                      <div class="file-name">${esc(slot.sourceLabel || `T${slot.slotIndex}`)}</div>
+                      <div class="subtext">${esc(slot.toolCommand)}${slot.profileName ? ' • ' + esc(slot.profileName) : ''}</div>
+                    </div>
+                    <input class="input" data-slot-mat="${idx}" value="${esc(slot.material)}" style="width:74px" title="Materiál"/>
+                    <input class="input" type="number" data-slot-noz="${idx}" value="${slot.nozzleTemp}" style="width:66px" title="Tryska °C"/>
+                    <input class="input" type="number" data-slot-bed="${idx}" value="${slot.bedTemp}" style="width:62px" title="Podložka °C"/>
+                    <button class="chip ${st.primarySlotIndex === slot.slotIndex ? 'active' : ''}" data-slot-pri="${slot.slotIndex}">Primary</button>
+                    <button class="btn btn-sm" data-slot-gh="${idx}">GitHub</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="col-stack">
+            <div class="card col-stack">
+              <h4 class="card-title">${esc(s.slicerProfilesSection || 'OrcaSlicer GitHub Profily')}</h4>
+              <div class="col-stack" style="gap:6px">
+                <div class="row-between file-row" style="padding:8px 10px">
+                  <div class="file-meta"><div class="file-name">Tiskárna (Machine)</div><div class="subtext">${esc(st.machineProfile?.name || 'Klipper Hardware Sync')}</div></div>
+                  <button class="btn btn-sm btn-tonal" id="slPickMachine">${esc(s.slicerBrowseProfiles || 'Procházet GitHub')}</button>
+                </div>
+                <div class="row-between file-row" style="padding:8px 10px">
+                  <div class="file-meta"><div class="file-name">Proces tisku (Process)</div><div class="subtext">${esc(st.processProfile?.name || 'Vlastní parametry níže')}</div></div>
+                  <button class="btn btn-sm btn-tonal" id="slPickProcess">${esc(s.slicerBrowseProfiles || 'Procházet GitHub')}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card col-stack">
+              <h4 class="card-title">Parametry tisku</h4>
+              <div class="row">
+                <div class="field"><label>Vrstva (mm)</label><input class="input" type="number" step="0.02" id="slLayerH" value="${st.settings.layerHeight}"/></div>
+                <div class="field"><label>1. vrstva (mm)</label><input class="input" type="number" step="0.02" id="slFirstH" value="${st.settings.firstLayerHeight}"/></div>
+                <div class="field"><label>Perimetry</label><input class="input" type="number" min="1" max="12" id="slWalls" value="${st.settings.perimeters}"/></div>
+                <div class="field"><label>Výplň (%)</label><input class="input" type="number" min="0" max="100" id="slInfill" value="${Math.round(st.settings.fillDensity * 100)}"/></div>
+              </div>
+              <div class="row">
+                <div class="field"><label>Vzor výplně</label>
+                  <select class="select" id="slPattern">
+                    ${['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'].map(pt => `<option value="${pt}" ${st.settings.fillPattern === pt ? 'selected' : ''}>${pt}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field"><label>Rychlost (mm/s)</label><input class="input" type="number" id="slSpeed" value="${st.settings.printSpeed}"/></div>
+                <div class="field"><label>Přejezd (mm/s)</label><input class="input" type="number" id="slTravel" value="${st.settings.travelSpeed}"/></div>
+                <div class="field"><label>Retrakce (mm)</label><input class="input" type="number" step="0.1" id="slRetract" value="${st.settings.retractLength}"/></div>
+              </div>
+              <div class="row">
+                <div class="field"><label>Podpory</label>
+                  <select class="select" id="slSupport">
+                    <option value="none" ${!st.settings.supportEnabled ? 'selected' : ''}>Vypnuto</option>
+                    <option value="normal" ${st.settings.supportEnabled && st.settings.supportType === 'normal' ? 'selected' : ''}>Normální</option>
+                    <option value="tree" ${st.settings.supportEnabled && st.settings.supportType === 'tree' ? 'selected' : ''}>Stromové (Tree)</option>
+                  </select>
+                </div>
+                <div class="field"><label>Brim (mm)</label><input class="input" type="number" step="1" min="0" id="slBrim" value="${st.settings.brimWidth}"/></div>
+                <div class="field"><label>Čisticí věž (mm)</label><input class="input" type="number" min="25" max="80" id="slWipeW" value="${st.settings.wipeTowerWidth}"/></div>
+              </div>
+              <label class="switch"><input type="checkbox" id="slWipeEn" ${st.settings.wipeTowerEnabled ? 'checked' : ''}/><span>Čisticí věž pro multi-filament (${activeSlots.length} aktivních slotů)</span></label>
+            </div>
+
+            ${st.sliceError ? `<div class="banner-error">${esc(st.sliceError)}</div>` : ''}
+
+            <button class="btn btn-primary" id="slRunSlice" ${(!binaryOk || st.slicing) ? 'disabled' : ''}>
+              ${st.slicing ? esc(s.slicerSlicing || 'Slicuji v OrcaSlicer CLI...') : '🔪 ' + esc(s.slicerSliceBtn || 'Slicovat (Orca CLI)')}
+            </button>
+
+            ${st.sliceResult ? `
+              <div class="card col-stack" style="border-color:rgba(52,211,153,0.45)">
+                <div class="row-between">
+                  <h4 class="card-title">✅ ${esc(s.slicerResultTitle || 'Výsledek slicování')}</h4>
+                  <span class="subtext">${esc(st.sliceResult.outputName)} • ${formatBytes(st.sliceResult.gcodeSizeBytes || 0)}</span>
+                </div>
+                <div class="metric-grid">
+                  <div class="metric-box static"><div class="metric-label">${esc(s.layerLabel || 'Vrstvy')}</div><div class="metric-value">${st.sliceResult.totalLayers}</div></div>
+                  <div class="metric-box static"><div class="metric-label">${esc(s.metadataTime || 'Čas')}</div><div class="metric-value">${esc(st.sliceResult.estimatedTimeText || '—')}</div></div>
+                  <div class="metric-box static"><div class="metric-label">${esc(s.filamentLabel || 'Filament')}</div><div class="metric-value">${Number(st.sliceResult.filamentGrams || 0).toFixed(1)} g</div><div class="metric-sub">${(Number(st.sliceResult.filamentMm || 0) / 1000).toFixed(2)} m</div></div>
+                </div>
+                <div class="row">
+                  <button class="btn btn-sm btn-tonal" id="slRes3D">${esc(s.slicerPreview3D || '3D Náhled')}</button>
+                  <button class="btn btn-sm" id="slRes2D">${esc(s.slicerPreview2D || '2D Náhled')}</button>
+                  <button class="btn btn-sm" id="slResHeader">${esc(s.slicerViewHeader || 'Hlavička G-codu')}</button>
+                  <a class="btn btn-sm" href="/api/slicer/download?jobId=${encodeURIComponent(st.sliceResult.jobId)}">${esc(s.slicerDownloadGcode || 'Stáhnout .gcode')}</a>
+                  <button class="btn btn-sm btn-primary" id="slResUpload">${esc(s.slicerUploadPrinter || 'Nahrát do tiskárny')}</button>
+                  <button class="btn btn-sm btn-success" id="slResUploadPrint">${esc(s.slicerUploadPrint || 'Nahrát a Tisknout')}</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+
+      drawBedModelPreview();
+
+      // Canvas orbit events
+      const mc = document.getElementById('slModelCanvas');
+      let mDrag = false, mLx = 0, mLy = 0;
+      mc.onpointerdown = (e) => { mDrag = true; mLx = e.clientX; mLy = e.clientY; mc.setPointerCapture(e.pointerId); mc.style.cursor = 'grabbing'; };
+      mc.onpointermove = (e) => {
+        if (!mDrag) return;
+        st.yaw -= (e.clientX - mLx) * 0.008;
+        st.pitch = Math.max(-0.2, Math.min(1.5, st.pitch + (e.clientY - mLy) * 0.008));
+        mLx = e.clientX; mLy = e.clientY;
+        drawBedModelPreview();
+      };
+      mc.onpointerup = () => { mDrag = false; mc.style.cursor = 'grab'; };
+      mc.onwheel = (e) => { e.preventDefault(); st.zoom = Math.max(0.4, Math.min(8, st.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); drawBedModelPreview(); };
+
+      body.querySelector('#slCamIso').onclick = () => { st.yaw = -0.65; st.pitch = 0.65; st.zoom = 1.0; drawBedModelPreview(); };
+      body.querySelector('#slCamTop').onclick = () => { st.yaw = 0; st.pitch = 1.54; drawBedModelPreview(); };
+      body.querySelector('#slCamFront').onclick = () => { st.yaw = 0; st.pitch = 0.06; drawBedModelPreview(); };
+      body.querySelector('#slCamWire').onclick = (e) => { st.wireframe = !st.wireframe; e.currentTarget.classList.toggle('active', st.wireframe); drawBedModelPreview(); };
+      body.querySelector('#slCamZoomIn').onclick = () => { st.zoom = Math.min(8, st.zoom * 1.25); drawBedModelPreview(); };
+      body.querySelector('#slCamZoomOut').onclick = () => { st.zoom = Math.max(0.4, st.zoom / 1.25); drawBedModelPreview(); };
+
+      body.querySelector('#slBtnRefreshStatus').onclick = async () => {
+        await loadStatus(false);
+        renderSlicerBody();
+      };
+      body.querySelector('#slSaveCliPath').onclick = async () => {
+        const path = body.querySelector('#slCliPathInput').value.trim();
+        st.status = await apiJson('/api/slicer/config', { method: 'POST', body: JSON.stringify({ orcaSlicerPath: path }) });
+        if (appState.config) appState.config.orcaSlicerPath = path;
+        renderSlicerBody();
+      };
+
+      body.querySelector('#slPickModelFile').onchange = async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        st.file = f;
+        st.fileName = f.name;
+        st.useCalibrationCube = false;
+        st.outputName = f.name.replace(/\.[^.]+$/, '') + '.gcode';
+        st.sliceResult = null;
+        if (f.name.toLowerCase().endsWith('.stl')) {
+          const buf = await f.arrayBuffer();
+          st.model3d = parseStlBuffer(buf);
+        } else {
+          st.model3d = null;
+        }
+        renderSlicerBody();
+      };
+      body.querySelector('#slUseCube').onclick = () => {
+        st.file = null;
+        st.fileName = 'calibration_cube_20mm.stl';
+        st.useCalibrationCube = true;
+        st.outputName = 'calibration_cube_20mm.gcode';
+        st.model3d = buildCalibrationCubeStlModel(20);
+        st.sliceResult = null;
+        renderSlicerBody();
+      };
+
+      body.querySelector('#slScale').oninput = (e) => { st.scale = Math.max(0.05, Number(e.target.value) || 1); drawBedModelPreview(); };
+      body.querySelector('#slRotZ').oninput = (e) => { st.rotationZDeg = Number(e.target.value) || 0; drawBedModelPreview(); };
+      body.querySelector('#slOutName').oninput = (e) => { st.outputName = e.target.value; };
+      body.querySelectorAll('[data-sl-scale]').forEach(b => {
+        b.onclick = () => { st.scale = Number(b.dataset.slScale); renderSlicerBody(); };
+      });
+      body.querySelector('#slRotPlus45').onclick = () => { st.rotationZDeg = (st.rotationZDeg + 45) % 360; renderSlicerBody(); };
+      body.querySelector('#slCenterBed').onchange = (e) => { st.centerOnBed = e.target.checked; };
+
+      body.querySelector('#slMultiExtruder').onchange = (e) => { st.multiExtruderActive = e.target.checked; drawBedModelPreview(); };
+      body.querySelector('#slAceMacro').onchange = (e) => { st.useAceChangeToolMacro = e.target.checked; };
+
+      body.querySelectorAll('[data-slot-en]').forEach(chk => {
+        chk.onchange = () => { st.slots[Number(chk.dataset.slotEn)].enabled = chk.checked; };
+      });
+      body.querySelectorAll('[data-slot-col]').forEach(inp => {
+        inp.onchange = () => {
+          st.slots[Number(inp.dataset.slotCol)].colorCss = inp.value;
+          drawBedModelPreview();
+        };
+      });
+      body.querySelectorAll('[data-slot-mat]').forEach(inp => {
+        inp.onchange = () => { st.slots[Number(inp.dataset.slotMat)].material = inp.value.toUpperCase(); };
+      });
+      body.querySelectorAll('[data-slot-noz]').forEach(inp => {
+        inp.onchange = () => { st.slots[Number(inp.dataset.slotNoz)].nozzleTemp = Number(inp.value) || 215; };
+      });
+      body.querySelectorAll('[data-slot-bed]').forEach(inp => {
+        inp.onchange = () => { st.slots[Number(inp.dataset.slotBed)].bedTemp = Number(inp.value) || 60; };
+      });
+      body.querySelectorAll('[data-slot-pri]').forEach(btn => {
+        btn.onclick = () => { st.primarySlotIndex = Number(btn.dataset.slotPri); renderSlicerBody(); };
+      });
+      body.querySelectorAll('[data-slot-gh]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.dataset.slotGh);
+          openOrcaProfileBrowserModal('FILAMENT', (resolved) => {
+            const sum = resolved.summary || {};
+            const slot = st.slots[idx];
+            if (!slot) return;
+            if (sum.material) slot.material = sum.material;
+            if (sum.nozzleTemp != null) slot.nozzleTemp = sum.nozzleTemp;
+            if (sum.bedTemp != null) slot.bedTemp = sum.bedTemp;
+            if (sum.flowRatio != null) slot.flowRatio = sum.flowRatio;
+            if (sum.pressureAdvance != null) slot.pressureAdvance = sum.pressureAdvance;
+            if (sum.maxVolumetricSpeed != null) slot.maxVolumetricSpeed = sum.maxVolumetricSpeed;
+            slot.profileName = resolved.name;
+            st.filamentProfiles[slot.slotIndex] = { vendor: resolved.vendor, name: resolved.name, slotIndex: slot.slotIndex };
+            renderSlicerBody();
+          });
+        };
+      });
+
+      body.querySelector('#slPickMachine').onclick = () => {
+        openOrcaProfileBrowserModal('MACHINE', (resolved) => {
+          st.machineProfile = { vendor: resolved.vendor, name: resolved.name };
+          const sum = resolved.summary || {};
+          if (sum.bedWidth) {
+            st.snapshot.bedMinX = sum.bedMinX ?? 0;
+            st.snapshot.bedMinY = sum.bedMinY ?? 0;
+            st.snapshot.bedWidth = sum.bedWidth;
+            st.snapshot.bedDepth = sum.bedDepth;
+            st.snapshot.bedMaxX = st.snapshot.bedMinX + sum.bedWidth;
+            st.snapshot.bedMaxY = st.snapshot.bedMinY + sum.bedDepth;
+          }
+          if (sum.maxPrintHeight) st.snapshot.maxPrintHeight = sum.maxPrintHeight;
+          if (sum.nozzleDiameter) st.snapshot.nozzleDiameter = sum.nozzleDiameter;
+          if (sum.retractLength != null) st.settings.retractLength = sum.retractLength;
+          if (sum.retractSpeed != null) st.settings.retractSpeed = sum.retractSpeed;
+          renderSlicerBody();
+        });
+      };
+
+      body.querySelector('#slPickProcess').onclick = () => {
+        openOrcaProfileBrowserModal('PROCESS', (resolved) => {
+          st.processProfile = { vendor: resolved.vendor, name: resolved.name };
+          const sum = resolved.summary || {};
+          if (sum.layerHeight != null) st.settings.layerHeight = sum.layerHeight;
+          if (sum.firstLayerHeight != null) st.settings.firstLayerHeight = sum.firstLayerHeight;
+          if (sum.perimeters != null) st.settings.perimeters = sum.perimeters;
+          if (sum.topSolidLayers != null) st.settings.topSolidLayers = sum.topSolidLayers;
+          if (sum.bottomSolidLayers != null) st.settings.bottomSolidLayers = sum.bottomSolidLayers;
+          if (sum.fillDensity != null) st.settings.fillDensity = sum.fillDensity;
+          if (sum.fillPattern) st.settings.fillPattern = sum.fillPattern;
+          if (sum.printSpeed != null) st.settings.printSpeed = sum.printSpeed;
+          if (sum.travelSpeed != null) st.settings.travelSpeed = sum.travelSpeed;
+          if (sum.firstLayerSpeed != null) st.settings.firstLayerSpeed = sum.firstLayerSpeed;
+          if (sum.supportEnabled != null) st.settings.supportEnabled = sum.supportEnabled;
+          if (sum.supportType) st.settings.supportType = sum.supportType;
+          if (sum.brimWidth != null) st.settings.brimWidth = sum.brimWidth;
+          if (sum.wipeTowerEnabled != null) st.settings.wipeTowerEnabled = sum.wipeTowerEnabled;
+          if (sum.wipeTowerWidth != null) st.settings.wipeTowerWidth = sum.wipeTowerWidth;
+          renderSlicerBody();
+        });
+      };
+
+      const syncSettingsFromInputs = () => {
+        st.settings.layerHeight = Number(body.querySelector('#slLayerH').value) || 0.2;
+        st.settings.firstLayerHeight = Number(body.querySelector('#slFirstH').value) || 0.25;
+        st.settings.perimeters = Number(body.querySelector('#slWalls').value) || 2;
+        st.settings.fillDensity = Math.max(0, Math.min(1, (Number(body.querySelector('#slInfill').value) || 15) / 100));
+        st.settings.fillPattern = body.querySelector('#slPattern').value;
+        st.settings.printSpeed = Number(body.querySelector('#slSpeed').value) || 180;
+        st.settings.travelSpeed = Number(body.querySelector('#slTravel').value) || 350;
+        st.settings.retractLength = Number(body.querySelector('#slRetract').value) || 0.8;
+        const sup = body.querySelector('#slSupport').value;
+        st.settings.supportEnabled = sup !== 'none';
+        if (sup !== 'none') st.settings.supportType = sup;
+        st.settings.brimWidth = Number(body.querySelector('#slBrim').value) || 0;
+        st.settings.wipeTowerWidth = Number(body.querySelector('#slWipeW').value) || 50;
+        st.settings.wipeTowerEnabled = body.querySelector('#slWipeEn').checked;
+      };
+
+      body.querySelector('#slRunSlice').onclick = async () => {
+        syncSettingsFromInputs();
+        st.slicing = true;
+        st.sliceError = '';
+        renderSlicerBody();
+        try {
+          const fd = new FormData();
+          fd.append('useCalibrationCube', st.useCalibrationCube || !st.file ? 'true' : 'false');
+          if (!st.useCalibrationCube && st.file) {
+            fd.append('file', st.file, st.fileName);
+          }
+          const params = {
+            outputName: st.outputName,
+            scale: st.scale,
+            rotationZDeg: st.rotationZDeg,
+            centerOnBed: st.centerOnBed,
+            multiExtruderActive: st.multiExtruderActive,
+            snapshotOverrides: {
+              bedMinX: st.snapshot.bedMinX,
+              bedMinY: st.snapshot.bedMinY,
+              bedWidth: st.snapshot.bedWidth,
+              bedDepth: st.snapshot.bedDepth,
+              maxPrintHeight: st.snapshot.maxPrintHeight,
+              nozzleDiameter: st.snapshot.nozzleDiameter
+            },
+            slots: st.slots,
+            settings: Object.assign({}, st.settings, {
+              primarySlotIndex: st.primarySlotIndex,
+              useAceChangeToolMacro: st.useAceChangeToolMacro,
+              machineProfileName: st.machineProfile?.name || '',
+              processProfileName: st.processProfile?.name || ''
+            }),
+            machineProfile: st.machineProfile,
+            processProfile: st.processProfile,
+            filamentProfiles: Object.values(st.filamentProfiles)
+          };
+          fd.append('params', JSON.stringify(params));
+          st.sliceResult = await apiJson('/api/slicer/slice', { method: 'POST', body: fd });
+        } catch (err) {
+          st.sliceError = err.message || String(err);
+        } finally {
+          st.slicing = false;
+          renderSlicerBody();
+        }
+      };
+
+      if (st.sliceResult) {
+        const res = st.sliceResult;
+        body.querySelector('#slRes3D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, true);
+        body.querySelector('#slRes2D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, false);
+        body.querySelector('#slResHeader').onclick = () => {
+          const hWin = document.createElement('div');
+          hWin.className = 'modal-backdrop';
+          hWin.style.zIndex = '118';
+          hWin.innerHTML = `
+            <div class="modal-box" style="max-width:760px">
+              <div class="card-header"><h3 class="card-title">${esc(res.outputName)}</h3><button class="btn btn-sm" id="hWinClose">✕</button></div>
+              <pre class="console-log" style="max-height:60vh">${esc((res.gcodeHead || '') + '\n\n--- CLI Log ---\n' + (res.logs || ''))}</pre>
+            </div>
+          `;
+          document.body.appendChild(hWin);
+          hWin.querySelector('#hWinClose').onclick = () => hWin.remove();
+        };
+        const uploadJob = async (startPrint) => {
+          if (startPrint && !confirm((s.confirmUploadPrint || 'Upload "{name}" and start print?').replace('{name}', res.outputName))) return;
+          try {
+            await apiJson('/api/slicer/upload', {
+              method: 'POST',
+              body: JSON.stringify({ jobId: res.jobId, filename: res.outputName, startPrint })
+            });
+            toast(s.uploaded || 'Nahráno', res.outputName, 'success');
+            if (startPrint) {
+              closeModal();
+              appState.tab = 'printer';
+              renderChrome();
+              renderActiveTab();
+            } else {
+              loadFiles();
+            }
+          } catch (err) {
+            toast(s.uploadError || 'Chyba nahrání', err.message, 'error');
+          }
+        };
+        body.querySelector('#slResUpload').onclick = () => uploadJob(false);
+        body.querySelector('#slResUploadPrint').onclick = () => uploadJob(true);
+      }
+    };
+
+    try {
+      await loadStatus(false);
+      renderSlicerBody();
+    } catch (e) {
+      const body = document.getElementById('slBody');
       if (body) body.innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
     }
   }
@@ -2673,6 +3804,7 @@
                 ${esc(s.uploadAndPrint || 'Nahrát a tisknout')}
                 <input type="file" id="inpFileUploadPrint" class="hidden"/>
               </label>
+              <button class="btn btn-sm btn-tonal" id="btnOpenSlicer">🔪 ${esc(s.orcaSlicerBtn || 'Orca Slicer')}</button>
             ` : ''}
             ${(appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') ? `
               <button class="btn btn-sm" id="btnNewFolder">${esc(s.newFolder || '+ Nová složka')}</button>
@@ -2790,7 +3922,7 @@
                 </div>
                 ${!appState.filesSelectionMode ? `
                   <div class="row">
-                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm btn-tonal" data-preview-gcode="${esc(f.path)}">2D</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
+                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm btn-tonal" data-preview-gcode="${esc(f.path)}">${esc(s.gcodePreviewBtn || '2D/3D')}</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
                     ${isVideo ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">${esc(s.playVideo || 'Play')}</button>` : ''}
                     ${isImage ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">${esc(s.viewImage || 'View')}</button>` : ''}
                     ${isTextEditable ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
@@ -2884,6 +4016,7 @@
     document.getElementById('inpFileUploadPrint')?.addEventListener('change', (e) => {
       if (e.target.files?.[0]) uploadFile(e.target.files[0], true);
     });
+    document.getElementById('btnOpenSlicer')?.addEventListener('click', openSlicerModal);
     const dz = document.getElementById('fileDropzone');
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
     dz.ondragleave = () => dz.classList.remove('dragover');
@@ -4658,6 +5791,9 @@
               <div class="field"><label>${esc(s.estWattsLabel)}</label><input class="input" type="number" id="stEstWatts" value="${eCfg.estimatedAvgWatts ?? 150}"/></div>
               <div class="field"><label>${esc(s.wattLimitLabel)}</label><input class="input" type="number" id="stMaxWatts" value="${eCfg.maxWattsAlert ?? 0}"/></div>
             </div>
+            <div class="field"><label>${esc(s.orcaBinaryPath || 'OrcaSlicer CLI path (optional)')}</label>
+              <input class="input" id="stOrcaSlicerPath" value="${esc(cfg.orcaSlicerPath || '')}" placeholder="orca-slicer"/>
+            </div>
             <div class="row" style="justify-content:flex-end">
               <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
             </div>
@@ -4881,7 +6017,8 @@
           currency: document.getElementById('stCurrency').value,
           estimatedAvgWatts: Number(document.getElementById('stEstWatts').value),
           maxWattsAlert: Number(document.getElementById('stMaxWatts').value)
-        }
+        },
+        orcaSlicerPath: document.getElementById('stOrcaSlicerPath')?.value.trim() || ''
       };
       const res = await apiJson('/api/settings', { method: 'POST', body: JSON.stringify(body) });
       applyBootstrap(res);

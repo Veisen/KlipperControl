@@ -156,7 +156,8 @@ data class DesktopConfig(
     val languageCode: String = "auto",
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
-    val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards()
+    val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
+    val orcaSlicerPath: String = ""
 ) {
     val language: AppLanguage
         get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
@@ -345,6 +346,7 @@ object DesktopConfigStore {
             })
             put("energy_records", energyRecordsArr)
             put("dashboard_cards", dashboardCardsToJsonArray(cfg.dashboardCards))
+            if (cfg.orcaSlicerPath.isNotBlank()) put("orca_slicer_path", cfg.orcaSlicerPath)
         }
         return root.toString(2)
     }
@@ -447,6 +449,7 @@ object DesktopConfigStore {
         } else {
             defaultDashboardCards()
         }
+        val orcaPath = root.optString("orca_slicer_path", "").trim()
 
         DesktopConfig(
             profiles = profiles,
@@ -455,7 +458,8 @@ object DesktopConfigStore {
             languageCode = langCode,
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
-            dashboardCards = dashboardCards
+            dashboardCards = dashboardCards,
+            orcaSlicerPath = orcaPath
         )
     }
 }

@@ -154,7 +154,8 @@ data class WebConfig(
     val languageCode: String = "auto",
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
-    val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards()
+    val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
+    val orcaSlicerPath: String = ""
 ) {
     val language: AppLanguage
         get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
@@ -924,6 +925,7 @@ object WebConfigStore {
             })
             put("energy_records", energyRecordsArr)
             put("dashboard_cards", dashboardCardsToJsonArray(cfg.dashboardCards))
+            if (cfg.orcaSlicerPath.isNotBlank()) put("orca_slicer_path", cfg.orcaSlicerPath)
         }
         return root.toString(2)
     }
@@ -1026,6 +1028,7 @@ object WebConfigStore {
         } else {
             defaultDashboardCards()
         }
+        val orcaPath = root.optString("orca_slicer_path", "").trim()
 
         WebConfig(
             profiles = profiles,
@@ -1034,7 +1037,8 @@ object WebConfigStore {
             languageCode = langCode,
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
-            dashboardCards = dashboardCards
+            dashboardCards = dashboardCards,
+            orcaSlicerPath = orcaPath
         )
     }
 }

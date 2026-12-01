@@ -16,12 +16,14 @@ RUN printf '%s\n' \
     '    }' \
     '}' \
     'rootProject.name = "KlipperControl"' \
-    'include(":web")' > settings.gradle.kts && \
+    'include(":web", ":slicer-profiles")' > settings.gradle.kts && \
     printf '%s\n' \
     'plugins {' \
     '    kotlin("jvm") version "2.2.21" apply false' \
     '}' > build.gradle.kts
 
+COPY slicer-profiles/build.gradle.kts ./slicer-profiles/build.gradle.kts
+COPY slicer-profiles/src ./slicer-profiles/src
 COPY web/build.gradle.kts ./web/build.gradle.kts
 COPY web/src ./web/src
 RUN gradle :web:installDist --no-daemon

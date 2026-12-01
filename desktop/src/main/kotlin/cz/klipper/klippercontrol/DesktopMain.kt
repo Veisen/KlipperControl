@@ -394,6 +394,9 @@ private fun DesktopAppRoot(
                             moonraker = moonraker,
                             connected = state.connected,
                             profileId = activeProfile?.id.orEmpty(),
+                            profileName = activeProfile?.name.orEmpty(),
+                            config = config,
+                            onUpdateConfig = onUpdateConfig,
                             onPrintStarted = { selectedTab = 0 },
                             modifier = Modifier.fillMaxSize()
                         )

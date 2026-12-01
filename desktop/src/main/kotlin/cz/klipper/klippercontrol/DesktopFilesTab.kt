@@ -78,6 +78,9 @@ fun DesktopFilesTab(
     moonraker: MoonrakerClient,
     connected: Boolean,
     profileId: String = "",
+    profileName: String = "",
+    config: DesktopConfig = DesktopConfig(),
+    onUpdateConfig: (DesktopConfig) -> Unit = {},
     onPrintStarted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,6 +118,7 @@ fun DesktopFilesTab(
     var editingFile by remember { mutableStateOf<Pair<String, String>?>(null) }
     var viewingImage by remember { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
     var previewGcodePath by remember { mutableStateOf<String?>(null) }
+    var showSlicerDialog by remember { mutableStateOf(false) }
 
     fun markAsDownloaded(root: String, path: String) {
         val updated = downloadedKeys + "$root:$path"
@@ -306,6 +310,9 @@ fun DesktopFilesTab(
                 if (currentRoot == "gcodes") {
                     FilledTonalButton(onClick = { pickAndUpload(true) }, enabled = connected) {
                         Text(s.uploadAndPrint, maxLines = 1)
+                    }
+                    FilledTonalButton(onClick = { showSlicerDialog = true }) {
+                        Text("Orca Slicer", maxLines = 1)
                     }
                 }
                 FilterChip(
@@ -615,7 +622,7 @@ fun DesktopFilesTab(
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
                                         IconButton(onClick = { previewGcodePath = file.path }) {
-                                            Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            Text(desktopGcodePreviewButtonLabel(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
                                         IconButton(onClick = { confirmPrintFile = file }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.printAction, tint = Color(0xFF34D399))
@@ -819,6 +826,21 @@ fun DesktopFilesTab(
             moonraker = moonraker,
             state = printerState,
             onDismiss = { previewGcodePath = null }
+        )
+    }
+
+    if (showSlicerDialog) {
+        DesktopSlicerDialog(
+            moonraker = moonraker,
+            state = printerState,
+            profileName = profileName,
+            config = config,
+            onUpdateConfig = onUpdateConfig,
+            onPrintStarted = onPrintStarted,
+            onDismiss = {
+                showSlicerDialog = false
+                if (connected) refresh()
+            }
         )
     }
 

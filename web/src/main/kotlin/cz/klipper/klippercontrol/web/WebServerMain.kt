@@ -140,6 +140,8 @@ class KlipperWebBackend {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
+    val slicer = WebSlicerService(generalHttp)
+
     private var lastAppliedEndpoint = ""
     private var lastAppliedToken = ""
     private var lastAppliedProfileId = ""
@@ -327,6 +329,7 @@ class KlipperWebBackend {
                     cfg.profiles.forEach { put(it.toJsonObject()) }
                 })
                 put("dashboardCards", WebConfigStore.dashboardCardsToJsonArray(cfg.dashboardCards))
+                put("orcaSlicerPath", cfg.orcaSlicerPath)
             })
             put("customLanguages", WebLanguageStore.toJsonArray())
             put("theme", WebThemeStore.toJsonObject(WebThemeStore.load()))
@@ -812,6 +815,10 @@ fun main(args: Array<String>) {
                     if (o.has("dashboardCards") || o.has("dashboard_cards")) {
                         val arr = o.optJSONArray("dashboardCards") ?: o.optJSONArray("dashboard_cards")
                         cfg = cfg.copy(dashboardCards = WebConfigStore.parseDashboardCardsJsonArray(arr))
+                    }
+                    if (o.has("orcaSlicerPath") || o.has("orca_slicer_path")) {
+                        val p = o.optString("orcaSlicerPath", o.optString("orca_slicer_path", "")).trim()
+                        cfg = cfg.copy(orcaSlicerPath = p)
                     }
                     o.optJSONObject("energySettings")?.let { e ->
                         WebEnergyTracker.saveSettings(
@@ -1543,6 +1550,150 @@ fun main(args: Array<String>) {
                         call.respondJson(JSONObject().put("error", err ?: "Vytvoření složky selhalo"), HttpStatusCode.BadGateway)
                     } else {
                         call.respondJson(JSONObject().put("ok", true))
+                    }
+                }
+
+                route("/slicer") {
+                    get("/status") {
+                        val statusJson = backend.slicer.buildStatusJson(
+                            customPath = backend.config.orcaSlicerPath,
+                            profileName = backend.activeProfile()?.name.orEmpty(),
+                            state = backend.moonraker.state.value
+                        )
+                        call.respondJson(statusJson)
+                    }
+
+                    post("/config") {
+                        val o = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
+                        val path = o.optString("orcaSlicerPath", "").trim()
+                        backend.updateConfig(backend.config.copy(orcaSlicerPath = path))
+                        val statusJson = backend.slicer.buildStatusJson(
+                            customPath = path,
+                            profileName = backend.activeProfile()?.name.orEmpty(),
+                            state = backend.moonraker.state.value
+                        )
+                        call.respondJson(statusJson)
+                    }
+
+                    get("/profiles/vendors") {
+                        val force = call.request.queryParameters["refresh"] == "1"
+                        val vendorsJson = backend.slicer.fetchVendorsJson(force)
+                        call.respondJson(vendorsJson)
+                    }
+
+                    get("/profiles/bundle") {
+                        val vendor = call.request.queryParameters["vendor"].orEmpty().trim()
+                        val force = call.request.queryParameters["refresh"] == "1"
+                        if (vendor.isBlank()) {
+                            call.respondJson(JSONObject().put("error", "Chybí vendor"), HttpStatusCode.BadRequest)
+                            return@get
+                        }
+                        backend.slicer.fetchBundleJson(vendor, force)
+                            .onSuccess { call.respondJson(it) }
+                            .onFailure { call.respondJson(JSONObject().put("error", it.message ?: "Chyba profilu"), HttpStatusCode.BadGateway) }
+                    }
+
+                    post("/profiles/resolve") {
+                        val o = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
+                        val vendor = o.optString("vendor", "").trim()
+                        val name = o.optString("name", "").trim()
+                        val type = o.optString("type", "PROCESS").trim()
+                        val force = o.optBoolean("forceRefresh", false)
+                        if (vendor.isBlank() || name.isBlank()) {
+                            call.respondJson(JSONObject().put("error", "Chybí vendor nebo název profilu"), HttpStatusCode.BadRequest)
+                            return@post
+                        }
+                        backend.slicer.resolveProfileJson(vendor, name, type, force)
+                            .onSuccess { call.respondJson(it) }
+                            .onFailure { call.respondJson(JSONObject().put("error", it.message ?: "Nelze načíst profil"), HttpStatusCode.BadGateway) }
+                    }
+
+                    post("/slice") {
+                        val multipart = call.receiveMultipart()
+                        var fileName = "model.stl"
+                        var fileBytes: ByteArray? = null
+                        var useCube = false
+                        var paramsRaw = "{}"
+
+                        multipart.forEachPart { part ->
+                            when (part) {
+                                is PartData.FormItem -> {
+                                    when (part.name) {
+                                        "params" -> paramsRaw = part.value
+                                        "useCalibrationCube" -> useCube = part.value.equals("true", true)
+                                    }
+                                }
+                                is PartData.FileItem -> {
+                                    fileName = part.originalFileName ?: "model.stl"
+                                    fileBytes = part.provider().toByteArray()
+                                }
+                                else -> {}
+                            }
+                            part.dispose()
+                        }
+
+                        val paramsJson = runCatching { JSONObject(paramsRaw) }.getOrDefault(JSONObject())
+                        backend.slicer.slice(
+                            customBinaryPath = backend.config.orcaSlicerPath,
+                            profileName = backend.activeProfile()?.name.orEmpty(),
+                            state = backend.moonraker.state.value,
+                            fileName = fileName,
+                            fileBytes = fileBytes,
+                            useCalibrationCube = useCube || fileBytes == null,
+                            paramsJson = paramsJson
+                        ).onSuccess { resJson ->
+                            call.respondJson(resJson)
+                        }.onFailure { err ->
+                            call.respondJson(
+                                JSONObject().put("error", err.message ?: "Slicování selhalo"),
+                                HttpStatusCode.BadRequest
+                            )
+                        }
+                    }
+
+                    get("/gcode-preview") {
+                        val jobId = call.request.queryParameters["jobId"].orEmpty().trim()
+                        val job = backend.slicer.getJob(jobId)
+                        if (job == null || !job.gcodeFile.exists()) {
+                            call.respondJson(JSONObject().put("error", "Slicovaný G-code nenalezen"), HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        val json = withContext(Dispatchers.IO) {
+                            job.gcodeFile.inputStream().use { input ->
+                                WebGcodeToolpathParser.parseToJson(job.outputName, input)
+                            }
+                        }
+                        call.respondJson(json)
+                    }
+
+                    get("/download") {
+                        val jobId = call.request.queryParameters["jobId"].orEmpty().trim()
+                        val job = backend.slicer.getJob(jobId)
+                        if (job == null || !job.gcodeFile.exists()) {
+                            call.respondJson(JSONObject().put("error", "Slicovaný G-code nenalezen"), HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${job.outputName}\"")
+                        call.respondBytes(job.gcodeFile.readBytes(), ContentType.Text.Plain)
+                    }
+
+                    post("/upload") {
+                        val o = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
+                        val jobId = o.optString("jobId", "").trim()
+                        val job = backend.slicer.getJob(jobId)
+                        if (job == null || !job.gcodeFile.exists()) {
+                            call.respondJson(JSONObject().put("error", "Slicovaný G-code nenalezen"), HttpStatusCode.NotFound)
+                            return@post
+                        }
+                        val targetName = o.optString("filename", job.outputName).trim().ifBlank { job.outputName }
+                        val startPrint = o.optBoolean("startPrint", false)
+                        val bytes = withContext(Dispatchers.IO) { job.gcodeFile.readBytes() }
+                        val (ok, err) = backend.moonraker.uploadFileBytes("gcodes", targetName, bytes, startPrint)
+                        if (!ok) {
+                            call.respondJson(JSONObject().put("error", err ?: "Nahrání do tiskárny selhalo"), HttpStatusCode.BadGateway)
+                        } else {
+                            call.respondJson(JSONObject().put("ok", true).put("filename", targetName))
+                        }
                     }
                 }
 

@@ -12,6 +12,7 @@ application {
 }
 
 dependencies {
+    implementation(project(":slicer-profiles"))
     val ktorVersion = "3.0.3"
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")

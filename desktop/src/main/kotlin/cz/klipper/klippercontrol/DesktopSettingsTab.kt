@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cz.klipper.klippercontrol.slicer.profiles.OrcaCliSlicer
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
@@ -354,6 +355,50 @@ fun DesktopSettingsTab(
                                 }
                             }
                         }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // OrcaSlicer CLI
+                val orcaStatus = remember(config.orcaSlicerPath) { OrcaCliSlicer.inspectStatus(config.orcaSlicerPath) }
+                val isCsLang = s.tabPrinter == "Tiskárna"
+                Text(
+                    if (isCsLang) "OrcaSlicer CLI (Slicer)" else "OrcaSlicer CLI (Slicer)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (orcaStatus.available) {
+                        val ver = orcaStatus.version?.takeIf { it.isNotBlank() } ?: "CLI"
+                        "${if (isCsLang) "Dostupný" else "Available"} ($ver): ${orcaStatus.binaryPath.orEmpty()}"
+                    } else {
+                        if (isCsLang) "Binárka orca-slicer nenalezena" else "orca-slicer binary not found"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (orcaStatus.available) Color(0xFF34D399) else MaterialTheme.colorScheme.error
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val fd = FileDialog(null as Frame?, "OrcaSlicer CLI", FileDialog.LOAD)
+                            fd.isVisible = true
+                            if (fd.directory != null && fd.file != null) {
+                                val chosen = File(fd.directory, fd.file).absolutePath
+                                onUpdateConfig(config.copy(orcaSlicerPath = chosen))
+                                statusBanner = chosen
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (isCsLang) "Vybrat binárku" else "Browse binary") }
+
+                    if (config.orcaSlicerPath.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onUpdateConfig(config.copy(orcaSlicerPath = ""))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (isCsLang) "Auto detekce" else "Auto detect") }
                     }
                 }
 
