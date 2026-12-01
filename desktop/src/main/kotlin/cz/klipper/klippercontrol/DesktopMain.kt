@@ -460,6 +460,7 @@ private fun DesktopPrinterTab(
     val filamentSlots by DesktopFilamentStore.slots.collectAsState()
     var tempTargetDialog by remember { mutableStateOf<Pair<String, Double>?>(null) }
     var showExcludeDialog by remember { mutableStateOf(false) }
+    var showGcodePreviewDialog by remember { mutableStateOf(false) }
     var showFleetDialog by remember { mutableStateOf(false) }
     var showKlipperErrorDialog by remember { mutableStateOf(false) }
     var showPowerOffConfirm by remember { mutableStateOf(false) }
@@ -547,12 +548,22 @@ private fun DesktopPrinterTab(
                     Button(onClick = { moonraker.resumePrint() }, modifier = Modifier.weight(1f)) { Text(s.resume) }
                     OutlinedButton(onClick = { moonraker.cancelPrint() }, modifier = Modifier.weight(1f)) { Text(s.cancel) }
                 }
-                OutlinedButton(
-                    onClick = { showExcludeDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
-                    Text("${s.excludeBtn}$countText")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showExcludeDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
+                        Text("${s.excludeBtn}$countText")
+                    }
+                    if (state.filename.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { showGcodePreviewDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(desktopGcodePreviewButtonLabel())
+                        }
+                    }
                 }
                 Button(
                     onClick = { moonraker.emergencyStop() },
@@ -963,6 +974,15 @@ private fun DesktopPrinterTab(
 
     if (showExcludeDialog) {
         DesktopExcludeObjectDialog(state = state, moonraker = moonraker, onDismiss = { showExcludeDialog = false })
+    }
+
+    if (showGcodePreviewDialog && state.filename.isNotBlank()) {
+        DesktopGcodeToolpathPreviewDialog(
+            filename = state.filename,
+            moonraker = moonraker,
+            state = state,
+            onDismiss = { showGcodePreviewDialog = false }
+        )
     }
 
     if (showFleetDialog) {

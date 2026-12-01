@@ -114,6 +114,7 @@ fun DesktopFilesTab(
     var moveTargetFiles by remember { mutableStateOf<List<RemoteFileItem>>(emptyList()) }
     var editingFile by remember { mutableStateOf<Pair<String, String>?>(null) }
     var viewingImage by remember { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
+    var previewGcodePath by remember { mutableStateOf<String?>(null) }
 
     fun markAsDownloaded(root: String, path: String) {
         val updated = downloadedKeys + "$root:$path"
@@ -613,6 +614,9 @@ fun DesktopFilesTab(
                             if (!selectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
+                                        IconButton(onClick = { previewGcodePath = file.path }) {
+                                            Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
                                         IconButton(onClick = { confirmPrintFile = file }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.printAction, tint = Color(0xFF34D399))
                                         }
@@ -806,6 +810,15 @@ fun DesktopFilesTab(
                 }) { Text(s.save) }
             },
             dismissButton = { TextButton(onClick = { moveTargetFiles = emptyList() }) { Text(s.cancel) } }
+        )
+    }
+
+    previewGcodePath?.let { gPath ->
+        DesktopGcodeToolpathPreviewDialog(
+            filename = gPath,
+            moonraker = moonraker,
+            state = printerState,
+            onDismiss = { previewGcodePath = null }
         )
     }
 

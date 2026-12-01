@@ -249,6 +249,7 @@
     snapshotTimer: null,
     activeCamKey: '',
     camModalOpen: false,
+    gcodeModalRefresh: null,
     draggingSflInput: false
   };
 
@@ -577,6 +578,7 @@
   function closeModal() {
     const wasCamModal = appState.camModalOpen;
     appState.camModalOpen = false;
+    appState.gcodeModalRefresh = null;
     document.getElementById('modalBackdrop').classList.add('hidden');
     document.getElementById('modalBox').innerHTML = '';
     applyWebTheme(appState.theme);
@@ -1572,6 +1574,7 @@
             ${p.printState === 'paused' ? `<button class="btn btn-success btn-sm" id="btnResume">${esc(s.resume)}</button>` : ''}
             ${(p.printState === 'printing' || p.printState === 'paused') ? `<button class="btn btn-danger-soft btn-sm" id="btnCancel">${esc(s.cancelPrint || s.cancel)}</button>` : ''}
             ${(p.excludeObjects && p.excludeObjects.length > 0) ? `<button class="btn btn-tonal btn-sm" id="btnExclude">${esc(s.excludeObjects)} (${p.excludeObjects.length})</button>` : ''}
+            ${p.filename ? `<button class="btn btn-tonal btn-sm" id="btnGcodePreview">${esc(s.gcodePreviewBtn || '2D Preview')}</button>` : ''}
           </div>
         </div>
       `;
@@ -1581,6 +1584,7 @@
         if (confirm(S().confirmCancelPrint || 'Cancel print?')) sendCmd('cancel');
       });
       document.getElementById('btnExclude')?.addEventListener('click', openExcludeObjectsModal);
+      document.getElementById('btnGcodePreview')?.addEventListener('click', () => openGcodePreviewModal(p.filename));
     } else {
       printSlot.innerHTML = '';
     }
@@ -2178,6 +2182,306 @@
     });
   }
 
+  async function openGcodePreviewModal(filename) {
+    const s = S();
+    const shortName = String(filename || '').split('/').pop();
+    openModal(`
+      <div class="card-header">
+        <div style="min-width:0;flex:1">
+          <h3 class="card-title">${esc(s.gcodePreviewTitle || '2D G-Code Toolpath Preview')}</h3>
+          <div class="subtext" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(shortName)}</div>
+        </div>
+        <button class="btn btn-sm" id="mClose">✕</button>
+      </div>
+      <div id="gcodePreviewBody" class="col-stack">
+        <div class="card subtext" style="text-align:center;padding:36px">${esc(s.gcodeLoading || 'Loading & parsing G-code...')}</div>
+      </div>
+    `, true);
+    document.getElementById('mClose').onclick = closeModal;
+
+    try {
+      const data = await apiJson(`/api/files/gcode-preview?path=${encodeURIComponent(filename)}`);
+      const body = document.getElementById('gcodePreviewBody');
+      if (!body) return;
+      const layers = data.layers || [];
+      if (layers.length === 0) {
+        body.innerHTML = `<div class="subtext">${esc(s.gcodeEmpty || 'No printable toolpaths found.')}</div>`;
+        return;
+      }
+
+      const isPrintingSame = () => {
+        const p = appState.printer;
+        const pf = String(p.filename || '');
+        if (!pf || (p.printState !== 'printing' && p.printState !== 'paused')) return false;
+        return pf === filename || pf.split('/').pop() === shortName;
+      };
+
+      let layerIdx = 0;
+      let zoom = 1;
+      let panX = 0;
+      let panY = 0;
+      let showTravel = false;
+      let showGhost = true;
+      let autoFollow = isPrintingSame();
+
+      body.innerHTML = `
+        <div style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;overflow:hidden">
+          <canvas id="gcodeCanvas" width="760" height="460" style="width:100%;height:420px;display:block;cursor:grab;touch-action:none"></canvas>
+          <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
+            <button class="btn btn-sm" id="gcZoomIn">+</button>
+            <button class="btn btn-sm" id="gcZoomOut">−</button>
+            <button class="btn btn-sm" id="gcZoomReset">↺</button>
+          </div>
+        </div>
+        <div class="row-between">
+          <strong id="gcLayerInfo" style="font-size:13px"></strong>
+          <span class="subtext" id="gcNozzleInfo"></span>
+        </div>
+        ${layers.length > 1 ? `
+          <div class="row" style="gap:8px">
+            <button class="btn btn-sm" id="gcLayerPrev">−</button>
+            <input type="range" id="gcLayerSlider" min="0" max="${layers.length - 1}" value="0" style="flex:1;accent-color:var(--primary)"/>
+            <button class="btn btn-sm" id="gcLayerNext">+</button>
+          </div>
+        ` : ''}
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="chip" id="gcToggleTravel">${esc(s.gcodeShowTravel || 'Travel')}</button>
+          <button class="chip active" id="gcToggleGhost">${esc(s.gcodeGhostLayers || 'All layers')}</button>
+          ${isPrintingSame() ? `<button class="chip ${autoFollow ? 'active' : ''}" id="gcToggleAuto">${esc(s.gcodeAutoFollow || 'Follow live')}</button>` : ''}
+        </div>
+        ${data.truncated ? `<div class="subtext" style="color:var(--warning)">${esc(s.gcodeTruncated || 'Large file truncated for fast preview')}</div>` : ''}
+      `;
+
+      const canvas = document.getElementById('gcodeCanvas');
+      const ctx = canvas.getContext('2d');
+      const slider = document.getElementById('gcLayerSlider');
+      const layerInfo = document.getElementById('gcLayerInfo');
+      const nozzleInfo = document.getElementById('gcNozzleInfo');
+      const toolColors = ['#38bdf8', '#fb923c', '#34d399', '#c084fc', '#facc15', '#f472b6'];
+
+      const syncLiveLayer = () => {
+        if (!autoFollow || !isPrintingSame()) return;
+        const p = appState.printer;
+        if ((p.currentLayer || 0) > 0) {
+          layerIdx = Math.max(0, Math.min(layers.length - 1, p.currentLayer - 1));
+        } else if (p.toolheadZ != null) {
+          let best = 0;
+          let bestDiff = Infinity;
+          for (let i = 0; i < layers.length; i++) {
+            const d = Math.abs(layers[i].z - p.toolheadZ);
+            if (d < bestDiff) { bestDiff = d; best = i; }
+          }
+          layerIdx = best;
+        }
+      };
+
+      const draw = () => {
+        if (!canvas.isConnected) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
+          canvas.width = Math.round(rect.width);
+          canvas.height = Math.round(rect.height);
+        }
+        const p = appState.printer;
+        const bedMinX = Math.min(p.bedMinX ?? 0, data.minX ?? 0);
+        const bedMaxX = Math.max(p.bedMaxX ?? 220, data.maxX ?? 220);
+        const bedMinY = Math.min(p.bedMinY ?? 0, data.minY ?? 0);
+        const bedMaxY = Math.max(p.bedMaxY ?? 220, data.maxY ?? 220);
+        const worldW = Math.max(50, bedMaxX - bedMinX);
+        const worldH = Math.max(50, bedMaxY - bedMinY);
+
+        const pad = 18;
+        const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
+        const effScale = baseScale * zoom;
+        const cx = canvas.width / 2 + panX;
+        const cy = canvas.height / 2 + panY;
+        const midX = (bedMinX + bedMaxX) / 2;
+        const midY = (bedMinY + bedMaxY) / 2;
+        const sx = (wx) => cx + (wx - midX) * effScale;
+        const sy = (wy) => cy - (wy - midY) * effScale;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Bed grid
+        const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
+        const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
+        ctx.strokeStyle = '#141c2b';
+        ctx.lineWidth = 1;
+        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+          ctx.beginPath();
+          ctx.moveTo(sx(gx), sy(bMaxY));
+          ctx.lineTo(sx(gx), sy(bMinY));
+          ctx.stroke();
+        }
+        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+          ctx.beginPath();
+          ctx.moveTo(sx(bMinX), sy(gy));
+          ctx.lineTo(sx(bMaxX), sy(gy));
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
+
+        // Exclude object polygons
+        const exSet = new Set(p.excludedObjectNames || []);
+        (p.excludeObjects || []).forEach(obj => {
+          if (!obj.polygon || obj.polygon.length < 3) return;
+          ctx.beginPath();
+          obj.polygon.forEach(([x, y], i) => {
+            if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
+          });
+          ctx.closePath();
+          ctx.fillStyle = exSet.has(obj.name) ? 'rgba(248,113,113,0.3)' : (p.currentObject === obj.name ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.14)');
+          ctx.fill();
+        });
+
+        // Ghost background layers
+        if (showGhost && layerIdx > 0) {
+          ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+          ctx.lineWidth = 1;
+          const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
+          for (let li = 0; li < layerIdx; li += stepLayer) {
+            const segs = layers[li].segs || [];
+            const segStep = Math.max(1, Math.floor((segs.length / 6) / 300)) * 6;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < segs.length; i += segStep) {
+              if (segs[i + 5] === 0) {
+                ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+                ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+              }
+            }
+            ctx.stroke();
+          }
+        }
+
+        // Current layer
+        const cur = layers[layerIdx];
+        const segs = cur.segs || [];
+        if (showTravel) {
+          ctx.strokeStyle = 'rgba(100,116,139,0.32)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 1) {
+              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+            }
+          }
+          ctx.stroke();
+        }
+        for (let t = 0; t < toolColors.length; t++) {
+          let started = false;
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
+              if (!started) {
+                ctx.strokeStyle = toolColors[t];
+                ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, zoom)));
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                started = true;
+              }
+              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+            }
+          }
+          if (started) ctx.stroke();
+        }
+
+        // Live nozzle crosshair
+        if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
+          const nx = sx(p.toolheadX), ny = sy(p.toolheadY);
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(nx, ny, 6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#fca5a5';
+          ctx.beginPath();
+          ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (slider) slider.value = String(layerIdx);
+        if (layerInfo) layerInfo.textContent = `${s.layerLabel || 'Vrstva'} ${layerIdx + 1}/${layers.length} • Z ${Number(cur.z).toFixed(2)} mm`;
+        if (nozzleInfo) {
+          nozzleInfo.textContent = (isPrintingSame() && p.toolheadX != null && p.toolheadY != null)
+            ? `X:${p.toolheadX.toFixed(1)} Y:${p.toolheadY.toFixed(1)}`
+            : `${Math.round(segs.length / 6)} seg`;
+        }
+      };
+
+      syncLiveLayer();
+      draw();
+
+      appState.gcodeModalRefresh = () => {
+        if (!canvas.isConnected) { appState.gcodeModalRefresh = null; return; }
+        syncLiveLayer();
+        draw();
+      };
+
+      let dragging = false, lastX = 0, lastY = 0;
+      canvas.onpointerdown = (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; };
+      canvas.onpointermove = (e) => {
+        if (!dragging) return;
+        panX += e.clientX - lastX;
+        panY += e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        draw();
+      };
+      canvas.onpointerup = () => { dragging = false; canvas.style.cursor = 'grab'; };
+      canvas.onwheel = (e) => {
+        e.preventDefault();
+        zoom = Math.max(0.6, Math.min(14, zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
+        draw();
+      };
+
+      document.getElementById('gcZoomIn').onclick = () => { zoom = Math.min(14, zoom * 1.35); draw(); };
+      document.getElementById('gcZoomOut').onclick = () => { zoom = Math.max(0.6, zoom / 1.35); draw(); };
+      document.getElementById('gcZoomReset').onclick = () => { zoom = 1; panX = 0; panY = 0; draw(); };
+      if (slider) {
+        slider.oninput = () => {
+          autoFollow = false;
+          document.getElementById('gcToggleAuto')?.classList.remove('active');
+          layerIdx = Number(slider.value);
+          draw();
+        };
+      }
+      document.getElementById('gcLayerPrev')?.addEventListener('click', () => {
+        autoFollow = false;
+        document.getElementById('gcToggleAuto')?.classList.remove('active');
+        layerIdx = Math.max(0, layerIdx - 1);
+        draw();
+      });
+      document.getElementById('gcLayerNext')?.addEventListener('click', () => {
+        autoFollow = false;
+        document.getElementById('gcToggleAuto')?.classList.remove('active');
+        layerIdx = Math.min(layers.length - 1, layerIdx + 1);
+        draw();
+      });
+      document.getElementById('gcToggleTravel').onclick = (e) => {
+        showTravel = !showTravel;
+        e.currentTarget.classList.toggle('active', showTravel);
+        draw();
+      };
+      document.getElementById('gcToggleGhost').onclick = (e) => {
+        showGhost = !showGhost;
+        e.currentTarget.classList.toggle('active', showGhost);
+        draw();
+      };
+      document.getElementById('gcToggleAuto')?.addEventListener('click', (e) => {
+        autoFollow = !autoFollow;
+        e.currentTarget.classList.toggle('active', autoFollow);
+        syncLiveLayer();
+        draw();
+      });
+    } catch (e) {
+      const body = document.getElementById('gcodePreviewBody');
+      if (body) body.innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
+    }
+  }
+
   function openCameraFullscreenModal() {
     appState.camModalOpen = true;
     stopCameraMedia(true);
@@ -2438,7 +2742,7 @@
                 </div>
                 ${!appState.filesSelectionMode ? `
                   <div class="row">
-                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
+                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm btn-tonal" data-preview-gcode="${esc(f.path)}">2D</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
                     ${isVideo ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">${esc(s.playVideo || 'Play')}</button>` : ''}
                     ${isImage ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">${esc(s.viewImage || 'View')}</button>` : ''}
                     ${isTextEditable ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
@@ -2610,6 +2914,9 @@
     });
     main.querySelectorAll('[data-print-path]').forEach(b => {
       b.onclick = () => openPrintConfirmModal(b.dataset.printPath);
+    });
+    main.querySelectorAll('[data-preview-gcode]').forEach(b => {
+      b.onclick = () => openGcodePreviewModal(b.dataset.previewGcode);
     });
     main.querySelectorAll('[data-queue-path]').forEach(b => {
       b.onclick = async () => {
@@ -4970,6 +5277,9 @@
           }
           if (prevFw !== appState.printer.hasExtendedFw || prevProfId !== msg.activeProfileId) {
             renderChrome();
+          }
+          if (appState.gcodeModalRefresh) {
+            appState.gcodeModalRefresh();
           }
         }
       } catch {}

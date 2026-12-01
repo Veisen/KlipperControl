@@ -344,7 +344,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Chyba načtení pluginu",
     pluginEnabledLabel: "Zapnuto",
     pluginDisabledLabel: "Vypnuto",
-    pluginApiHint: "Dostupné API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "Dostupné API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "2D Náhled dráhy (G-code)",
+    gcodePreviewBtn: "2D Náhled",
+    gcodeShowTravel: "Přejezdy",
+    gcodeGhostLayers: "Všechny vrstvy",
+    gcodeAutoFollow: "Sledovat tisk",
+    gcodeLoading: "Načítám a parsuji G-code...",
+    gcodeEmpty: "Soubor neobsahuje žádné tiskové dráhy.",
+    gcodeTruncated: "Velký soubor zkrácen pro rychlý náhled"
   },
   en: {
     tabPrinter: "Printer",
@@ -691,7 +699,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Plugin load error",
     pluginEnabledLabel: "Enabled",
     pluginDisabledLabel: "Disabled",
-    pluginApiHint: "Available API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "Available API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "2D G-Code Toolpath Preview",
+    gcodePreviewBtn: "2D Preview",
+    gcodeShowTravel: "Travel",
+    gcodeGhostLayers: "All layers",
+    gcodeAutoFollow: "Follow live",
+    gcodeLoading: "Loading & parsing G-code...",
+    gcodeEmpty: "No printable toolpaths found.",
+    gcodeTruncated: "Large file truncated for fast preview"
   },
   de: {
     tabPrinter: "Drucker",
@@ -1038,7 +1054,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Fehler beim Laden des Plugins",
     pluginEnabledLabel: "Aktiviert",
     pluginDisabledLabel: "Deaktiviert",
-    pluginApiHint: "Verfügbare API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "Verfügbare API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "2D Werkzeugweg-Vorschau",
+    gcodePreviewBtn: "2D Vorschau",
+    gcodeShowTravel: "Leerfahrten",
+    gcodeGhostLayers: "Alle Schichten",
+    gcodeAutoFollow: "Live folgen",
+    gcodeLoading: "G-Code wird geladen...",
+    gcodeEmpty: "Keine Druckpfade gefunden.",
+    gcodeTruncated: "Große Datei für schnelle Vorschau gekürzt"
   },
   pl: {
     tabPrinter: "Drukarka",
@@ -1385,7 +1409,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Błąd ładowania wtyczki",
     pluginEnabledLabel: "Włączona",
     pluginDisabledLabel: "Wyłączona",
-    pluginApiHint: "Dostępne API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "Dostępne API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "Podgląd ścieżki 2D (G-code)",
+    gcodePreviewBtn: "Podgląd 2D",
+    gcodeShowTravel: "Przejazdy",
+    gcodeGhostLayers: "Wszystkie warstwy",
+    gcodeAutoFollow: "Śledź druk",
+    gcodeLoading: "Ładowanie i analiza G-code...",
+    gcodeEmpty: "Brak ścieżek druku w pliku.",
+    gcodeTruncated: "Duży plik skrócony dla szybkości"
   },
   es: {
     tabPrinter: "Impresora",
@@ -1732,7 +1764,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Error al cargar el plugin",
     pluginEnabledLabel: "Activado",
     pluginDisabledLabel: "Desactivado",
-    pluginApiHint: "API disponible: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "API disponible: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "Vista 2D de trayectoria",
+    gcodePreviewBtn: "Vista 2D",
+    gcodeShowTravel: "Desplazamientos",
+    gcodeGhostLayers: "Todas las capas",
+    gcodeAutoFollow: "Seguir impresión",
+    gcodeLoading: "Cargando y analizando G-code...",
+    gcodeEmpty: "No hay trayectorias de impresión.",
+    gcodeTruncated: "Archivo grande truncado para vista rápida"
   },
   fr: {
     tabPrinter: "Imprimante",
@@ -2079,7 +2119,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "Erreur de chargement du plugin",
     pluginEnabledLabel: "Activé",
     pluginDisabledLabel: "Désactivé",
-    pluginApiHint: "API disponible : window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "API disponible : window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "Aperçu 2D du parcours",
+    gcodePreviewBtn: "Aperçu 2D",
+    gcodeShowTravel: "Déplacements",
+    gcodeGhostLayers: "Toutes couches",
+    gcodeAutoFollow: "Suivre l'impression",
+    gcodeLoading: "Chargement et analyse du G-code...",
+    gcodeEmpty: "Aucun parcours d'impression trouvé.",
+    gcodeTruncated: "Fichier volumineux tronqué pour la fluidité"
   },
   zh: {
     tabPrinter: "打印机",
@@ -2426,7 +2474,15 @@ window.KLIPPER_I18N = {
     pluginLoadError: "插件加载失败",
     pluginEnabledLabel: "已启用",
     pluginDisabledLabel: "已禁用",
-    pluginApiHint: "可用 API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)"
+    pluginApiHint: "可用 API: window.KlipperControlAPI (getState, subscribe, sendGcode, moonrakerGet, registerDashboardCard, registerTab)",
+    gcodePreviewTitle: "2D 刀路预览 (G-code)",
+    gcodePreviewBtn: "2D 预览",
+    gcodeShowTravel: "空驶路径",
+    gcodeGhostLayers: "所有层背景",
+    gcodeAutoFollow: "跟随打印",
+    gcodeLoading: "正在加载并解析 G-code...",
+    gcodeEmpty: "文件中没有打印路径。",
+    gcodeTruncated: "文件过大，已截断以保持流畅"
   }
 };
 

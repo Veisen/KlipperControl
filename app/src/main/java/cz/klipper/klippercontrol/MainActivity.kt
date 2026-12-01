@@ -999,6 +999,7 @@ fun PrinterTab(
 
     var tempDialogTarget by remember { mutableStateOf<Triple<String, Int, (Int) -> Unit>?>(null) }
     var showExcludeDialog by remember { mutableStateOf(false) }
+    var showGcodePreviewDialog by remember { mutableStateOf(false) }
     var showFullscreenCam by rememberSaveable { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
     var showPowerOffConfirm by remember { mutableStateOf(false) }
@@ -1603,12 +1604,22 @@ fun PrinterTab(
                     Button(onClick = { moonraker.resumePrint() }, modifier = Modifier.weight(1f)) { Text(s.resume) }
                     OutlinedButton(onClick = { moonraker.cancelPrint() }, modifier = Modifier.weight(1f)) { Text(s.cancel) }
                 }
-                OutlinedButton(
-                    onClick = { showExcludeDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
-                    Text("${s.excludeBtn}$countText")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showExcludeDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
+                        Text("${s.excludeBtn}$countText", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (state.filename.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { showGcodePreviewDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(gcodePreviewButtonLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 Button(
                     onClick = { moonraker.emergencyStop() },
@@ -1868,6 +1879,13 @@ fun PrinterTab(
                     ) {
                         val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
                         Text("${s.excludeBtn}$countText", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (state.filename.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { showGcodePreviewDialog = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("2D", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                     }
                     Button(
                         onClick = { moonraker.emergencyStop() },
@@ -2169,6 +2187,15 @@ fun PrinterTab(
 
     if (showExcludeDialog) {
         ExcludeObjectDialog(state = state, moonraker = moonraker, onDismiss = { showExcludeDialog = false })
+    }
+
+    if (showGcodePreviewDialog && state.filename.isNotBlank()) {
+        GcodeToolpathPreviewDialog(
+            filename = state.filename,
+            moonraker = moonraker,
+            state = state,
+            onDismiss = { showGcodePreviewDialog = false }
+        )
     }
 
     if (showFleetDialog) {

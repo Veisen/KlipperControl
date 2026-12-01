@@ -1397,6 +1397,20 @@ fun main(args: Array<String>) {
                     call.respondBytes(bytes, ctype)
                 }
 
+                get("/files/gcode-preview") {
+                    val path = call.request.queryParameters["path"].orEmpty().trim()
+                    if (path.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Chybí cesta"), HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    val (obj, err) = backend.moonraker.fetchGcodeToolpathJson(path)
+                    if (obj == null) {
+                        call.respondJson(JSONObject().put("error", err ?: "Náhled není dostupný"), HttpStatusCode.BadGateway)
+                    } else {
+                        call.respondJson(obj)
+                    }
+                }
+
                 post("/files/upload") {
                     val multipart = call.receiveMultipart()
                     var root = "gcodes"

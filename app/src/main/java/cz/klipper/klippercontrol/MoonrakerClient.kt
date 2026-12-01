@@ -888,6 +888,46 @@ class MoonrakerClient {
         })
     }
 
+    fun streamGcodeToolpath(path: String, onResult: (GcodeToolpathModel?, String?) -> Unit) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            mainHandler.post { onResult(null, "Není připojeno") }
+            return
+        }
+        val req = Request.Builder()
+            .url("$base/server/files/gcodes/${encodeFilePath(path)}")
+            .get()
+            .build()
+
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post { onResult(null, e.message ?: "Chyba stahování") }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        mainHandler.post { onResult(null, "HTTP ${res.code}") }
+                        return
+                    }
+                    val stream = res.body?.byteStream()
+                    if (stream == null) {
+                        mainHandler.post { onResult(null, "Prázdný soubor") }
+                        return
+                    }
+                    val parsed = runCatching {
+                        stream.use { GcodeToolpathParser.parse(path, it) }
+                    }
+                    parsed.onSuccess { model ->
+                        mainHandler.post { onResult(model, null) }
+                    }.onFailure { err ->
+                        mainHandler.post { onResult(null, err.message ?: "Chyba parsování") }
+                    }
+                }
+            }
+        })
+    }
+
     fun fetchPrintHistory(
         limit: Int = 50,
         onResult: (List<PrintHistoryItem>, PrintHistoryTotals?, String?) -> Unit

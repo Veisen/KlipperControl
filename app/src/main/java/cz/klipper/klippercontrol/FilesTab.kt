@@ -132,6 +132,7 @@ fun FilesTab(
     var editingFile by remember { mutableStateOf<Pair<String, String>?>(null) }
     var playingVideoFile by remember { mutableStateOf<Pair<String, File>?>(null) }
     var viewingImage by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
+    var previewGcodePath by remember { mutableStateOf<String?>(null) }
     var pendingSave by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
 
     fun markAsDownloaded(root: String, path: String) {
@@ -792,6 +793,9 @@ fun FilesTab(
                             if (!selectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
+                                        IconButton(onClick = { previewGcodePath = file.path }) {
+                                            Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
                                         IconButton(onClick = { confirmPrintFile = file }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.printAction)
                                         }
@@ -1098,6 +1102,15 @@ fun FilesTab(
                 }
             }
         }
+    }
+
+    previewGcodePath?.let { gPath ->
+        GcodeToolpathPreviewDialog(
+            filename = gPath,
+            moonraker = moonraker,
+            state = printerState,
+            onDismiss = { previewGcodePath = null }
+        )
     }
 
     viewingImage?.let { (title, bmp) ->

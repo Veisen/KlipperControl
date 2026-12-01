@@ -1080,6 +1080,43 @@ class WebMoonrakerClient {
             })
         }
 
+    suspend fun fetchGcodeToolpathJson(path: String): Pair<JSONObject?, String?> =
+        suspendCancellableCoroutine { cont ->
+            val base = baseHttpUrl()
+            if (base.isBlank()) {
+                cont.resume(null to "Není připojeno")
+                return@suspendCancellableCoroutine
+            }
+            val req = Request.Builder()
+                .url("$base/server/files/gcodes/${encodeFilePath(path)}")
+                .get()
+                .build()
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null to (e.message ?: "Chyba stahování"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (!res.isSuccessful) {
+                            if (cont.isActive) cont.resume(null to "HTTP ${res.code}")
+                            return
+                        }
+                        val parsed = runCatching {
+                            res.body.byteStream().use { WebGcodeToolpathParser.parseToJson(path, it) }
+                        }
+                        parsed.onSuccess { obj ->
+                            if (cont.isActive) cont.resume(obj to null)
+                        }.onFailure { err ->
+                            if (cont.isActive) cont.resume(null to (err.message ?: "Chyba parsování"))
+                        }
+                    }
+                }
+            })
+        }
+
     suspend fun fetchPrintHistory(limit: Int = 50): Triple<List<PrintHistoryItem>, PrintHistoryTotals?, String?> =
         suspendCancellableCoroutine { cont ->
             val base = baseHttpUrl()
