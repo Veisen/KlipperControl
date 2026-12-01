@@ -1,6 +1,7 @@
 package cz.klipper.klippercontrol.slicer
 
 import com.u1.slicer.data.SliceConfig
+import cz.klipper.klippercontrol.slicer.profiles.ResolvedOrcaProfile
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -93,7 +94,17 @@ data class SlicerFilamentSlot(
     val pressureAdvance: Float,
     val maxVolumetricSpeed: Float,
     val loaded: Boolean,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val fanMinSpeed: Int = 35,
+    val fanMaxSpeed: Int = 100,
+    val overhangFanSpeed: Int = 100,
+    val additionalCoolingFanSpeed: Int = 70,
+    val slowDownLayerTime: Float = 6f,
+    val slowDownMinSpeed: Float = 15f,
+    val closeFanFirstLayers: Int = 1,
+    val fullFanSpeedLayers: Int = 3,
+    val cost: Float = 25f,
+    val profileName: String = ""
 ) {
     val colorCssHex: String
         get() = String.format(Locale.US, "#%06X", colorHex and 0xFFFFFFL)
@@ -122,7 +133,9 @@ data class SlicerJobSettings(
     val primarySlotIndex: Int = 0,
     val useAceChangeToolMacro: Boolean = false,
     val startGcodeTemplate: String = "",
-    val endGcodeTemplate: String = ""
+    val endGcodeTemplate: String = "",
+    val processProfileName: String = "",
+    val machineProfileName: String = ""
 )
 
 object SlicerPrinterSync {
@@ -369,11 +382,112 @@ object SlicerPrinterSync {
             machineChangeFilamentGcode = changeGcode,
             filamentFlowRatios = flowRatios,
             filamentMaxVolumetricSpeeds = maxVolSpeeds,
+            filamentFanMinSpeeds = activeList.map { it.fanMinSpeed.coerceIn(0, 100) }.toIntArray(),
+            filamentFanMaxSpeeds = activeList.map { it.fanMaxSpeed.coerceIn(0, 100) }.toIntArray(),
+            filamentOverhangFanSpeeds = activeList.map { it.overhangFanSpeed.coerceIn(0, 100) }.toIntArray(),
+            filamentAdditionalCoolingFanSpeeds = activeList.map { it.additionalCoolingFanSpeed.coerceIn(0, 100) }.toIntArray(),
+            filamentSlowDownLayerTimes = activeList.map { it.slowDownLayerTime.coerceIn(0f, 60f) }.toFloatArray(),
+            filamentSlowDownMinSpeeds = activeList.map { it.slowDownMinSpeed.coerceIn(1f, 200f) }.toFloatArray(),
+            filamentCloseFanFirstLayers = activeList.map { it.closeFanFirstLayers.coerceIn(0, 20) }.toIntArray(),
+            filamentFullFanSpeedLayers = activeList.map { it.fullFanSpeedLayers.coerceIn(0, 20) }.toIntArray(),
             filamentEnablePressureAdvance = paEnable,
             filamentPressureAdvances = paValues,
             filamentNozzleTempInitialLayers = nozzleTemps,
-            filamentBedTempInitialLayers = bedTemps
+            filamentBedTempInitialLayers = bedTemps,
+            filamentCosts = activeList.map { it.cost.coerceAtLeast(0f) }.toFloatArray()
         )
+    }
+
+    fun applyProcessProfile(
+        current: SlicerJobSettings,
+        resolved: ResolvedOrcaProfile
+    ): SlicerJobSettings {
+        val summary = resolved.toProcessSummary()
+        return current.copy(
+            layerHeight = (summary.layerHeight ?: current.layerHeight).coerceIn(0.06f, 0.4f),
+            firstLayerHeight = (summary.initialLayerHeight ?: current.firstLayerHeight).coerceIn(0.1f, 0.45f),
+            perimeters = (summary.wallLoops ?: current.perimeters).coerceIn(1, 12),
+            topSolidLayers = (summary.topShellLayers ?: current.topSolidLayers).coerceIn(0, 20),
+            bottomSolidLayers = (summary.bottomShellLayers ?: current.bottomSolidLayers).coerceIn(0, 20),
+            fillDensity = (summary.sparseInfillDensity ?: current.fillDensity).coerceIn(0f, 1f),
+            fillPattern = summary.sparseInfillPattern?.takeIf { it.isNotBlank() } ?: current.fillPattern,
+            printSpeed = (summary.printSpeed ?: current.printSpeed).coerceIn(20f, 500f),
+            travelSpeed = (summary.travelSpeed ?: current.travelSpeed).coerceIn(50f, 800f),
+            firstLayerSpeed = (summary.initialLayerSpeed ?: current.firstLayerSpeed).coerceIn(10f, 150f),
+            supportEnabled = summary.enableSupport ?: current.supportEnabled,
+            supportType = summary.supportType ?: current.supportType,
+            supportAngle = (summary.supportThresholdAngle ?: current.supportAngle).coerceIn(10f, 80f),
+            brimWidth = (summary.brimWidth ?: current.brimWidth).coerceIn(0f, 30f),
+            skirtLoops = (summary.skirtLoops ?: current.skirtLoops).coerceIn(0, 10),
+            wipeTowerEnabled = summary.enablePrimeTower ?: current.wipeTowerEnabled,
+            wipeTowerWidth = (summary.primeTowerWidth ?: current.wipeTowerWidth).coerceIn(25f, 80f),
+            processProfileName = resolved.name
+        )
+    }
+
+    fun applyFilamentProfile(
+        slot: SlicerFilamentSlot,
+        resolved: ResolvedOrcaProfile
+    ): SlicerFilamentSlot {
+        val summary = resolved.toFilamentSummary()
+        val resolvedPa = if (summary.enablePressureAdvance == true && summary.pressureAdvance != null) {
+            summary.pressureAdvance!!.coerceIn(0f, 1.5f)
+        } else {
+            slot.pressureAdvance
+        }
+        return slot.copy(
+            material = summary.filamentType.ifBlank { slot.material },
+            nozzleTemp = (summary.nozzleTemp ?: slot.nozzleTemp).coerceIn(150, 350),
+            bedTemp = (summary.bedTemp ?: slot.bedTemp).coerceIn(0, 140),
+            flowRatio = (summary.flowRatio ?: slot.flowRatio).coerceIn(0.5f, 1.5f),
+            pressureAdvance = resolvedPa,
+            maxVolumetricSpeed = (summary.maxVolumetricSpeed ?: slot.maxVolumetricSpeed).coerceIn(1f, 60f),
+            fanMinSpeed = (summary.fanMinSpeed ?: slot.fanMinSpeed).coerceIn(0, 100),
+            fanMaxSpeed = (summary.fanMaxSpeed ?: slot.fanMaxSpeed).coerceIn(0, 100),
+            overhangFanSpeed = (summary.overhangFanSpeed ?: slot.overhangFanSpeed).coerceIn(0, 100),
+            additionalCoolingFanSpeed = (summary.additionalCoolingFanSpeed ?: slot.additionalCoolingFanSpeed).coerceIn(0, 100),
+            slowDownLayerTime = (summary.slowDownLayerTime ?: slot.slowDownLayerTime).coerceIn(0f, 60f),
+            slowDownMinSpeed = (summary.slowDownMinSpeed ?: slot.slowDownMinSpeed).coerceIn(1f, 200f),
+            closeFanFirstLayers = (summary.closeFanFirstLayers ?: slot.closeFanFirstLayers).coerceIn(0, 20),
+            fullFanSpeedLayers = (summary.fullFanSpeedLayers ?: slot.fullFanSpeedLayers).coerceIn(0, 20),
+            cost = (summary.cost ?: slot.cost).coerceAtLeast(0f),
+            profileName = resolved.name
+        )
+    }
+
+    fun applyMachineProfile(
+        snapshot: SlicerHardwareSnapshot,
+        settings: SlicerJobSettings,
+        resolved: ResolvedOrcaProfile,
+        applyBedDimensions: Boolean = true,
+        applyGcodeTemplates: Boolean = false
+    ): Pair<SlicerHardwareSnapshot, SlicerJobSettings> {
+        val summary = resolved.toMachineSummary()
+        val updatedSnapshot = snapshot.copy(
+            printerName = summary.name.ifBlank { snapshot.printerName },
+            bedMinX = if (applyBedDimensions) summary.bedMinX else snapshot.bedMinX,
+            bedMinY = if (applyBedDimensions) summary.bedMinY else snapshot.bedMinY,
+            bedMaxX = if (applyBedDimensions) summary.bedMinX + summary.bedWidth else snapshot.bedMaxX,
+            bedMaxY = if (applyBedDimensions) summary.bedMinY + summary.bedDepth else snapshot.bedMaxY,
+            maxPrintHeight = if (applyBedDimensions) summary.maxPrintHeight else snapshot.maxPrintHeight,
+            nozzleDiameter = summary.nozzleDiameter
+        )
+        val updatedSettings = settings.copy(
+            retractLength = (summary.retractLength ?: settings.retractLength).coerceIn(0f, 10f),
+            retractSpeed = (summary.retractSpeed ?: settings.retractSpeed).coerceIn(10f, 120f),
+            startGcodeTemplate = if (applyGcodeTemplates && summary.startGcode.isNotBlank()) {
+                summary.startGcode
+            } else {
+                settings.startGcodeTemplate
+            },
+            endGcodeTemplate = if (applyGcodeTemplates && summary.endGcode.isNotBlank()) {
+                summary.endGcode
+            } else {
+                settings.endGcodeTemplate
+            },
+            machineProfileName = resolved.name
+        )
+        return updatedSnapshot to updatedSettings
     }
 
     /**

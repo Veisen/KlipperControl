@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -50,6 +51,8 @@ import cz.klipper.klippercontrol.slicer.SlicerTestGeometry
 import cz.klipper.klippercontrol.slicer.SyncedAceSlot
 import cz.klipper.klippercontrol.slicer.SyncedAceUnit
 import cz.klipper.klippercontrol.slicer.SyncedToolhead
+import cz.klipper.klippercontrol.slicer.profiles.OrcaGitHubProfileRepository
+import cz.klipper.klippercontrol.slicer.profiles.OrcaProfileType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,7 +172,13 @@ private data class SlicerUiStrings(
     val modeMultiAce: String,
     val modeHybrid: String,
     val engineUnavailableTitle: String,
-    val gcodePreviewTitle: String
+    val gcodePreviewTitle: String,
+    val profilesCardTitle: String,
+    val browseProfilesBtn: String,
+    val processProfileLabel: String,
+    val machineProfileLabel: String,
+    val filamentProfileBtn: String,
+    val appliedProfilePrefix: String
 )
 
 @Composable
@@ -231,7 +240,13 @@ private fun rememberSlicerUiStrings(): SlicerUiStrings {
                 modeMultiAce = "Multi-ACE",
                 modeHybrid = "Hybridní (ACE + Hlavy)",
                 engineUnavailableTitle = "Nativní Orca engine není načten",
-                gcodePreviewTitle = "Ukázka vygenerovaného G-codu"
+                gcodePreviewTitle = "Ukázka vygenerovaného G-codu",
+                profilesCardTitle = "Profily (Orca GitHub)",
+                browseProfilesBtn = "Procházet GitHub",
+                processProfileLabel = "Proces",
+                machineProfileLabel = "Tiskárna",
+                filamentProfileBtn = "Filamenty",
+                appliedProfilePrefix = "Použit profil"
             )
         } else {
             SlicerUiStrings(
@@ -288,7 +303,13 @@ private fun rememberSlicerUiStrings(): SlicerUiStrings {
                 modeMultiAce = "Multi-ACE",
                 modeHybrid = "Hybrid (ACE + Heads)",
                 engineUnavailableTitle = "Native Orca engine unavailable",
-                gcodePreviewTitle = "Generated G-code Snippet"
+                gcodePreviewTitle = "Generated G-code Snippet",
+                profilesCardTitle = "Profiles (Orca GitHub)",
+                browseProfilesBtn = "Browse GitHub",
+                processProfileLabel = "Process",
+                machineProfileLabel = "Machine",
+                filamentProfileBtn = "Filaments",
+                appliedProfilePrefix = "Applied profile"
             )
         }
     }
@@ -307,6 +328,9 @@ fun SlicerDialog(
     val scope = rememberCoroutineScope()
     val printerState by moonraker.state.collectAsState()
     val workDir = remember { File(context.filesDir, "slicer_work") }
+    val profileRepo = remember {
+        OrcaGitHubProfileRepository(cacheDir = File(context.filesDir, "orca_profiles"))
+    }
 
     var snapshot by remember { mutableStateOf(printerState.toSlicerHardwareSnapshot()) }
     var slots by remember { mutableStateOf(SlicerPrinterSync.resolveSlots(snapshot)) }
@@ -338,6 +362,7 @@ fun SlicerDialog(
 
     var show2dPreviewFile by remember { mutableStateOf<File?>(null) }
     var gcodeSnippetText by remember { mutableStateOf<String?>(null) }
+    var profileBrowserCategory by remember { mutableStateOf<OrcaProfileType?>(null) }
 
     fun syncFromPrinter(showToast: Boolean) {
         val fresh = printerState.toSlicerHardwareSnapshot()
@@ -582,6 +607,71 @@ fun SlicerDialog(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+
+                    // 0. Orca GitHub Profiles Card
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = ui.profilesCardTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = { profileBrowserCategory = OrcaProfileType.PROCESS }
+                                ) {
+                                    Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(ui.browseProfilesBtn, maxLines = 1)
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AssistChip(
+                                    onClick = { profileBrowserCategory = OrcaProfileType.PROCESS },
+                                    label = {
+                                        Text(
+                                            "${ui.processProfileLabel}: ${jobSettings.processProfileName.ifBlank { "Výchozí" }}",
+                                            maxLines = 1
+                                        )
+                                    }
+                                )
+                                AssistChip(
+                                    onClick = { profileBrowserCategory = OrcaProfileType.FILAMENT },
+                                    label = { Text(ui.filamentProfileBtn, maxLines = 1) }
+                                )
+                                AssistChip(
+                                    onClick = { profileBrowserCategory = OrcaProfileType.MACHINE },
+                                    label = {
+                                        Text(
+                                            "${ui.machineProfileLabel}: ${jobSettings.machineProfileName.ifBlank { snapshot.printerName }}",
+                                            maxLines = 1
+                                        )
+                                    }
+                                )
+                            }
+
+                            val appliedSlotProfiles = slots.filter { it.profileName.isNotBlank() }
+                            if (appliedSlotProfiles.isNotEmpty()) {
+                                Text(
+                                    text = appliedSlotProfiles.joinToString(" • ") { "${it.toolCommand}: ${it.profileName}" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
 
                     // 1. Printer Sync Card (Toolheads & Multi-ACE)
@@ -1301,6 +1391,37 @@ fun SlicerDialog(
                     Text(s.close)
                 }
             }
+        )
+    }
+
+    profileBrowserCategory?.let { category ->
+        OrcaProfileBrowserDialog(
+            repository = profileRepo,
+            slots = slots,
+            initialCategory = category,
+            onApplyProcess = { resolved ->
+                jobSettings = SlicerPrinterSync.applyProcessProfile(jobSettings, resolved)
+                statusText = "${ui.appliedProfilePrefix}: ${resolved.name}"
+            },
+            onApplyFilament = { slotIdx, resolved ->
+                slots = slots.map { slot ->
+                    if (slot.slotIndex == slotIdx) SlicerPrinterSync.applyFilamentProfile(slot, resolved) else slot
+                }
+                statusText = "${ui.appliedProfilePrefix}: ${resolved.name}"
+            },
+            onApplyMachine = { resolved, applyBed, applyGcode ->
+                val (nextSnapshot, nextSettings) = SlicerPrinterSync.applyMachineProfile(
+                    snapshot = snapshot,
+                    settings = jobSettings,
+                    resolved = resolved,
+                    applyBedDimensions = applyBed,
+                    applyGcodeTemplates = applyGcode
+                )
+                snapshot = nextSnapshot
+                jobSettings = nextSettings
+                statusText = "${ui.appliedProfilePrefix}: ${resolved.name}"
+            },
+            onDismiss = { profileBrowserCategory = null }
         )
     }
 }
