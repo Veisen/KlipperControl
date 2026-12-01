@@ -4945,9 +4945,15 @@
               <div class="col-stack">
                 <div style="font-weight:700;font-size:14px">${esc(s.mcuUnitsTitle || 'Klipper MCU Units')}</div>
                 ${mcus.map(m => {
-                  const busErr = (m.bytesRetransmit || 0) > 0 || (m.bytesInvalid || 0) > 0 || (m.stalledBytes || 0) > 0;
+                  const retx = m.bytesRetransmit || 0;
+                  const inv = m.bytesInvalid || 0;
+                  const stall = m.stalledBytes || 0;
+                  const bWrite = m.bytesWrite || 0;
+                  const highRetx = retx > 1024 && (bWrite <= 0 || (retx / bWrite) > 0.005);
+                  const busErr = inv > 0 || stall > 0 || highRetx;
                   const loadPct = Math.max(0, Math.min(100, Number(m.loadPercent || 0)));
                   const chipMeta = [m.chip, (m.freqMhz || 0) > 0 ? `${Number(m.freqMhz).toFixed(0)} MHz` : ''].filter(Boolean).join(' • ');
+                  const retxSuffix = retx > 0 ? ` (retx=${retx} B)` : '';
                   return `
                     <div class="file-row" style="flex-direction:column;align-items:stretch;gap:6px;padding:10px;border:1px solid ${busErr ? 'var(--danger)' : 'var(--border)'}">
                       <div class="row-between">
@@ -4961,7 +4967,7 @@
                       </div>
                       <div class="progress-track"><div class="progress-fill" style="width:${Math.round(loadPct)}%;${loadPct >= 75 ? 'background:var(--danger)' : ''}"></div></div>
                       <div class="subtext" style="color:${busErr ? 'var(--danger)' : '#10b981'}">
-                        ${busErr ? `${esc(s.mcuBusErrorsLabel || 'Bus errors')}: retx=${m.bytesRetransmit || 0}, inv=${m.bytesInvalid || 0}, stall=${m.stalledBytes || 0}` : `✓ ${esc(s.mcuNoBusErrors || 'No bus errors')}`}
+                        ${busErr ? `⚠ ${esc(s.mcuBusErrorsLabel || 'Bus errors')}: retx=${retx}, inv=${inv}, stall=${stall}` : `✓ ${esc(s.mcuNoBusErrors || 'No bus errors')}${retxSuffix}`}
                       </div>
                     </div>
                   `;

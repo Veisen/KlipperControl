@@ -1413,7 +1413,9 @@ fun DesktopSystemHealthAndUpdatesDialog(
                         HorizontalDivider()
                         Text(f.mcuUnitsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         st.mcus.forEach { mcu ->
-                            val hasBusErrors = mcu.bytesRetransmit > 0L || mcu.bytesInvalid > 0L || mcu.stalledBytes > 0L
+                            val highRetransmit = mcu.bytesRetransmit > 1024L &&
+                                (mcu.bytesWrite <= 0L || (mcu.bytesRetransmit.toDouble() / mcu.bytesWrite.toDouble()) > 0.005)
+                            val hasBusErrors = mcu.bytesInvalid > 0L || mcu.stalledBytes > 0L || highRetransmit
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 tonalElevation = 2.dp,
@@ -1442,9 +1444,10 @@ fun DesktopSystemHealthAndUpdatesDialog(
                                         color = if (mcu.loadPercent >= 75.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    val retxSuffix = if (mcu.bytesRetransmit > 0L) " (retx=${mcu.bytesRetransmit} B)" else ""
                                     Text(
-                                        if (hasBusErrors) "${f.mcuBusErrorsLabel}: retx=${mcu.bytesRetransmit}, inv=${mcu.bytesInvalid}, stall=${mcu.stalledBytes}"
-                                        else "✓ ${f.mcuNoBusErrors}",
+                                        if (hasBusErrors) "⚠ ${f.mcuBusErrorsLabel}: retx=${mcu.bytesRetransmit}, inv=${mcu.bytesInvalid}, stall=${mcu.stalledBytes}"
+                                        else "✓ ${f.mcuNoBusErrors}$retxSuffix",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (hasBusErrors) MaterialTheme.colorScheme.error else Color(0xFF10B981)
                                     )
