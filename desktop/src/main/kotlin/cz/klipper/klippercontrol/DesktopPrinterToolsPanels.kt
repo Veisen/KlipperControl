@@ -119,6 +119,7 @@ internal data class DesktopPrinterToolsStrings(
     val waitTempBtn: String,
     val dryingLabel: String,
     val heaterPowerLabel: String,
+    val filterFanBtn: String,
     val multiAceTitle: String,
     val aceDryerTitle: String,
     val aceDryerStart: String,
@@ -243,6 +244,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Čekat (M191)",
         dryingLabel = "Sušení",
         heaterPowerLabel = "Výkon",
+        filterFanBtn = "Filtrace (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Sušička filamentu",
         aceDryerStart = "Spustit sušení",
@@ -352,6 +354,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Warten (M191)",
         dryingLabel = "Trocknung",
         heaterPowerLabel = "Leistung",
+        filterFanBtn = "Filtration (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Filament-Trockner",
         aceDryerStart = "Trocknung starten",
@@ -461,6 +464,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Czekaj (M191)",
         dryingLabel = "Suszenie",
         heaterPowerLabel = "Moc",
+        filterFanBtn = "Filtracja (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Suszarka filamentu",
         aceDryerStart = "Start suszenia",
@@ -570,6 +574,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Esperar (M191)",
         dryingLabel = "Secado",
         heaterPowerLabel = "Potencia",
+        filterFanBtn = "Filtración (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Secador de filamento",
         aceDryerStart = "Iniciar secado",
@@ -679,6 +684,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Attendre (M191)",
         dryingLabel = "Séchage",
         heaterPowerLabel = "Puissance",
+        filterFanBtn = "Filtration (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Sécheur de filament",
         aceDryerStart = "Démarrer séchage",
@@ -788,6 +794,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "等待 (M191)",
         dryingLabel = "烘干",
         heaterPowerLabel = "功率",
+        filterFanBtn = "空气过滤 (HEPA)",
         multiAceTitle = "Multi-ACE / 纵维立方 ACE Pro",
         aceDryerTitle = "耗材烘干机",
         aceDryerStart = "开始烘干",
@@ -897,6 +904,7 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         waitTempBtn = "Wait (M191)",
         dryingLabel = "Drying",
         heaterPowerLabel = "Power",
+        filterFanBtn = "Filtration (HEPA)",
         multiAceTitle = "Multi-ACE / Anycubic ACE Pro",
         aceDryerTitle = "Filament Dryer",
         aceDryerStart = "Start drying",
@@ -1010,6 +1018,7 @@ internal fun desktopPrinterToolsDefaultStringsMap(isCzech: Boolean): Map<String,
         "waitTempBtn" to d.waitTempBtn,
         "dryingLabel" to d.dryingLabel,
         "heaterPowerLabel" to d.heaterPowerLabel,
+        "filterFanBtn" to d.filterFanBtn,
         "multiAceTitle" to d.multiAceTitle,
         "aceDryerTitle" to d.aceDryerTitle,
         "aceDryerStart" to d.aceDryerStart,
@@ -1129,6 +1138,7 @@ internal fun rememberDesktopPrinterToolsStrings(): DesktopPrinterToolsStrings {
             waitTempBtn = g("waitTempBtn", base.waitTempBtn),
             dryingLabel = g("dryingLabel", base.dryingLabel),
             heaterPowerLabel = g("heaterPowerLabel", base.heaterPowerLabel),
+            filterFanBtn = g("filterFanBtn", base.filterFanBtn),
             multiAceTitle = g("multiAceTitle", base.multiAceTitle),
             aceDryerTitle = g("aceDryerTitle", base.aceDryerTitle),
             aceDryerStart = g("aceDryerStart", base.aceDryerStart),
@@ -1688,7 +1698,18 @@ fun DesktopSystemHealthAndUpdatesDialog(
         }
     }
 
-    LaunchedEffect(Unit) { reloadAll() }
+    LaunchedEffect(Unit) {
+        reloadAll()
+        while (true) {
+            kotlinx.coroutines.delay(2000L)
+            moonraker.fetchSystemStats { st ->
+                if (st != null) {
+                    stats = st
+                    loading = false
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2054,7 +2075,11 @@ fun DesktopPandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerCl
         val chamberTemp = pb.chamberTemp ?: primaryBreathHeater?.temp
         val targetTemp = if (pb.targetTemp > 0.0 || primaryBreathHeater == null) pb.targetTemp else primaryBreathHeater.target
         val powerPct = pb.heaterDemand ?: primaryBreathHeater?.power?.times(100.0)
-        val hasAlert = pb.fault || pb.inhibited || pb.protocolError.isNotBlank() || !pb.connected
+        val sensorWarn = listOf(pb.chamberStatus, pb.ptcStatus)
+            .filter { it.isNotBlank() && !it.equals("ok", true) && !it.equals("uninit", true) }
+            .distinct()
+            .joinToString(", ")
+        val hasAlert = pb.fault || pb.inhibited || pb.protocolError.isNotBlank() || !pb.connected || sensorWarn.isNotBlank()
         var customTemp by remember(targetTemp) { mutableStateOf(targetTemp.toInt().toString()) }
 
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -2121,7 +2146,10 @@ fun DesktopPandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerCl
                                 if (pb.protocolError.isNotBlank()) {
                                     Text(pb.protocolError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
                                 }
-                                if (pb.faultReason.isBlank() && pb.protocolError.isBlank()) {
+                                if (sensorWarn.isNotBlank()) {
+                                    Text(sensorWarn, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                                if (pb.faultReason.isBlank() && pb.protocolError.isBlank() && sensorWarn.isBlank()) {
                                     Text(
                                         if (!pb.connected) s.offline else if (pb.inhibited) f.inhibitedLabel else f.faultLabel,
                                         style = MaterialTheme.typography.labelSmall,
@@ -2221,6 +2249,13 @@ fun DesktopPandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerCl
                                 moonraker.setChamberTarget(pb.heaterName, preset)
                             },
                             label = { Text(if (preset == 0) "0° Off" else "$preset°C") }
+                        )
+                    }
+                    if (pb.filterPinObjectName.isNotBlank()) {
+                        FilterChip(
+                            selected = pb.filterFanOn,
+                            onClick = { moonraker.setBreathFilter(!pb.filterFanOn) },
+                            label = { Text(f.filterFanBtn) }
                         )
                     }
                 }

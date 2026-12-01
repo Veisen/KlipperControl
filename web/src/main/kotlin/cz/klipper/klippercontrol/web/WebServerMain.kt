@@ -1101,6 +1101,7 @@ fun main(args: Array<String>) {
                         "chamber_temp" -> m.setChamberTarget(o.optString("heaterName", ""), o.optInt("target", 0))
                         "chamber_wait" -> m.waitChamberTemp(o.optString("heaterName", ""), o.optInt("target", 0))
                         "breath_reset" -> m.resetPandaBreath()
+                        "breath_filter" -> m.setBreathFilter(o.optBoolean("on", false))
                         "ace_feed" -> m.aceFeed(o.optInt("unit", 0), o.optInt("slot", 0), o.optInt("length", 50))
                         "ace_retract" -> m.aceRetract(o.optInt("unit", 0), o.optInt("slot", 0), o.optInt("length", 50))
                         "ace_stop" -> m.aceStop(o.optInt("unit", 0), o.optInt("slot", 0))

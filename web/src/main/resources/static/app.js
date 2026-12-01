@@ -210,6 +210,7 @@
     camAutoFallback: null,
     camRunning: true,
     camStatus: '',
+    sysModalTimer: null,
     // Files state
     filesRoot: 'gcodes',
     filesDir: '',
@@ -579,6 +580,10 @@
     const wasCamModal = appState.camModalOpen;
     appState.camModalOpen = false;
     appState.gcodeModalRefresh = null;
+    if (appState.sysModalTimer) {
+      clearInterval(appState.sysModalTimer);
+      appState.sysModalTimer = null;
+    }
     document.getElementById('modalBackdrop').classList.add('hidden');
     document.getElementById('modalBox').innerHTML = '';
     applyWebTheme(appState.theme);
@@ -3522,7 +3527,8 @@
               const cTemp = pb.chamberTemp != null ? Number(pb.chamberTemp) : (primaryGh ? Number(primaryGh.temp) : null);
               const tTemp = (pb.targetTemp > 0 || !primaryGh) ? Number(pb.targetTemp || 0) : Number(primaryGh.target || 0);
               const pwr = pb.heaterDemand != null ? Number(pb.heaterDemand) : (primaryGh ? Number(primaryGh.power || 0) * 100 : null);
-              const hasAlert = pb.fault || pb.inhibited || !!pb.protocolError || pb.connected === false;
+              const sensorWarn = [pb.chamberStatus, pb.ptcStatus].filter(x => x && !/^ok$/i.test(x) && !/^uninit$/i.test(x)).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+              const hasAlert = pb.fault || pb.inhibited || !!pb.protocolError || pb.connected === false || !!sensorWarn;
               const statusLbl = pb.connected === false ? (s.offline || 'Offline') : pb.fault ? (s.faultLabel || 'Fault') : pb.inhibited ? (s.inhibitedLabel || 'Inhibited') : (pb.heating || tTemp > 0.5) ? (s.heatingLabel || 'Heating') : (s.idleLabel || 'Idle');
               const statusColor = (pb.connected === false || pb.fault) ? 'var(--danger)' : pb.inhibited ? '#f59e0b' : (pb.heating || tTemp > 0.5) ? '#ef4444' : 'var(--success)';
               const meta = [pb.mode, pb.source, pb.firmwareVersion ? 'v' + pb.firmwareVersion : ''].filter(Boolean).join(' • ');
@@ -3539,7 +3545,7 @@
                   ${hasAlert ? `
                     <div class="row-between" style="padding:8px 10px;border-radius:8px;background:rgba(239,68,68,.14);border:1px solid var(--danger)">
                       <div class="subtext" style="color:var(--danger)">
-                        ${esc(pb.faultReason || pb.protocolError || (pb.connected === false ? (s.offline || 'Offline') : pb.inhibited ? (s.inhibitedLabel || 'Inhibited') : (s.faultLabel || 'Fault')))}
+                        ${esc([pb.faultReason, pb.protocolError, sensorWarn].filter(Boolean).join(' • ') || (pb.connected === false ? (s.offline || 'Offline') : pb.inhibited ? (s.inhibitedLabel || 'Inhibited') : (s.faultLabel || 'Fault')))}
                       </div>
                       ${(pb.hasResetCommand || pb.fault) ? `<button class="btn btn-sm btn-danger-soft" id="btnBreathReset">${esc(s.resetFaultBtn || 'Reset')}</button>` : ''}
                     </div>
@@ -3560,6 +3566,7 @@
                   </div>
                   <div class="row">
                     ${[0, 40, 50, 60, 70].map(t => `<button class="chip ${Math.round(tTemp) === t ? 'active' : ''}" data-breath-preset="${t}">${t === 0 ? '0° Off' : t + '°C'}</button>`).join('')}
+                    ${pb.filterPinObjectName ? `<button class="chip ${pb.filterFanOn ? 'active' : ''}" id="btnBreathFilter">${esc(s.filterFanBtn || 'Filtration (HEPA)')}</button>` : ''}
                   </div>
                   <div class="row">
                     <input class="input input-inline" id="inpBreathTemp" type="number" value="${Math.round(tTemp)}" style="width:90px"/>
@@ -3629,6 +3636,7 @@
 
     const pbObj = p.pandaBreath || {};
     document.getElementById('btnBreathReset')?.addEventListener('click', () => sendCmd('breath_reset'));
+    document.getElementById('btnBreathFilter')?.addEventListener('click', () => sendCmd('breath_filter', { on: !pbObj.filterFanOn }));
     main.querySelectorAll('[data-breath-preset]').forEach(b => {
       b.onclick = () => sendCmd('chamber_temp', { heaterName: pbObj.heaterName || '', target: Number(b.dataset.breathPreset) });
     });
@@ -5282,6 +5290,10 @@
   }
 
   async function openSystemAndUpdatesModal() {
+    if (appState.sysModalTimer) {
+      clearInterval(appState.sysModalTimer);
+      appState.sysModalTimer = null;
+    }
     const s = S();
     let currentStats = null;
     let currentUpdates = null;
@@ -5291,6 +5303,10 @@
     let activeLogLoading = false;
 
     const renderModal = (stats, updates, loading, msg = '', tl = currentTimelapse) => {
+      const modalBox = document.getElementById('modalBox');
+      const prevScroll = modalBox ? modalBox.scrollTop : 0;
+      const prevPre = modalBox ? modalBox.querySelector('pre') : null;
+      const prevPreScroll = prevPre ? prevPre.scrollTop : 0;
       currentStats = stats;
       currentUpdates = updates;
       currentTimelapse = tl;
@@ -5511,6 +5527,9 @@
           }
         };
       });
+      if (modalBox && prevScroll > 0) modalBox.scrollTop = prevScroll;
+      const nextPre = modalBox ? modalBox.querySelector('pre') : null;
+      if (nextPre && prevPreScroll > 0) nextPre.scrollTop = prevPreScroll;
     };
     const openLogTail = async (name) => {
       activeLogName = name;
@@ -5527,15 +5546,37 @@
       renderModal(currentStats, currentUpdates, false, '', currentTimelapse);
     };
     const loadAll = async () => {
-      renderModal(null, null, true, '', null);
+      renderModal(currentStats, currentUpdates, !currentStats, '', currentTimelapse);
       const [statsRes, updRes, tlRes] = await Promise.all([
         apiJson('/api/system/stats').catch(() => null),
         apiJson('/api/system/updates').catch(() => ({ repos: [] })),
         apiJson('/api/timelapse/settings').catch(() => ({ supported: false }))
       ]);
-      renderModal(statsRes, updRes, false, '', tlRes?.supported ? (tlRes.settings || {}) : null);
+      renderModal(statsRes || currentStats, updRes, false, '', tlRes?.supported ? (tlRes.settings || {}) : currentTimelapse);
     };
     loadAll();
+    let sysPollBusy = false;
+    appState.sysModalTimer = setInterval(async () => {
+      const backdrop = document.getElementById('modalBackdrop');
+      if (!backdrop || backdrop.classList.contains('hidden')) {
+        if (appState.sysModalTimer) {
+          clearInterval(appState.sysModalTimer);
+          appState.sysModalTimer = null;
+        }
+        return;
+      }
+      if (sysPollBusy || document.activeElement?.matches('#modalBox input, #modalBox select')) return;
+      sysPollBusy = true;
+      try {
+        const freshStats = await apiJson('/api/system/stats');
+        if (freshStats && !backdrop.classList.contains('hidden')) {
+          renderModal(freshStats, currentUpdates, false, '', currentTimelapse);
+        }
+      } catch (_) {}
+      finally {
+        sysPollBusy = false;
+      }
+    }, 2000);
   }
 
   // ---- Fleet Modal ----

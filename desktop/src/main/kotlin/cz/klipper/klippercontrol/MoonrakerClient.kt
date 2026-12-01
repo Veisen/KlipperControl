@@ -71,12 +71,17 @@ data class PandaBreathState(
     val objectName: String = "",
     val heaterObjectName: String = "",
     val heaterName: String = "",
+    val filterPinObjectName: String = "",
+    val filterFanOn: Boolean = false,
     val connected: Boolean = true,
     val heating: Boolean = false,
     val fault: Boolean = false,
     val inhibited: Boolean = false,
     val faultReason: String = "",
     val protocolError: String = "",
+    val chamberStatus: String = "",
+    val ptcStatus: String = "",
+    val leaseOwned: Boolean = false,
     val mode: String = "",
     val source: String = "",
     val firmwareVersion: String = "",
@@ -550,6 +555,7 @@ class MoonrakerClient {
     private var afcLaneNames: List<String> = emptyList()
     @Volatile private var mcuObjectNames: List<String> = listOf("mcu")
     @Volatile private var breathObjectName: String = ""
+    @Volatile private var breathFilterPinObjectName: String = ""
     @Volatile private var aceObjectNames: List<String> = emptyList()
     private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
     private val macroParamRegex = Regex("""params\.([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*default\(([^)]*)\))?""")
@@ -1458,6 +1464,15 @@ class MoonrakerClient {
         sendGcode(if (hasPbReset) "PANDA_BREATH_RESET" else "DRAGONBREATH_RESET")
     }
 
+    fun setBreathFilter(on: Boolean) {
+        val pinObj = breathFilterPinObjectName.ifBlank { _state.value.pandaBreath.filterPinObjectName }
+        if (pinObj.isBlank()) return
+        val pinName = pinObj.removePrefix("output_pin ").trim()
+        if (pinName.isBlank()) return
+        val p = if (pinName.contains(" ")) "\"${pinName.replace("\"", "")}\"" else pinName
+        sendGcode("SET_PIN PIN=$p VALUE=${if (on) 1 else 0}")
+    }
+
     fun cooldownAll() = sendGcode("TURN_OFF_HEATERS")
     fun preheat(nozzleTemp: Int, bedTemp: Int) {
         val targetExtruder = _state.value.activeExtruder.ifBlank { "extruder" }
@@ -1672,6 +1687,7 @@ class MoonrakerClient {
         afcLaneObjects: List<String>,
         genericHeaterObjects: List<String>,
         breathObjects: List<String>,
+        breathFilterPinObject: String,
         hasPrintTaskConfig: Boolean,
         hasFilamentDetect: Boolean,
         hasMotionReport: Boolean,
@@ -1735,6 +1751,9 @@ class MoonrakerClient {
             }
             breathObjects.forEach { bo ->
                 put(bo, JSONObject.NULL)
+            }
+            if (breathFilterPinObject.isNotBlank()) {
+                put(breathFilterPinObject, JSONArray(listOf("value")))
             }
             val mergedSubFields = linkedMapOf<String, MutableSet<String>>()
             sensorObjects.forEach { sensor ->
@@ -1922,6 +1941,7 @@ class MoonrakerClient {
                 val foundMcus = mutableListOf<String>()
                 val foundGenericHeaters = mutableListOf<String>()
                 val foundBreathObjects = mutableListOf<String>()
+                val foundBreathFilterPins = mutableListOf<String>()
                 var hasMotionReport = false
                 var hasFirmwareRetraction = false
                 var hasPrintTaskConfig = false
@@ -1984,6 +2004,8 @@ class MoonrakerClient {
                             val low = name.lowercase()
                             if (low.contains("light") || low.contains("led") || low.contains("lamp") || low.contains("case")) {
                                 foundLights.add(name)
+                            } else if (low.contains("dragonbreath") || low.contains("panda_breath") || low == "output_pin filter") {
+                                foundBreathFilterPins.add(name)
                             }
                         }
                     }
@@ -1995,6 +2017,10 @@ class MoonrakerClient {
                 breathObjectName = foundBreathObjects.firstOrNull { it == "dragonbreath" }
                     ?: foundBreathObjects.firstOrNull { it == "panda_breath" }
                     ?: foundBreathObjects.firstOrNull().orEmpty()
+                val breathFilterPin = foundBreathFilterPins.firstOrNull {
+                    it.equals("output_pin dragonbreath_filter", ignoreCase = true)
+                } ?: foundBreathFilterPins.firstOrNull().orEmpty()
+                breathFilterPinObjectName = breathFilterPin
 
                 val genericHeaters = foundGenericHeaters.sorted().map { objName ->
                     val heaterName = objName.removePrefix("heater_generic ").trim()
@@ -2012,14 +2038,18 @@ class MoonrakerClient {
                         isBreath = isBreath
                     )
                 }
-                val primaryBreathHeater = genericHeaters.firstOrNull { it.isBreath }
+                val breathSuffix = breathObjectName.substringAfter(" ", "").trim()
+                val primaryBreathHeater = genericHeaters.firstOrNull {
+                    breathSuffix.isNotBlank() && it.heaterName.equals(breathSuffix, ignoreCase = true)
+                } ?: genericHeaters.firstOrNull { it.isBreath }
                     ?: genericHeaters.firstOrNull { it.heaterName.contains("chamber", true) || it.heaterName.contains("enclosure", true) }
                 val hasBreathMacro = foundAllMacroNames.any {
                     it.contains("DRAGONBREATH", ignoreCase = true) || it.contains("PANDA_BREATH", ignoreCase = true)
                 }
-                val breathDetected = foundBreathObjects.isNotEmpty() || genericHeaters.any { it.isBreath } || hasBreathMacro
+                val hasDragonBreathObj = foundBreathObjects.any { it == "dragonbreath" || it.startsWith("dragonbreath ") }
+                val breathDetected = foundBreathObjects.isNotEmpty() || genericHeaters.any { it.isBreath } || hasBreathMacro || breathFilterPin.isNotBlank()
                 val breathBackend = when {
-                    breathObjectName.startsWith("dragonbreath", true) || primaryBreathHeater?.heaterName?.contains("dragonbreath", true) == true -> "DragonBreath"
+                    hasDragonBreathObj || primaryBreathHeater?.heaterName?.contains("dragonbreath", true) == true || breathFilterPin.contains("dragonbreath", true) -> "DragonBreath"
                     breathObjectName.startsWith("panda_breath", true) || primaryBreathHeater?.heaterName?.contains("panda_breath", true) == true -> "Panda Breath"
                     breathDetected -> "Panda Breath"
                     else -> ""
@@ -2114,9 +2144,10 @@ class MoonrakerClient {
                             objectName = breathObjectName,
                             heaterObjectName = primaryBreathHeater?.objectName.orEmpty(),
                             heaterName = primaryBreathHeater?.heaterName.orEmpty(),
-                            hasResetCommand = hasBreathReset || breathObjectName.startsWith("dragonbreath", true),
-                            hasM141 = hasM141,
-                            hasM191 = hasM191
+                            filterPinObjectName = breathFilterPin,
+                            hasResetCommand = hasBreathReset || hasDragonBreathObj,
+                            hasM141 = hasM141 || hasDragonBreathObj,
+                            hasM191 = hasM191 || hasDragonBreathObj
                         ),
                         macros = foundMacros.sorted(),
                         macroInfos = builtMacros,
@@ -2137,6 +2168,7 @@ class MoonrakerClient {
                     afcLaneObjects = sortedAfcLanes,
                     genericHeaterObjects = foundGenericHeaters.sorted(),
                     breathObjects = foundBreathObjects,
+                    breathFilterPinObject = breathFilterPin,
                     hasPrintTaskConfig = hasPrintTaskConfig,
                     hasFilamentDetect = hasFilamentDetect,
                     hasMotionReport = hasMotionReport,
@@ -2473,6 +2505,38 @@ class MoonrakerClient {
                     bObj.has("remaining_seconds") && !bObj.isNull("remaining_seconds") -> (bObj.optInt("remaining_seconds", 0) + 59) / 60
                     else -> pb.dryingRemainMin
                 }
+                val parsedTarget = optD("device_target")?.takeIf { it > 0.0 }
+                    ?: optD("target_temp", "set_temp", "target", "device_target")
+                val parsedMode = when {
+                    bObj.has("mode") && !bObj.isNull("mode") -> bObj.optString("mode", pb.mode)
+                    bObj.has("work_mode") && !bObj.isNull("work_mode") -> {
+                        when (val wm = bObj.opt("work_mode")) {
+                            is Number -> when (wm.toInt()) {
+                                1 -> "auto"
+                                2 -> "manual"
+                                3 -> "drying"
+                                else -> wm.toInt().toString()
+                            }
+                            else -> wm?.toString()?.trim().orEmpty().ifBlank { pb.mode }
+                        }
+                    }
+                    else -> pb.mode
+                }
+                val parsedDemand = when (val rawDemand = bObj.opt("heater_demand")) {
+                    is Number -> rawDemand.toDouble()
+                    is Boolean -> if (rawDemand) 100.0 else 0.0
+                    else -> pb.heaterDemand
+                }
+                val parsedDrying = when {
+                    bObj.has("drying_running") && !bObj.isNull("drying_running") -> bObj.optBoolean("drying_running", pb.dryingRunning)
+                    bObj.has("filament_drying_active") && !bObj.isNull("filament_drying_active") -> bObj.optBoolean("filament_drying_active", pb.dryingRunning)
+                    else -> pb.dryingRunning
+                }
+                val nextChamberStatus = if (bObj.has("chamber_status") && !bObj.isNull("chamber_status")) bObj.optString("chamber_status", pb.chamberStatus) else pb.chamberStatus
+                val nextPtcStatus = if (bObj.has("ptc_status") && !bObj.isNull("ptc_status")) bObj.optString("ptc_status", pb.ptcStatus) else pb.ptcStatus
+                val rawPtcTemp = optD("ptc_temp", "heater_temp")
+                val nextPtcTemp = if (rawPtcTemp != null && !(nextPtcStatus.equals("uninit", ignoreCase = true) && rawPtcTemp == 0.0)) rawPtcTemp else pb.ptcTemp
+
                 pb = pb.copy(
                     detected = true,
                     objectName = bKey ?: pb.objectName,
@@ -2486,37 +2550,59 @@ class MoonrakerClient {
                     inhibited = if (bObj.has("inhibited")) bObj.optBoolean("inhibited", pb.inhibited) else pb.inhibited,
                     faultReason = if (bObj.has("fault_reason") && !bObj.isNull("fault_reason")) bObj.optString("fault_reason", "") else pb.faultReason,
                     protocolError = if (bObj.has("protocol_error") && !bObj.isNull("protocol_error")) bObj.optString("protocol_error", "") else pb.protocolError,
-                    mode = optD("work_mode")?.let { it.toInt().toString() }
-                        ?: (if (bObj.has("mode") && !bObj.isNull("mode")) bObj.optString("mode", pb.mode)
-                        else if (bObj.has("work_mode") && !bObj.isNull("work_mode")) bObj.optString("work_mode", pb.mode)
-                        else pb.mode),
+                    chamberStatus = nextChamberStatus,
+                    ptcStatus = nextPtcStatus,
+                    leaseOwned = if (bObj.has("lease_owned") && !bObj.isNull("lease_owned")) bObj.optBoolean("lease_owned", pb.leaseOwned) else pb.leaseOwned,
+                    mode = parsedMode,
                     source = if (bObj.has("source") && !bObj.isNull("source")) bObj.optString("source", pb.source) else pb.source,
                     firmwareVersion = if (bObj.has("firmware_version") && !bObj.isNull("firmware_version")) bObj.optString("firmware_version", pb.firmwareVersion) else pb.firmwareVersion,
-                    chamberTemp = optD("chamber_temp", "cal_warehouse_temp", "warehouse_temper", "temp") ?: pb.chamberTemp,
-                    targetTemp = optD("target_temp", "set_temp") ?: pb.targetTemp,
-                    ptcTemp = optD("ptc_temp", "heater_temp") ?: pb.ptcTemp,
+                    chamberTemp = optD("temperature", "chamber_temp", "cal_warehouse_temp", "warehouse_temper", "temp") ?: pb.chamberTemp,
+                    targetTemp = parsedTarget ?: pb.targetTemp,
+                    ptcTemp = nextPtcTemp,
                     filterTemp = optD("filter_temp", "filtertemp") ?: pb.filterTemp,
                     humidity = optD("humidity", "rh") ?: pb.humidity,
                     vocIndex = optD("voc", "iaq", "gas") ?: pb.vocIndex,
-                    heaterDemand = optD("heater_demand") ?: pb.heaterDemand,
+                    heaterDemand = parsedDemand,
                     fanPercent = optD("fan_percent", "fan_speed")?.toInt() ?: pb.fanPercent,
                     fanReason = if (bObj.has("fan_reason") && !bObj.isNull("fan_reason")) bObj.optString("fan_reason", pb.fanReason) else pb.fanReason,
-                    dryingRunning = if (bObj.has("drying_running")) bObj.optBoolean("drying_running", pb.dryingRunning) else pb.dryingRunning,
+                    dryingRunning = parsedDrying,
                     dryingRemainMin = remainMin
+                )
+            }
+            val fPin = breathFilterPinObjectName.takeIf { it.isNotBlank() } ?: pb.filterPinObjectName
+            val fPinObj = if (fPin.isNotBlank()) status.optJSONObject(fPin) else null
+            if (fPinObj != null && fPinObj.has("value") && !fPinObj.isNull("value")) {
+                pb = pb.copy(
+                    detected = true,
+                    filterPinObjectName = fPin,
+                    filterFanOn = fPinObj.optDouble("value", 0.0) > 0.5
                 )
             }
             val matchHeater = current.genericHeaters.firstOrNull {
                 (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName) || it.isBreath
             }
             if (matchHeater != null) {
+                val heaterStatusInDelta = status.optJSONObject(matchHeater.objectName)
+                val heaterTargetUpdated = heaterStatusInDelta?.has("target") == true
+                val mergedTemp = if (bObj != null && pb.chamberTemp != null && pb.chamberTemp != 0.0) {
+                    pb.chamberTemp
+                } else {
+                    pb.chamberTemp ?: matchHeater.temp
+                }
+                val mergedTarget = when {
+                    matchHeater.target > 0.0 -> matchHeater.target
+                    heaterTargetUpdated && matchHeater.target <= 0.0 && (pb.leaseOwned || pb.source == "klipper" || pb.source.isBlank()) -> 0.0
+                    pb.targetTemp > 0.0 -> pb.targetTemp
+                    else -> matchHeater.target
+                }
                 pb = pb.copy(
                     detected = true,
                     heaterObjectName = matchHeater.objectName,
                     heaterName = matchHeater.heaterName,
-                    chamberTemp = matchHeater.temp,
-                    targetTemp = matchHeater.target,
+                    chamberTemp = mergedTemp,
+                    targetTemp = mergedTarget,
                     heaterDemand = pb.heaterDemand ?: (matchHeater.power * 100.0),
-                    heating = pb.heating || matchHeater.power > 0.01 || matchHeater.target > 0.0
+                    heating = pb.heating || matchHeater.power > 0.01 || mergedTarget > 0.0
                 )
             }
             current = current.copy(pandaBreath = pb)
