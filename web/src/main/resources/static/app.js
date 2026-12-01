@@ -1659,6 +1659,38 @@
               <div class="metric-value">${(Number(p.bedTemp) || 0).toFixed(1)}°C</div>
               <div class="metric-sub">${esc(s.targetLabel || 'Target')}: ${(Number(p.bedTarget) || 0).toFixed(0)}°C</div>
             </div>
+            ${(() => {
+              const pb = p.pandaBreath || {};
+              const ghs = p.genericHeaters || [];
+              const primaryGh = ghs.find(g => g.isBreath || (pb.heaterObjectName && g.objectName === pb.heaterObjectName));
+              const boxes = [];
+              if (pb.detected) {
+                const ct = pb.chamberTemp != null ? Number(pb.chamberTemp) : (primaryGh ? Number(primaryGh.temp) : null);
+                const tg = (pb.targetTemp > 0 || !primaryGh) ? Number(pb.targetTemp || 0) : Number(primaryGh.target || 0);
+                const subBits = [
+                  `${esc(s.targetLabel || 'Target')}: ${tg.toFixed(0)}°C`,
+                  pb.ptcTemp != null ? `PTC ${Number(pb.ptcTemp).toFixed(0)}°` : null,
+                  pb.fanPercent != null ? `Fan ${pb.fanPercent}%` : null
+                ].filter(Boolean).join(' • ');
+                boxes.push(`
+                  <div class="metric-box" data-edit-chamber="${esc(pb.heaterName || '')}" data-chamber-label="${esc(pb.backend || s.pandaBreathTitle || 'Panda Breath')}" data-cur-target="${tg}" style="${pb.fault || pb.connected === false ? 'border-color:var(--danger)' : ''}">
+                    <div class="metric-label">${esc(pb.backend || s.pandaBreathTitle || 'Panda Breath')}</div>
+                    <div class="metric-value">${ct != null ? ct.toFixed(1) + '°C' : '—'}</div>
+                    <div class="metric-sub">${subBits}</div>
+                  </div>
+                `);
+              }
+              ghs.filter(g => !pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath)).forEach(g => {
+                boxes.push(`
+                  <div class="metric-box" data-edit-chamber="${esc(g.heaterName)}" data-chamber-label="${esc(g.label)}" data-cur-target="${g.target || 0}">
+                    <div class="metric-label">${esc(g.label)}</div>
+                    <div class="metric-value">${(Number(g.temp) || 0).toFixed(1)}°C</div>
+                    <div class="metric-sub">${esc(s.targetLabel || 'Target')}: ${(Number(g.target) || 0).toFixed(0)}°C</div>
+                  </div>
+                `);
+              });
+              return boxes.join('');
+            })()}
           </div>
         </div>
       `;
@@ -1686,6 +1718,17 @@
           if (Number.isNaN(num)) return;
           if (obj === 'heater_bed') sendCmd('bed_temp', { temp: num });
           else sendCmd('tool_temp', { objectName: obj, temp: num });
+        };
+      });
+      headsBedSlot.querySelectorAll('[data-edit-chamber]').forEach(box => {
+        box.onclick = () => {
+          const hn = box.dataset.editChamber;
+          const lbl = box.dataset.chamberLabel || hn || 'Chamber';
+          const val = prompt((S().promptTargetTemp || 'Target temp for {obj} (°C):').replace('{obj}', lbl), String(Math.round(Number(box.dataset.curTarget || 0))));
+          if (val === null) return;
+          const num = parseInt(val, 10);
+          if (Number.isNaN(num)) return;
+          sendCmd('chamber_temp', { heaterName: hn, target: num });
         };
       });
     } else {
@@ -3467,6 +3510,91 @@
               <button class="btn btn-danger-soft btn-sm" id="btnRebootHost">${esc(s.rebootHost)}</button>
             </div>
           </div>
+
+          ${(() => {
+            const pb = p.pandaBreath || {};
+            const ghs = p.genericHeaters || [];
+            if (!pb.detected && ghs.length === 0) return '';
+            const primaryGh = ghs.find(g => g.isBreath || (pb.heaterObjectName && g.objectName === pb.heaterObjectName));
+            const extraGhs = ghs.filter(g => !pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath));
+            let html = '';
+            if (pb.detected) {
+              const cTemp = pb.chamberTemp != null ? Number(pb.chamberTemp) : (primaryGh ? Number(primaryGh.temp) : null);
+              const tTemp = (pb.targetTemp > 0 || !primaryGh) ? Number(pb.targetTemp || 0) : Number(primaryGh.target || 0);
+              const pwr = pb.heaterDemand != null ? Number(pb.heaterDemand) : (primaryGh ? Number(primaryGh.power || 0) * 100 : null);
+              const hasAlert = pb.fault || pb.inhibited || !!pb.protocolError || pb.connected === false;
+              const statusLbl = pb.connected === false ? (s.offline || 'Offline') : pb.fault ? (s.faultLabel || 'Fault') : pb.inhibited ? (s.inhibitedLabel || 'Inhibited') : (pb.heating || tTemp > 0.5) ? (s.heatingLabel || 'Heating') : (s.idleLabel || 'Idle');
+              const statusColor = (pb.connected === false || pb.fault) ? 'var(--danger)' : pb.inhibited ? '#f59e0b' : (pb.heating || tTemp > 0.5) ? '#ef4444' : 'var(--success)';
+              const meta = [pb.mode, pb.source, pb.firmwareVersion ? 'v' + pb.firmwareVersion : ''].filter(Boolean).join(' • ');
+              const breathMacros = (p.macroInfos || []).filter(m => !m.isHidden && (m.name.toUpperCase().includes('DRAGONBREATH') || m.name.toUpperCase().includes('PANDA_BREATH')) && !/^DRAGONBREATH_RESET$/i.test(m.name) && !/^PANDA_BREATH_RESET$/i.test(m.name) && (!m.params || m.params.length === 0));
+              html += `
+                <div class="card col-stack">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title">${esc(pb.backend || s.pandaBreathTitle || 'Panda Breath')}</h3>
+                      ${meta ? `<div class="subtext">${esc(meta)}</div>` : ''}
+                    </div>
+                    <span class="chip" style="border-color:${statusColor};color:${statusColor};font-weight:700">${esc(statusLbl)}</span>
+                  </div>
+                  ${hasAlert ? `
+                    <div class="row-between" style="padding:8px 10px;border-radius:8px;background:rgba(239,68,68,.14);border:1px solid var(--danger)">
+                      <div class="subtext" style="color:var(--danger)">
+                        ${esc(pb.faultReason || pb.protocolError || (pb.connected === false ? (s.offline || 'Offline') : pb.inhibited ? (s.inhibitedLabel || 'Inhibited') : (s.faultLabel || 'Fault')))}
+                      </div>
+                      ${(pb.hasResetCommand || pb.fault) ? `<button class="btn btn-sm btn-danger-soft" id="btnBreathReset">${esc(s.resetFaultBtn || 'Reset')}</button>` : ''}
+                    </div>
+                  ` : ''}
+                  <div class="metric-grid">
+                    <div class="metric-box static">
+                      <div class="metric-label">${esc(s.chamberTempLabel || 'Chamber')}</div>
+                      <div class="metric-value">${cTemp != null ? cTemp.toFixed(1) + '°C' : '—'}</div>
+                      <div class="metric-sub">${esc(s.targetLabel || 'Target')}: ${tTemp.toFixed(0)}°C</div>
+                    </div>
+                    ${pb.ptcTemp != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.ptcTempLabel || 'PTC')}</div><div class="metric-value">${Number(pb.ptcTemp).toFixed(1)}°C</div></div>` : ''}
+                    ${pb.filterTemp != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.filterTempLabel || 'Filter')}</div><div class="metric-value">${Number(pb.filterTemp).toFixed(1)}°C</div></div>` : ''}
+                    ${pwr != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.heaterPowerLabel || 'Power')}</div><div class="metric-value">${Math.max(0, Math.min(100, pwr)).toFixed(0)}%</div></div>` : ''}
+                    ${pb.fanPercent != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.fansTitle || 'Fan')}</div><div class="metric-value">${pb.fanPercent}%</div>${pb.fanReason ? `<div class="metric-sub">${esc(pb.fanReason)}</div>` : ''}</div>` : ''}
+                    ${pb.humidity != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.humidityLabel || 'Humidity')}</div><div class="metric-value">${Number(pb.humidity).toFixed(0)}%</div></div>` : ''}
+                    ${pb.vocIndex != null ? `<div class="metric-box static"><div class="metric-label">${esc(s.vocLabel || 'VOC')}</div><div class="metric-value">${Number(pb.vocIndex).toFixed(0)}</div></div>` : ''}
+                    ${pb.dryingRunning ? `<div class="metric-box static"><div class="metric-label">${esc(s.dryingLabel || 'Drying')}</div><div class="metric-value">${pb.dryingRemainMin} min</div></div>` : ''}
+                  </div>
+                  <div class="row">
+                    ${[0, 40, 50, 60, 70].map(t => `<button class="chip ${Math.round(tTemp) === t ? 'active' : ''}" data-breath-preset="${t}">${t === 0 ? '0° Off' : t + '°C'}</button>`).join('')}
+                  </div>
+                  <div class="row">
+                    <input class="input input-inline" id="inpBreathTemp" type="number" value="${Math.round(tTemp)}" style="width:90px"/>
+                    <button class="btn btn-primary btn-sm" id="btnBreathSet">${esc(s.set)}</button>
+                    ${(pb.hasM191 || pb.heaterName) ? `<button class="btn btn-tonal btn-sm" id="btnBreathWait">${esc(s.waitTempBtn || 'Wait (M191)')}</button>` : ''}
+                  </div>
+                  ${breathMacros.length > 0 ? `<div class="row">${breathMacros.map(m => `<button class="chip" data-breath-macro="${esc(m.name)}">${esc(m.name)}</button>`).join('')}</div>` : ''}
+                </div>
+              `;
+            }
+            if (extraGhs.length > 0) {
+              html += `
+                <div class="card col-stack">
+                  <div class="card-header"><h3 class="card-title">${esc(s.chamberHeatersTitle || 'Chamber Heaters')}</h3></div>
+                  ${extraGhs.map((gh, gi) => `
+                    <div class="col-stack" style="padding:8px 10px;background:var(--surface-2);border-radius:10px;border:1px solid var(--border)">
+                      <div class="row-between">
+                        <strong>${esc(gh.label)}</strong>
+                        <span class="subtext">${(Number(gh.temp) || 0).toFixed(1)}°C / ${(Number(gh.target) || 0).toFixed(0)}°C (${Math.round((Number(gh.power) || 0) * 100)}%)</span>
+                      </div>
+                      <div class="row">
+                        ${[0, 40, 50, 60, 70].map(t => `<button class="chip ${Math.round(gh.target || 0) === t ? 'active' : ''}" data-gh-preset="${t}" data-gh-name="${esc(gh.heaterName)}">${t === 0 ? '0° Off' : t + '°C'}</button>`).join('')}
+                      </div>
+                      <div class="row">
+                        <input class="input input-inline" id="inpGhTemp_${gi}" type="number" value="${Math.round(gh.target || 0)}" style="width:90px"/>
+                        <button class="btn btn-primary btn-sm" data-gh-set="${gi}" data-gh-name="${esc(gh.heaterName)}">${esc(s.set)}</button>
+                        <button class="btn btn-tonal btn-sm" data-gh-wait="${gi}" data-gh-name="${esc(gh.heaterName)}">${esc(s.waitTempBtn || 'Wait (M191)')}</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `;
+            }
+            return html;
+          })()}
         </div>
       </div>
     `;
@@ -3498,6 +3626,38 @@
     document.getElementById('btnRestartKlipper').onclick = () => sendCmd('restart_klipper');
     document.getElementById('btnFwRestart').onclick = () => sendCmd('firmware_restart');
     document.getElementById('btnRebootHost').onclick = () => { if (confirm(S().confirmRebootHost || 'Reboot host?')) sendCmd('reboot_host'); };
+
+    const pbObj = p.pandaBreath || {};
+    document.getElementById('btnBreathReset')?.addEventListener('click', () => sendCmd('breath_reset'));
+    main.querySelectorAll('[data-breath-preset]').forEach(b => {
+      b.onclick = () => sendCmd('chamber_temp', { heaterName: pbObj.heaterName || '', target: Number(b.dataset.breathPreset) });
+    });
+    document.getElementById('btnBreathSet')?.addEventListener('click', () => {
+      const t = parseInt(document.getElementById('inpBreathTemp')?.value || '0', 10) || 0;
+      sendCmd('chamber_temp', { heaterName: pbObj.heaterName || '', target: t });
+    });
+    document.getElementById('btnBreathWait')?.addEventListener('click', () => {
+      const t = parseInt(document.getElementById('inpBreathTemp')?.value || '0', 10) || 0;
+      sendCmd('chamber_wait', { heaterName: pbObj.heaterName || '', target: t });
+    });
+    main.querySelectorAll('[data-breath-macro]').forEach(b => {
+      b.onclick = () => sendCmd('gcode', { script: b.dataset.breathMacro });
+    });
+    main.querySelectorAll('[data-gh-preset]').forEach(b => {
+      b.onclick = () => sendCmd('chamber_temp', { heaterName: b.dataset.ghName || '', target: Number(b.dataset.ghPreset) });
+    });
+    main.querySelectorAll('[data-gh-set]').forEach(b => {
+      b.onclick = () => {
+        const t = parseInt(document.getElementById(`inpGhTemp_${b.dataset.ghSet}`)?.value || '0', 10) || 0;
+        sendCmd('chamber_temp', { heaterName: b.dataset.ghName || '', target: t });
+      };
+    });
+    main.querySelectorAll('[data-gh-wait]').forEach(b => {
+      b.onclick = () => {
+        const t = parseInt(document.getElementById(`inpGhTemp_${b.dataset.ghWait}`)?.value || '0', 10) || 0;
+        sendCmd('chamber_wait', { heaterName: b.dataset.ghName || '', target: t });
+      };
+    });
 
     main.querySelectorAll('[data-bm-load]').forEach(el => {
       el.onclick = () => sendCmd('bed_mesh_load', { name: el.dataset.bmLoad });

@@ -687,6 +687,56 @@ private fun DesktopPrinterTab(
                     )
                 }
             }
+
+            val pb = state.pandaBreath
+            val primaryBreathHeater = state.genericHeaters.firstOrNull {
+                it.isBreath || (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName)
+            }
+            if (pb.detected) {
+                val cTemp = pb.chamberTemp ?: primaryBreathHeater?.temp
+                val cTarget = if (pb.targetTemp > 0.0 || primaryBreathHeater == null) pb.targetTemp else primaryBreathHeater.target
+                val title = pb.backend.ifBlank { "Panda Breath" }
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { tempTargetDialog = "chamber:${pb.heaterName}" to cTarget },
+                    border = if (pb.fault || !pb.connected) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall)
+                            val sub = listOfNotNull(
+                                pb.ptcTemp?.let { String.format(Locale.US, "PTC %.0f°", it) },
+                                pb.fanPercent?.let { "Fan $it%" },
+                                pb.humidity?.let { String.format(Locale.US, "RH %.0f%%", it) }
+                            ).joinToString(" • ")
+                            if (sub.isNotBlank()) {
+                                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(
+                            String.format(Locale.US, "%s / %.0f °C", cTemp?.let { String.format(Locale.US, "%.1f °C", it) } ?: "—", cTarget),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (pb.fault) MaterialTheme.colorScheme.error else Color.Unspecified
+                        )
+                    }
+                }
+            }
+            state.genericHeaters
+                .filter { gh -> !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath) }
+                .forEach { gh ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { tempTargetDialog = "chamber:${gh.heaterName}" to gh.target }
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(gh.label, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                String.format(Locale.US, "%.1f °C / %.0f °C", gh.temp, gh.target),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -943,10 +993,13 @@ private fun DesktopPrinterTab(
     // --- Dialogy ---
 
     tempTargetDialog?.let { (heater, currentTarget) ->
-        var input by remember { mutableStateOf(currentTarget.toInt().toString()) }
+        val isChamber = heater.startsWith("chamber:")
+        val displayTitle = if (isChamber) heater.removePrefix("chamber:").ifBlank { "Chamber" } else heater
+        val presets = if (isChamber) listOf(0, 40, 50, 60, 70) else listOf(0, 60, 210, 240)
+        var input by remember(heater) { mutableStateOf(currentTarget.toInt().toString()) }
         AlertDialog(
             onDismissRequest = { tempTargetDialog = null },
-            title = { Text("$heater — ${s.targetTemp}") },
+            title = { Text("$displayTitle — ${s.targetTemp}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -955,7 +1008,7 @@ private fun DesktopPrinterTab(
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 60, 210, 240).forEach { preset ->
+                        presets.forEach { preset ->
                             AssistChip(onClick = { input = preset.toString() }, label = { Text("$preset°") })
                         }
                     }
@@ -964,7 +1017,11 @@ private fun DesktopPrinterTab(
             confirmButton = {
                 Button(onClick = {
                     val t = input.toIntOrNull() ?: 0
-                    if (heater == "heater_bed") moonraker.setBedTemp(t) else moonraker.setToolheadTemp(heater, t)
+                    when {
+                        isChamber -> moonraker.setChamberTarget(heater.removePrefix("chamber:"), t)
+                        heater == "heater_bed" -> moonraker.setBedTemp(t)
+                        else -> moonraker.setToolheadTemp(heater, t)
+                    }
                     tempTargetDialog = null
                 }) { Text(s.set) }
             },

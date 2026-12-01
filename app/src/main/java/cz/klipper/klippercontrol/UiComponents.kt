@@ -341,6 +341,7 @@ fun VisualControlTab(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         BedMeshCard(state, moonraker)
+                        PandaBreathAndChamberCard(state, moonraker)
                         MoonrakerPowerDevicesCard(state, moonraker)
                         LightsAndFansSection(state, moonraker)
                     }
@@ -363,6 +364,7 @@ fun VisualControlTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     BedMeshCard(state, moonraker)
+                    PandaBreathAndChamberCard(state, moonraker)
                     MoonrakerPowerDevicesCard(state, moonraker)
                     LightsAndFansSection(state, moonraker)
                 }
@@ -379,6 +381,7 @@ fun VisualControlTab(
             motionAndExtruder()
             BedMeshCard(state, moonraker)
             CalibrationAndShaperCard(state, moonraker)
+            PandaBreathAndChamberCard(state, moonraker)
             MoonrakerPowerDevicesCard(state, moonraker)
             LightsAndFansSection(state, moonraker)
         }

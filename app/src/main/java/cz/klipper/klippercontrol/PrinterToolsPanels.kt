@@ -106,7 +106,23 @@ internal data class PrinterToolsStrings(
     val timelapseAutoRender: String,
     val timelapseRenderBtn: String,
     val timelapseSaved: String,
-    val timelapseRenderStarted: String
+    val timelapseRenderStarted: String,
+    val chamberHeatersTitle: String,
+    val pandaBreathTitle: String,
+    val chamberTempLabel: String,
+    val ptcTempLabel: String,
+    val filterTempLabel: String,
+    val fanReasonLabel: String,
+    val humidityLabel: String,
+    val vocLabel: String,
+    val heatingLabel: String,
+    val idleLabel: String,
+    val faultLabel: String,
+    val inhibitedLabel: String,
+    val resetFaultBtn: String,
+    val waitTempBtn: String,
+    val dryingLabel: String,
+    val heaterPowerLabel: String
 )
 
 private fun detectPrinterToolsLang(tabPrinter: String): String = when (tabPrinter) {
@@ -199,7 +215,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-render po tisku",
         timelapseRenderBtn = "Vykreslit video",
         timelapseSaved = "Timelapse uložen",
-        timelapseRenderStarted = "Spuštěn render timelapse"
+        timelapseRenderStarted = "Spuštěn render timelapse",
+        chamberHeatersTitle = "Komorové ohřívače",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Komora",
+        ptcTempLabel = "PTC topení",
+        filterTempLabel = "Filtr",
+        fanReasonLabel = "Důvod ventilátoru",
+        humidityLabel = "Vlhkost",
+        vocLabel = "VOC",
+        heatingLabel = "Topí",
+        idleLabel = "Pohotovost",
+        faultLabel = "Porucha",
+        inhibitedLabel = "Blokováno",
+        resetFaultBtn = "Resetovat chybu",
+        waitTempBtn = "Čekat (M191)",
+        dryingLabel = "Sušení",
+        heaterPowerLabel = "Výkon"
     )
     "de" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -277,7 +309,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-Render nach Druck",
         timelapseRenderBtn = "Video rendern",
         timelapseSaved = "Timelapse gespeichert",
-        timelapseRenderStarted = "Timelapse-Rendering gestartet"
+        timelapseRenderStarted = "Timelapse-Rendering gestartet",
+        chamberHeatersTitle = "Kammerheizungen",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Kammer",
+        ptcTempLabel = "PTC-Heizer",
+        filterTempLabel = "Filter",
+        fanReasonLabel = "Lüftergrund",
+        humidityLabel = "Feuchtigkeit",
+        vocLabel = "VOC",
+        heatingLabel = "Heizt",
+        idleLabel = "Bereit",
+        faultLabel = "Störung",
+        inhibitedLabel = "Gesperrt",
+        resetFaultBtn = "Fehler zurücksetzen",
+        waitTempBtn = "Warten (M191)",
+        dryingLabel = "Trocknung",
+        heaterPowerLabel = "Leistung"
     )
     "pl" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Mapa stołu)",
@@ -355,7 +403,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-render po druku",
         timelapseRenderBtn = "Renderuj wideo",
         timelapseSaved = "Zapisano timelapse",
-        timelapseRenderStarted = "Rozpoczęto renderowanie timelapse"
+        timelapseRenderStarted = "Rozpoczęto renderowanie timelapse",
+        chamberHeatersTitle = "Grzałki komory",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Komora",
+        ptcTempLabel = "Grzałka PTC",
+        filterTempLabel = "Filtr",
+        fanReasonLabel = "Powód wentylatora",
+        humidityLabel = "Wilgotność",
+        vocLabel = "VOC",
+        heatingLabel = "Grzanie",
+        idleLabel = "Bezczynny",
+        faultLabel = "Awaria",
+        inhibitedLabel = "Zablokowane",
+        resetFaultBtn = "Resetuj błąd",
+        waitTempBtn = "Czekaj (M191)",
+        dryingLabel = "Suszenie",
+        heaterPowerLabel = "Moc"
     )
     "es" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Malla de cama)",
@@ -433,7 +497,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-render tras imprimir",
         timelapseRenderBtn = "Renderizar vídeo",
         timelapseSaved = "Timelapse guardado",
-        timelapseRenderStarted = "Render de timelapse iniciado"
+        timelapseRenderStarted = "Render de timelapse iniciado",
+        chamberHeatersTitle = "Calentadores de cámara",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Cámara",
+        ptcTempLabel = "Calentador PTC",
+        filterTempLabel = "Filtro",
+        fanReasonLabel = "Motivo del ventilador",
+        humidityLabel = "Humedad",
+        vocLabel = "VOC",
+        heatingLabel = "Calentando",
+        idleLabel = "Inactivo",
+        faultLabel = "Fallo",
+        inhibitedLabel = "Inhibido",
+        resetFaultBtn = "Restablecer fallo",
+        waitTempBtn = "Esperar (M191)",
+        dryingLabel = "Secado",
+        heaterPowerLabel = "Potencia"
     )
     "fr" -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Maillage plateau)",
@@ -511,7 +591,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-rendu après impression",
         timelapseRenderBtn = "Rendre la vidéo",
         timelapseSaved = "Timelapse enregistré",
-        timelapseRenderStarted = "Rendu timelapse lancé"
+        timelapseRenderStarted = "Rendu timelapse lancé",
+        chamberHeatersTitle = "Chauffages de chambre",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Chambre",
+        ptcTempLabel = "Chauffage PTC",
+        filterTempLabel = "Filtre",
+        fanReasonLabel = "Raison ventilateur",
+        humidityLabel = "Humidité",
+        vocLabel = "COV",
+        heatingLabel = "Chauffe",
+        idleLabel = "Veille",
+        faultLabel = "Défaut",
+        inhibitedLabel = "Inhibé",
+        resetFaultBtn = "Réinitialiser défaut",
+        waitTempBtn = "Attendre (M191)",
+        dryingLabel = "Séchage",
+        heaterPowerLabel = "Puissance"
     )
     "zh" -> PrinterToolsStrings(
         bedMeshTitle = "热床网格 (Bed Mesh)",
@@ -589,7 +685,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "打印后自动渲染",
         timelapseRenderBtn = "渲染视频",
         timelapseSaved = "延时摄影设置已保存",
-        timelapseRenderStarted = "已开始渲染延时摄影"
+        timelapseRenderStarted = "已开始渲染延时摄影",
+        chamberHeatersTitle = "腔体加热器",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "腔体",
+        ptcTempLabel = "PTC 加热",
+        filterTempLabel = "过滤",
+        fanReasonLabel = "风扇原因",
+        humidityLabel = "湿度",
+        vocLabel = "VOC",
+        heatingLabel = "加热中",
+        idleLabel = "待机",
+        faultLabel = "故障",
+        inhibitedLabel = "已禁止",
+        resetFaultBtn = "重置故障",
+        waitTempBtn = "等待 (M191)",
+        dryingLabel = "烘干",
+        heaterPowerLabel = "功率"
     )
     else -> PrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -667,7 +779,23 @@ internal fun printerToolsDefaultStringsForLang(langCode: String): PrinterToolsSt
         timelapseAutoRender = "Auto-render after print",
         timelapseRenderBtn = "Render video",
         timelapseSaved = "Timelapse settings saved",
-        timelapseRenderStarted = "Timelapse render started"
+        timelapseRenderStarted = "Timelapse render started",
+        chamberHeatersTitle = "Chamber Heaters",
+        pandaBreathTitle = "Panda Breath / DragonBreath",
+        chamberTempLabel = "Chamber",
+        ptcTempLabel = "PTC Heater",
+        filterTempLabel = "Filter",
+        fanReasonLabel = "Fan reason",
+        humidityLabel = "Humidity",
+        vocLabel = "VOC",
+        heatingLabel = "Heating",
+        idleLabel = "Idle",
+        faultLabel = "Fault",
+        inhibitedLabel = "Inhibited",
+        resetFaultBtn = "Reset Fault",
+        waitTempBtn = "Wait (M191)",
+        dryingLabel = "Drying",
+        heaterPowerLabel = "Power"
     )
 }
 
@@ -749,7 +877,23 @@ internal fun printerToolsDefaultStringsMap(isCzech: Boolean): Map<String, String
         "timelapseAutoRender" to d.timelapseAutoRender,
         "timelapseRenderBtn" to d.timelapseRenderBtn,
         "timelapseSaved" to d.timelapseSaved,
-        "timelapseRenderStarted" to d.timelapseRenderStarted
+        "timelapseRenderStarted" to d.timelapseRenderStarted,
+        "chamberHeatersTitle" to d.chamberHeatersTitle,
+        "pandaBreathTitle" to d.pandaBreathTitle,
+        "chamberTempLabel" to d.chamberTempLabel,
+        "ptcTempLabel" to d.ptcTempLabel,
+        "filterTempLabel" to d.filterTempLabel,
+        "fanReasonLabel" to d.fanReasonLabel,
+        "humidityLabel" to d.humidityLabel,
+        "vocLabel" to d.vocLabel,
+        "heatingLabel" to d.heatingLabel,
+        "idleLabel" to d.idleLabel,
+        "faultLabel" to d.faultLabel,
+        "inhibitedLabel" to d.inhibitedLabel,
+        "resetFaultBtn" to d.resetFaultBtn,
+        "waitTempBtn" to d.waitTempBtn,
+        "dryingLabel" to d.dryingLabel,
+        "heaterPowerLabel" to d.heaterPowerLabel
     )
 }
 
@@ -837,7 +981,23 @@ internal fun rememberPrinterToolsStrings(): PrinterToolsStrings {
             timelapseAutoRender = g("timelapseAutoRender", base.timelapseAutoRender),
             timelapseRenderBtn = g("timelapseRenderBtn", base.timelapseRenderBtn),
             timelapseSaved = g("timelapseSaved", base.timelapseSaved),
-            timelapseRenderStarted = g("timelapseRenderStarted", base.timelapseRenderStarted)
+            timelapseRenderStarted = g("timelapseRenderStarted", base.timelapseRenderStarted),
+            chamberHeatersTitle = g("chamberHeatersTitle", base.chamberHeatersTitle),
+            pandaBreathTitle = g("pandaBreathTitle", base.pandaBreathTitle),
+            chamberTempLabel = g("chamberTempLabel", base.chamberTempLabel),
+            ptcTempLabel = g("ptcTempLabel", base.ptcTempLabel),
+            filterTempLabel = g("filterTempLabel", base.filterTempLabel),
+            fanReasonLabel = g("fanReasonLabel", base.fanReasonLabel),
+            humidityLabel = g("humidityLabel", base.humidityLabel),
+            vocLabel = g("vocLabel", base.vocLabel),
+            heatingLabel = g("heatingLabel", base.heatingLabel),
+            idleLabel = g("idleLabel", base.idleLabel),
+            faultLabel = g("faultLabel", base.faultLabel),
+            inhibitedLabel = g("inhibitedLabel", base.inhibitedLabel),
+            resetFaultBtn = g("resetFaultBtn", base.resetFaultBtn),
+            waitTempBtn = g("waitTempBtn", base.waitTempBtn),
+            dryingLabel = g("dryingLabel", base.dryingLabel),
+            heaterPowerLabel = g("heaterPowerLabel", base.heaterPowerLabel)
         )
     }
 }
@@ -1975,3 +2135,300 @@ fun MacroParamsDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerClient) {
+    val pb = state.pandaBreath
+    if (!pb.detected && state.genericHeaters.isEmpty()) return
+    val f = rememberPrinterToolsStrings()
+    val s = LocalStrings.current
+
+    val primaryBreathHeater = state.genericHeaters.firstOrNull {
+        it.isBreath || (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName)
+    }
+    val extraHeaters = state.genericHeaters.filter { gh ->
+        !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath)
+    }
+
+    if (pb.detected) {
+        val chamberTemp = pb.chamberTemp ?: primaryBreathHeater?.temp
+        val targetTemp = if (pb.targetTemp > 0.0 || primaryBreathHeater == null) pb.targetTemp else primaryBreathHeater.target
+        val powerPct = pb.heaterDemand ?: primaryBreathHeater?.power?.times(100.0)
+        val hasAlert = pb.fault || pb.inhibited || pb.protocolError.isNotBlank() || !pb.connected
+        var customTemp by remember(targetTemp) { mutableStateOf(targetTemp.toInt().toString()) }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            pb.backend.ifBlank { f.pandaBreathTitle },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val meta = listOfNotNull(
+                            pb.mode.takeIf { it.isNotBlank() },
+                            pb.source.takeIf { it.isNotBlank() },
+                            pb.firmwareVersion.takeIf { it.isNotBlank() }?.let { "v$it" }
+                        ).joinToString(" • ")
+                        if (meta.isNotBlank()) {
+                            Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    val statusText = when {
+                        !pb.connected -> s.offline
+                        pb.fault -> f.faultLabel
+                        pb.inhibited -> f.inhibitedLabel
+                        pb.heating || targetTemp > 0.5 -> f.heatingLabel
+                        else -> f.idleLabel
+                    }
+                    val statusColor = when {
+                        !pb.connected || pb.fault -> MaterialTheme.colorScheme.error
+                        pb.inhibited -> Color(0xFFF59E0B)
+                        pb.heating || targetTemp > 0.5 -> Color(0xFFEF4444)
+                        else -> Color(0xFF10B981)
+                    }
+                    Surface(
+                        color = statusColor.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (hasAlert) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (pb.faultReason.isNotBlank()) {
+                                    Text(pb.faultReason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+                                }
+                                if (pb.protocolError.isNotBlank()) {
+                                    Text(pb.protocolError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                                if (pb.faultReason.isBlank() && pb.protocolError.isBlank()) {
+                                    Text(
+                                        if (!pb.connected) s.offline else if (pb.inhibited) f.inhibitedLabel else f.faultLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                            if (pb.hasResetCommand || pb.fault) {
+                                FilledTonalButton(
+                                    onClick = { moonraker.resetPandaBreath() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(f.resetFaultBtn, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(f.chamberTempLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                String.format(Locale.US, "%s / %.0f °C", chamberTemp?.let { String.format(Locale.US, "%.1f °C", it) } ?: "—", targetTemp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    pb.ptcTemp?.let { ptc ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.ptcTempLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale.US, "%.1f °C", ptc), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    pb.filterTemp?.let { flt ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.filterTempLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale.US, "%.1f °C", flt), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    powerPct?.let { pwr ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.heaterPowerLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale.US, "%.0f %%", pwr.coerceIn(0.0, 100.0)), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    pb.fanPercent?.let { fan ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(s.fansTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (pb.fanReason.isNotBlank()) "$fan% (${pb.fanReason})" else "$fan%",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    pb.humidity?.let { rh ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.humidityLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale.US, "%.0f %%", rh), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    pb.vocIndex?.let { voc ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.vocLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale.US, "%.0f", voc), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (pb.dryingRunning) {
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(f.dryingLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${pb.dryingRemainMin} min", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 40, 50, 60, 70).forEach { preset ->
+                        FilterChip(
+                            selected = targetTemp.toInt() == preset,
+                            onClick = {
+                                customTemp = preset.toString()
+                                moonraker.setChamberTarget(pb.heaterName, preset)
+                            },
+                            label = { Text(if (preset == 0) "0° Off" else "$preset°C") }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customTemp,
+                        onValueChange = { customTemp = it.filter { c -> c.isDigit() } },
+                        label = { Text(s.targetTemp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        val t = customTemp.toIntOrNull() ?: 0
+                        moonraker.setChamberTarget(pb.heaterName, t)
+                    }) { Text(s.set) }
+                    if (pb.hasM191 || pb.heaterName.isNotBlank()) {
+                        OutlinedButton(onClick = {
+                            val t = customTemp.toIntOrNull() ?: 0
+                            moonraker.waitChamberTemp(pb.heaterName, t)
+                        }) { Text(f.waitTempBtn, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+
+                val breathMacros = state.macroInfos.filter { m ->
+                    !m.isHidden &&
+                        (m.name.contains("DRAGONBREATH", true) || m.name.contains("PANDA_BREATH", true)) &&
+                        !m.name.equals("DRAGONBREATH_RESET", true) &&
+                        !m.name.equals("PANDA_BREATH_RESET", true) &&
+                        m.params.isEmpty()
+                }
+                if (breathMacros.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        breathMacros.forEach { m ->
+                            AssistChip(onClick = { moonraker.sendGcode(m.name) }, label = { Text(m.name, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (extraHeaters.isNotEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(f.chamberHeatersTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                extraHeaters.forEach { gh ->
+                    var customTemp by remember(gh.objectName, gh.target) { mutableStateOf(gh.target.toInt().toString()) }
+                    Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(gh.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    String.format(Locale.US, "%.1f °C / %.0f °C (%.0f%%)", gh.temp, gh.target, (gh.power * 100.0).coerceIn(0.0, 100.0)),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (gh.target > 0.5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf(0, 40, 50, 60, 70).forEach { preset ->
+                                    FilterChip(
+                                        selected = gh.target.toInt() == preset,
+                                        onClick = {
+                                            customTemp = preset.toString()
+                                            moonraker.setChamberTarget(gh.heaterName, preset)
+                                        },
+                                        label = { Text(if (preset == 0) "0° Off" else "$preset°C") }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = customTemp,
+                                    onValueChange = { customTemp = it.filter { c -> c.isDigit() } },
+                                    label = { Text(s.targetTemp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = {
+                                    val t = customTemp.toIntOrNull() ?: 0
+                                    moonraker.setChamberTarget(gh.heaterName, t)
+                                }) { Text(s.set) }
+                                OutlinedButton(onClick = {
+                                    val t = customTemp.toIntOrNull() ?: 0
+                                    moonraker.waitChamberTemp(gh.heaterName, t)
+                                }) { Text(f.waitTempBtn, style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

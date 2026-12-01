@@ -165,6 +165,7 @@ fun DesktopControlTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             DesktopCalibrationAndShaperCard(state, moonraker)
+            DesktopPandaBreathAndChamberCard(state, moonraker)
             DesktopMoonrakerPowerDevicesCard(state, moonraker)
             DesktopLightsAndFansSection(state, moonraker)
         }

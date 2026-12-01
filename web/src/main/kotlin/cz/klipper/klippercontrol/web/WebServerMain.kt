@@ -1098,6 +1098,9 @@ fun main(args: Array<String>) {
                         "z_tilt_adjust" -> m.zTiltAdjust()
                         "quad_gantry_level" -> m.quadGantryLevel()
                         "preheat" -> m.preheat(o.optInt("nozzle", 210), o.optInt("bed", 60))
+                        "chamber_temp" -> m.setChamberTarget(o.optString("heaterName", ""), o.optInt("target", 0))
+                        "chamber_wait" -> m.waitChamberTemp(o.optString("heaterName", ""), o.optInt("target", 0))
+                        "breath_reset" -> m.resetPandaBreath()
                         else -> {
                             call.respondJson(JSONObject().put("error", "Neznámá akce: $action"), HttpStatusCode.BadRequest)
                             return@post

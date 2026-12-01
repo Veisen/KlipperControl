@@ -1809,6 +1809,78 @@ fun PrinterTab(
                     )
                 }
             }
+
+            val pb = state.pandaBreath
+            val primaryBreathHeater = state.genericHeaters.firstOrNull {
+                it.isBreath || (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName)
+            }
+            if (pb.detected) {
+                val cTemp = pb.chamberTemp ?: primaryBreathHeater?.temp
+                val cTarget = if (pb.targetTemp > 0.0 || primaryBreathHeater == null) pb.targetTemp else primaryBreathHeater.target
+                val title = pb.backend.ifBlank { "Panda Breath" }
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            tempDialogTarget = Triple(title, cTarget.toInt()) { newTemp ->
+                                moonraker.setChamberTarget(pb.heaterName, newTemp)
+                            }
+                        },
+                    border = if (pb.fault || !pb.connected) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(if (isCarSurface) 10.dp else 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val sub = listOfNotNull(
+                                pb.ptcTemp?.let { String.format(Locale.US, "PTC %.0f°", it) },
+                                pb.fanPercent?.let { "Fan $it%" },
+                                pb.humidity?.let { String.format(Locale.US, "RH %.0f%%", it) }
+                            ).joinToString(" • ")
+                            if (sub.isNotBlank() && !isCarSurface) {
+                                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                        Text(
+                            String.format(Locale.US, "%s / %.0f °C", cTemp?.let { String.format(Locale.US, "%.1f °C", it) } ?: "—", cTarget),
+                            style = if (isCarSurface) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (pb.fault) MaterialTheme.colorScheme.error else Color.Unspecified,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            state.genericHeaters
+                .filter { gh -> !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath) }
+                .forEach { gh ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                tempDialogTarget = Triple(gh.label, gh.target.toInt()) { newTemp ->
+                                    moonraker.setChamberTarget(gh.heaterName, newTemp)
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(if (isCarSurface) 10.dp else 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(gh.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                String.format(Locale.US, "%.1f °C / %.0f °C", gh.temp, gh.target),
+                                style = if (isCarSurface) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
         }
     }
 
