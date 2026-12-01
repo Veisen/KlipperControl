@@ -96,6 +96,55 @@ data class PandaBreathState(
     val hasM191: Boolean = false
 )
 
+data class AceSlotInfo(
+    val index: Int,
+    val status: String = "empty",
+    val material: String = "",
+    val subType: String = "",
+    val colorHex: Long? = null,
+    val brand: String = "",
+    val sku: String = "",
+    val source: String = "",
+    val temp: Int? = null
+)
+
+data class AceUnitState(
+    val index: Int = 0,
+    val objectName: String = "ace",
+    val label: String = "ACE",
+    val connected: Boolean = true,
+    val status: String = "",
+    val action: String = "",
+    val protocol: String = "",
+    val temp: Double? = null,
+    val humidity: Double? = null,
+    val dryerStatus: String = "stop",
+    val dryerTargetTemp: Int = 0,
+    val dryerDurationMin: Int = 0,
+    val dryerRemainSec: Int = 0,
+    val enableRfid: Boolean = false,
+    val feedAssistCount: Int = 0,
+    val slots: List<AceSlotInfo> = emptyList()
+)
+
+data class MultiAceOrchestrationState(
+    val detected: Boolean = false,
+    val mode: String = "",
+    val headSource: String = "",
+    val headManual: Int? = null,
+    val currentIndex: Int? = null,
+    val swapInProgress: Boolean = false,
+    val swapPhase: String = "",
+    val lastSwapResult: String = "",
+    val activeFeedAssistSlot: Int? = null,
+    val hasChangeToolMacro: Boolean = false,
+    val hasFeedAssistMacro: Boolean = false,
+    val hasDryerMacro: Boolean = false,
+    val hasParkMacro: Boolean = false,
+    val hasFeedMacro: Boolean = false,
+    val hasRetractMacro: Boolean = false
+)
+
 enum class WebcamProtocol {
     WEBRTC,
     MJPEG,
@@ -295,7 +344,9 @@ data class PrinterState(
     val throttledFlags: List<String> = emptyList(),
     val throttledBits: Int = 0,
     val genericHeaters: List<ChamberHeaterState> = emptyList(),
-    val pandaBreath: PandaBreathState = PandaBreathState()
+    val pandaBreath: PandaBreathState = PandaBreathState(),
+    val aceUnitStates: List<AceUnitState> = emptyList(),
+    val multiAce: MultiAceOrchestrationState = MultiAceOrchestrationState()
 )
 
 data class MacroParam(
@@ -499,6 +550,7 @@ class MoonrakerClient {
     private var afcLaneNames: List<String> = emptyList()
     @Volatile private var mcuObjectNames: List<String> = listOf("mcu")
     @Volatile private var breathObjectName: String = ""
+    @Volatile private var aceObjectNames: List<String> = emptyList()
     private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
     private val macroParamRegex = Regex("""params\.([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*default\(([^)]*)\))?""")
 
@@ -1494,6 +1546,123 @@ class MoonrakerClient {
     fun pidCalibrate(heater: String, target: Int) =
         sendGcode("PID_CALIBRATE HEATER=$heater TARGET=$target")
 
+    private fun findMacroInfo(vararg names: String): MacroInfo? {
+        val infos = _state.value.macroInfos
+        for (n in names) {
+            infos.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun pickMacroParamName(macro: MacroInfo?, fallback: String, vararg candidates: String): String {
+        if (macro != null && macro.params.isNotEmpty()) {
+            for (c in candidates) {
+                macro.params.firstOrNull { it.name.equals(c, ignoreCase = true) }?.let { return it.name }
+            }
+        }
+        return fallback
+    }
+
+    private fun buildAceUnitArg(macro: MacroInfo?, unitIdx: Int): String? {
+        val multi = _state.value.aceUnitStates.size > 1 || unitIdx > 0
+        val explicit = macro?.params?.firstOrNull { p ->
+            p.name.equals("INSTANCE", true) || p.name.equals("ACE", true) || p.name.equals("UNIT", true)
+        }?.name
+        return when {
+            explicit != null -> "$explicit=$unitIdx"
+            multi -> "INSTANCE=$unitIdx"
+            else -> null
+        }
+    }
+
+    fun aceFeed(unitIdx: Int, slotIdx: Int, length: Int = 50) {
+        val m = findMacroInfo("ACE_FEED")
+        val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+        val pLen = pickMacroParamName(m, "LENGTH", "LENGTH", "DISTANCE")
+        val parts = mutableListOf("ACE_FEED", "$pSlot=$slotIdx", "$pLen=$length")
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun aceRetract(unitIdx: Int, slotIdx: Int, length: Int = 50) {
+        val m = findMacroInfo("ACE_RETRACT")
+        val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+        val pLen = pickMacroParamName(m, "LENGTH", "LENGTH", "DISTANCE")
+        val parts = mutableListOf("ACE_RETRACT", "$pSlot=$slotIdx", "$pLen=$length")
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun aceStop(unitIdx: Int, slotIdx: Int) {
+        val mFeed = findMacroInfo("ACE_STOP_FEED")
+        val mRet = findMacroInfo("ACE_STOP_RETRACT")
+        val action = _state.value.aceUnitStates.firstOrNull { it.index == unitIdx }?.action.orEmpty().lowercase()
+        val targetMacro = when {
+            action.contains("retract") && mRet != null -> mRet.name
+            mFeed != null -> mFeed.name
+            mRet != null -> mRet.name
+            else -> "ACE_STOP_FEED"
+        }
+        val m = findMacroInfo(targetMacro)
+        val parts = mutableListOf(targetMacro)
+        if (m == null || m.params.any { it.name.equals("INDEX", true) || it.name.equals("SLOT", true) }) {
+            val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+            parts.add("$pSlot=$slotIdx")
+        }
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun aceParkToToolhead(unitIdx: Int, slotIdx: Int) {
+        val m = findMacroInfo("ACE_PARK_TO_TOOLHEAD")
+        if (m != null || _state.value.multiAce.hasParkMacro) {
+            val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+            val parts = mutableListOf("ACE_PARK_TO_TOOLHEAD", "$pSlot=$slotIdx")
+            buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+            sendGcode(parts.joinToString(" "))
+        } else {
+            aceChangeTool(unitIdx * 4 + slotIdx)
+        }
+    }
+
+    fun aceChangeTool(toolIdx: Int) {
+        val m = findMacroInfo("ACE_CHANGE_TOOL")
+        if (m != null || _state.value.multiAce.hasChangeToolMacro) {
+            val pTool = pickMacroParamName(m, "TOOL", "TOOL", "INDEX", "T")
+            sendGcode("ACE_CHANGE_TOOL $pTool=$toolIdx")
+        } else {
+            sendGcode("T$toolIdx")
+        }
+    }
+
+    fun aceStartDryer(unitIdx: Int, temp: Int, durationMin: Int) {
+        val m = findMacroInfo("ACE_START_DRYING")
+        val pTemp = pickMacroParamName(m, "TEMP", "TEMP", "TEMPERATURE")
+        val pDur = pickMacroParamName(m, "DURATION", "DURATION", "TIME")
+        val parts = mutableListOf("ACE_START_DRYING", "$pTemp=$temp", "$pDur=$durationMin")
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun aceStopDryer(unitIdx: Int) {
+        val m = findMacroInfo("ACE_STOP_DRYING")
+        val parts = mutableListOf("ACE_STOP_DRYING")
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
+    fun aceSetFeedAssist(unitIdx: Int, slotIdx: Int, enable: Boolean) {
+        val macroName = if (enable) "ACE_ENABLE_FEED_ASSIST" else "ACE_DISABLE_FEED_ASSIST"
+        val m = findMacroInfo(macroName)
+        val parts = mutableListOf(macroName)
+        if (enable || (m != null && m.params.any { it.name.equals("INDEX", true) || it.name.equals("SLOT", true) })) {
+            val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+            parts.add("$pSlot=$slotIdx")
+        }
+        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        sendGcode(parts.joinToString(" "))
+    }
+
     private fun subscribeObjects(
         extruderObjects: List<String>,
         aceObjects: List<String>,
@@ -1507,7 +1676,8 @@ class MoonrakerClient {
         hasFilamentDetect: Boolean,
         hasMotionReport: Boolean,
         hasFirmwareRetraction: Boolean,
-        hasBedMesh: Boolean
+        hasBedMesh: Boolean,
+        hasSaveVariables: Boolean
     ) {
         val objects = JSONObject().apply {
             put(
@@ -1582,6 +1752,9 @@ class MoonrakerClient {
             }
             if (hasBedMesh) {
                 put("bed_mesh", JSONArray(listOf("profile_name", "mesh_min", "mesh_max", "probed_matrix", "mesh_matrix", "profiles")))
+            }
+            if (hasSaveVariables) {
+                put("save_variables", JSONArray(listOf("variables")))
             }
         }
         sendRpc("printer.objects.subscribe", JSONObject().put("objects", objects))
@@ -1762,6 +1935,7 @@ class MoonrakerClient {
                 var hasM141 = false
                 var hasM191 = false
                 var hasBreathReset = false
+                var hasSaveVariables = false
 
                 for (i in 0 until arr.length()) {
                     val name = arr.optString(i, "")
@@ -1773,11 +1947,12 @@ class MoonrakerClient {
                         name == "bed_mesh" -> hasBedMesh = true
                         name == "z_tilt" -> hasZTiltObj = true
                         name == "quad_gantry_level" -> hasQglObj = true
+                        name == "save_variables" -> hasSaveVariables = true
                         name == "probe" || name == "bltouch" || name.startsWith("probe ") -> hasProbeObj = true
                         name == "mcu" || name.startsWith("mcu ") -> foundMcus.add(name)
                         name.startsWith("AFC_lane ") -> foundAfcLanes.add(name)
                         name == "extruder" || name.matches(Regex("^extruder\\d+$")) -> foundExtruders.add(name)
-                        name.startsWith("ace") -> foundAce.add(name)
+                        name == "ace" || name.startsWith("ace ") || name.startsWith("ace_") || name == "filament_hub" -> foundAce.add(name)
                         name.startsWith("heater_generic ") -> foundGenericHeaters.add(name)
                         name == "dragonbreath" || name.startsWith("dragonbreath ") ||
                             name == "panda_breath" || name.startsWith("panda_breath ") -> foundBreathObjects.add(name)
@@ -1887,6 +2062,22 @@ class MoonrakerClient {
                         controllable = controllable
                     )
                 }
+                val sortedAce = foundAce.sorted()
+                aceObjectNames = sortedAce
+                val hasAnyAceMacro = foundAllMacroNames.any { it.startsWith("ACE_", ignoreCase = true) }
+                val hasAceChangeTool = foundAllMacroNames.any { it.equals("ACE_CHANGE_TOOL", ignoreCase = true) }
+                val hasAceFeedAssist = foundAllMacroNames.any {
+                    it.equals("ACE_ENABLE_FEED_ASSIST", ignoreCase = true) ||
+                        it.equals("ACE_DISABLE_FEED_ASSIST", ignoreCase = true)
+                }
+                val hasAceDryer = foundAllMacroNames.any {
+                    it.equals("ACE_START_DRYING", ignoreCase = true) ||
+                        it.equals("ACE_STOP_DRYING", ignoreCase = true)
+                }
+                val hasAcePark = foundAllMacroNames.any { it.equals("ACE_PARK_TO_TOOLHEAD", ignoreCase = true) }
+                val hasAceFeed = foundAllMacroNames.any { it.equals("ACE_FEED", ignoreCase = true) }
+                val hasAceRetract = foundAllMacroNames.any { it.equals("ACE_RETRACT", ignoreCase = true) }
+
                 _state.update { cur ->
                     val existingParamMap = cur.macroInfos.associateBy({ it.name }, { it.params })
                     val builtMacros = foundAllMacroNames.sorted().map { mName ->
@@ -1898,7 +2089,21 @@ class MoonrakerClient {
                     }
                     cur.copy(
                         toolheads = toolheads.ifEmpty { listOf(ToolheadState(0, "extruder", "T0")) },
-                        aceUnits = foundAce,
+                        aceUnits = sortedAce,
+                        aceUnitStates = sortedAce.mapIndexed { idx, objName ->
+                            val parsedIdx = Regex("""(\d+)$""").find(objName)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: idx
+                            val nice = if (objName == "ace" || objName == "filament_hub") "ACE" else "ACE #${parsedIdx + 1}"
+                            AceUnitState(index = parsedIdx, objectName = objName, label = nice)
+                        },
+                        multiAce = MultiAceOrchestrationState(
+                            detected = sortedAce.isNotEmpty() || hasAnyAceMacro,
+                            hasChangeToolMacro = hasAceChangeTool,
+                            hasFeedAssistMacro = hasAceFeedAssist,
+                            hasDryerMacro = hasAceDryer,
+                            hasParkMacro = hasAcePark,
+                            hasFeedMacro = hasAceFeed,
+                            hasRetractMacro = hasAceRetract
+                        ),
                         sensors = sensors,
                         fans = fans,
                         lights = lights,
@@ -1925,7 +2130,7 @@ class MoonrakerClient {
                 }
                 subscribeObjects(
                     extruderObjects = sortedExtruders.ifEmpty { listOf("extruder") },
-                    aceObjects = foundAce,
+                    aceObjects = sortedAce,
                     sensorObjects = foundSensors,
                     fanObjects = foundFans,
                     lightObjects = foundLights,
@@ -1936,8 +2141,12 @@ class MoonrakerClient {
                     hasFilamentDetect = hasFilamentDetect,
                     hasMotionReport = hasMotionReport,
                     hasFirmwareRetraction = hasFirmwareRetraction,
-                    hasBedMesh = hasBedMesh
+                    hasBedMesh = hasBedMesh,
+                    hasSaveVariables = hasSaveVariables && (sortedAce.isNotEmpty() || hasAnyAceMacro)
                 )
+                if (sortedAce.isNotEmpty() || hasAnyAceMacro) {
+                    fetchAceRestFallbackAsync(lastHostAndPort)
+                }
                 return
             }
 
@@ -2313,6 +2522,15 @@ class MoonrakerClient {
             current = current.copy(pandaBreath = pb)
         }
 
+        status.optJSONObject("save_variables")?.optJSONObject("variables")?.let { vars ->
+            if (vars.has("ace_current_index") && !vars.isNull("ace_current_index")) {
+                val curIdx = vars.optInt("ace_current_index", -1).takeIf { it >= 0 }
+                current = current.copy(multiAce = current.multiAce.copy(currentIndex = curIdx))
+            }
+        }
+
+        current = applyAceStatusToState(status, current)
+
         if (current.fans.isNotEmpty()) {
             val updatedFans = current.fans.map { fan ->
                 val fJson = status.optJSONObject(fan.objectName)
@@ -2491,6 +2709,203 @@ class MoonrakerClient {
         }
 
         _state.value = current
+    }
+
+    private fun parseAceColorHex(raw: Any?): Long? = when (raw) {
+        is JSONArray -> if (raw.length() >= 3) {
+            val r = raw.optInt(0, 0).coerceIn(0, 255)
+            val g = raw.optInt(1, 0).coerceIn(0, 255)
+            val b = raw.optInt(2, 0).coerceIn(0, 255)
+            0xFF000000L or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
+        } else null
+        is String -> parseHexColorLong(raw)
+        is Number -> (raw.toLong() or 0xFF000000L) and 0xFFFFFFFFL
+        else -> null
+    }
+
+    private fun parseAceSlotsArray(arr: JSONArray?): List<AceSlotInfo> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<AceSlotInfo>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val slotIdx = when {
+                o.has("index") -> o.optInt("index", i)
+                o.has("slot") -> o.optInt("slot", i)
+                else -> i
+            }
+            val st = o.optString("status", o.optString("state", "empty")).ifBlank { "empty" }
+            val mat = o.optString("type", o.optString("material", "")).let { if (it.equals("NONE", true)) "" else it }
+            val sub = o.optString("sub_type", o.optString("subtype", "")).let { if (it.equals("NONE", true)) "" else it }
+            val brand = o.optString("brand", o.optString("vendor", "")).let { if (it.equals("NONE", true)) "" else it }
+            val sku = o.optString("sku", "").let { if (it.equals("NONE", true)) "" else it }
+            val src = o.optString("source", "")
+            val col = parseAceColorHex(o.opt("color"))
+            val tmp = if (o.has("temp") && !o.isNull("temp")) o.optInt("temp", 0).takeIf { it > 0 } else null
+            list.add(
+                AceSlotInfo(
+                    index = slotIdx,
+                    status = st,
+                    material = mat,
+                    subType = sub,
+                    colorHex = col,
+                    brand = brand,
+                    sku = sku,
+                    source = src,
+                    temp = tmp
+                )
+            )
+        }
+        return list
+    }
+
+    private fun mergeAceUnitFromJson(
+        prev: AceUnitState?,
+        obj: JSONObject,
+        idx: Int,
+        objName: String,
+        defaultLabel: String
+    ): AceUnitState {
+        val dryerObj = obj.optJSONObject("dryer") ?: obj.optJSONObject("dryer_status")
+        val dStatus = dryerObj?.let { d ->
+            when {
+                d.has("status") && !d.isNull("status") -> d.optString("status", "stop")
+                d.optBoolean("active", false) || d.optBoolean("running", false) -> "drying"
+                else -> "stop"
+            }
+        } ?: prev?.dryerStatus ?: "stop"
+        val dTarget = dryerObj?.optInt("target_temp", prev?.dryerTargetTemp ?: 0) ?: prev?.dryerTargetTemp ?: 0
+        val dDur = dryerObj?.optInt("duration", prev?.dryerDurationMin ?: 0) ?: prev?.dryerDurationMin ?: 0
+        val dRem = dryerObj?.let { d ->
+            when {
+                d.has("remain_time") && !d.isNull("remain_time") -> d.optInt("remain_time", 0)
+                d.has("remain_min") && !d.isNull("remain_min") -> d.optInt("remain_min", 0) * 60
+                else -> prev?.dryerRemainSec ?: 0
+            }
+        } ?: prev?.dryerRemainSec ?: 0
+
+        val slots = if (obj.has("slots")) parseAceSlotsArray(obj.optJSONArray("slots")) else (prev?.slots ?: emptyList())
+        val temp = when {
+            obj.has("temp") && !obj.isNull("temp") -> obj.optDouble("temp", Double.NaN).takeIf { !it.isNaN() }
+            obj.has("temperature") && !obj.isNull("temperature") -> obj.optDouble("temperature", Double.NaN).takeIf { !it.isNaN() }
+            else -> prev?.temp
+        }
+        val hum = if (obj.has("humidity") && !obj.isNull("humidity")) {
+            obj.optDouble("humidity", Double.NaN).takeIf { !it.isNaN() }
+        } else prev?.humidity
+
+        return AceUnitState(
+            index = idx,
+            objectName = objName,
+            label = prev?.label?.takeIf { it.isNotBlank() } ?: defaultLabel,
+            connected = if (obj.has("connected")) obj.optBoolean("connected", prev?.connected ?: true) else (prev?.connected ?: true),
+            status = if (obj.has("status") && !obj.isNull("status")) obj.optString("status", prev?.status ?: "") else (prev?.status ?: ""),
+            action = if (obj.has("action") && !obj.isNull("action")) obj.optString("action", prev?.action ?: "") else (prev?.action ?: ""),
+            protocol = when {
+                obj.has("protocol") && !obj.isNull("protocol") -> obj.optString("protocol", "")
+                obj.has("kind") && !obj.isNull("kind") -> obj.optString("kind", "")
+                else -> prev?.protocol ?: ""
+            },
+            temp = temp,
+            humidity = hum,
+            dryerStatus = dStatus,
+            dryerTargetTemp = dTarget,
+            dryerDurationMin = dDur,
+            dryerRemainSec = dRem,
+            enableRfid = if (obj.has("enable_rfid")) obj.optBoolean("enable_rfid", prev?.enableRfid ?: false) else (prev?.enableRfid ?: false),
+            feedAssistCount = if (obj.has("feed_assist_count")) obj.optInt("feed_assist_count", prev?.feedAssistCount ?: 0) else (prev?.feedAssistCount ?: 0),
+            slots = slots
+        )
+    }
+
+    private fun applyAceStatusToState(status: JSONObject, baseState: PrinterState): PrinterState {
+        val candidateKeys = (aceObjectNames + listOf("ace", "filament_hub")).distinct()
+            .filter { status.has(it) }
+        if (candidateKeys.isEmpty()) return baseState
+
+        var units = baseState.aceUnitStates.toMutableList()
+        var ma = baseState.multiAce.copy(detected = true)
+
+        for (key in candidateKeys) {
+            val obj = status.optJSONObject(key) ?: continue
+            val acesArr = obj.optJSONArray("aces")
+            if (acesArr != null) {
+                val parsed = mutableListOf<AceUnitState>()
+                for (i in 0 until acesArr.length()) {
+                    val item = acesArr.optJSONObject(i) ?: continue
+                    val uIdx = if (item.has("idx")) item.optInt("idx", i) else item.optInt("index", i)
+                    val prev = units.firstOrNull { it.index == uIdx }
+                    parsed.add(mergeAceUnitFromJson(prev, item, uIdx, key, "ACE #${uIdx + 1}"))
+                }
+                if (parsed.isNotEmpty()) units = parsed
+                ma = ma.copy(
+                    mode = if (obj.has("mode") && !obj.isNull("mode")) obj.optString("mode", ma.mode) else ma.mode,
+                    headSource = if (obj.has("head_source") && !obj.isNull("head_source")) obj.optString("head_source", ma.headSource) else ma.headSource,
+                    headManual = if (obj.has("head_manual")) (if (obj.isNull("head_manual")) null else obj.optInt("head_manual")) else ma.headManual,
+                    currentIndex = when {
+                        obj.has("current_index") && !obj.isNull("current_index") -> obj.optInt("current_index", -1).takeIf { it >= 0 }
+                        else -> ma.currentIndex
+                    },
+                    swapInProgress = if (obj.has("swap_in_progress")) obj.optBoolean("swap_in_progress", ma.swapInProgress) else ma.swapInProgress,
+                    swapPhase = if (obj.has("swap_phase") && !obj.isNull("swap_phase")) obj.optString("swap_phase", ma.swapPhase) else ma.swapPhase,
+                    lastSwapResult = if (obj.has("last_swap_result") && !obj.isNull("last_swap_result")) obj.optString("last_swap_result", ma.lastSwapResult) else ma.lastSwapResult,
+                    activeFeedAssistSlot = if (obj.has("active_feed_assist_slot")) (if (obj.isNull("active_feed_assist_slot")) null else obj.optInt("active_feed_assist_slot")) else ma.activeFeedAssistSlot
+                )
+            } else {
+                val parsedIdx = Regex("""(\d+)$""").find(key)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val prev = units.firstOrNull { it.objectName == key } ?: units.firstOrNull { it.index == parsedIdx }
+                val defaultLabel = if (key == "ace" || key == "filament_hub") "ACE" else "ACE #${parsedIdx + 1}"
+                val merged = mergeAceUnitFromJson(prev, obj, parsedIdx, key, defaultLabel)
+                val pos = units.indexOfFirst { it.objectName == key || it.index == parsedIdx }
+                if (pos >= 0) units[pos] = merged else units.add(merged)
+
+                if (obj.has("active_feed_assist_slot") || obj.has("feed_assist_slot")) {
+                    val slotVal = when {
+                        obj.has("active_feed_assist_slot") && !obj.isNull("active_feed_assist_slot") -> obj.optInt("active_feed_assist_slot")
+                        obj.has("feed_assist_slot") && !obj.isNull("feed_assist_slot") -> obj.optInt("feed_assist_slot")
+                        else -> null
+                    }
+                    ma = ma.copy(activeFeedAssistSlot = slotVal)
+                }
+                if (obj.has("current_index") && !obj.isNull("current_index")) {
+                    ma = ma.copy(currentIndex = obj.optInt("current_index", -1).takeIf { it >= 0 })
+                }
+            }
+        }
+        return baseState.copy(aceUnitStates = units.sortedBy { it.index }, multiAce = ma)
+    }
+
+    private fun fetchAceRestFallbackAsync(epochHost: String) {
+        val base = baseHttpUrl()
+        if (base.isBlank()) return
+        val urls = listOf("$base/multiace/api/state", "$base/server/ace/status")
+        fun tryNext(i: Int) {
+            if (i >= urls.size || lastHostAndPort != epochHost) return
+            val req = Request.Builder().url(urls[i]).get().build()
+            httpClient.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = tryNext(i + 1)
+                override fun onResponse(call: Call, response: Response) {
+                    var handled = false
+                    response.use { res ->
+                        if (res.isSuccessful) {
+                            val bodyStr = res.body?.string().orEmpty()
+                            runCatching {
+                                val root = JSONObject(bodyStr)
+                                val payload = root.optJSONObject("result") ?: root
+                                val wrapper = if (payload.has("aces") || payload.has("slots") || payload.has("dryer") || payload.has("dryer_status")) {
+                                    JSONObject().put("ace", payload)
+                                } else {
+                                    payload
+                                }
+                                _state.update { cur -> applyAceStatusToState(wrapper, cur) }
+                                handled = true
+                            }
+                        }
+                    }
+                    if (!handled) tryNext(i + 1)
+                }
+            })
+        }
+        tryNext(0)
     }
 
     private fun fetchFileMetadata(filename: String) {

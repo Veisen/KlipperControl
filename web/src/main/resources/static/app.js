@@ -3964,6 +3964,187 @@
   }
 
   // ---- Tab 4: Heads & Filaments ----
+  function formatAceRemainSec(sec) {
+    const n = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(n / 3600);
+    const m = Math.floor((n % 3600) / 60);
+    const s = n % 60;
+    const pad = (v) => String(v).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function renderMultiAceSection(s, p) {
+    const units = p.aceUnitStates || [];
+    const ma = p.multiAce || {};
+    if (!units.length && !(p.aceUnits && p.aceUnits.length) && !ma.detected) return '';
+    appState.aceDryerDrafts = appState.aceDryerDrafts || {};
+
+    const activeHeadHtml = (ma.currentIndex !== null && ma.currentIndex !== undefined)
+      ? `<span class="chip active">${esc(s.aceActiveHeadLabel || 'Aktivní v hlavě')}: T${ma.currentIndex} (ACE #${Math.floor(ma.currentIndex / 4) + 1} #${(ma.currentIndex % 4) + 1})</span>`
+      : '';
+
+    const orchChips = [];
+    if (ma.mode) orchChips.push(`<span class="chip chip-muted">Mode: ${esc(ma.mode)}</span>`);
+    if (ma.headSource) {
+      const mPart = (ma.headManual !== null && ma.headManual !== undefined) ? ` (#${ma.headManual})` : '';
+      orchChips.push(`<span class="chip chip-muted">Head: ${esc(ma.headSource)}${esc(mPart)}</span>`);
+    }
+    if (ma.swapInProgress) {
+      orchChips.push(`<span class="chip chip-warning">${esc(s.aceSwapInProgress || 'Probíhá výměna')}${ma.swapPhase ? `: ${esc(ma.swapPhase)}` : ''}</span>`);
+    } else if (ma.lastSwapResult) {
+      orchChips.push(`<span class="chip chip-muted">${esc(ma.lastSwapResult)}</span>`);
+    }
+
+    let changeToolHtml = '';
+    if (ma.hasChangeToolMacro) {
+      const maxTools = Math.min(16, Math.max(1, units.length) * 4);
+      const btns = [];
+      for (let tIdx = 0; tIdx < maxTools; tIdx++) {
+        btns.push(`<button class="chip ${ma.currentIndex === tIdx ? 'active' : ''}" data-ace-tool="${tIdx}">T${tIdx}</button>`);
+      }
+      changeToolHtml = `<div class="row" style="flex-wrap:wrap;gap:6px">${btns.join('')}</div>`;
+    }
+
+    let unitsHtml = '';
+    if (units.length > 0) {
+      unitsHtml = units.map(unit => {
+        const slots = (unit.slots && unit.slots.length > 0)
+          ? unit.slots
+          : [0, 1, 2, 3].map(i => ({ index: i, status: 'empty', material: '', subType: '', colorCss: null, brand: '', source: '' }));
+        const actionLow = String(unit.action || '').trim().toLowerCase();
+        const actionBusy = !!actionLow && !['idle', 'stop', 'none', 'ready'].includes(actionLow);
+        const dryerLow = String(unit.dryerStatus || '').trim().toLowerCase();
+        const dryerRunning = (Number(unit.dryerRemainSec) > 0) || (!!dryerLow && !['stop', 'stopped', 'off', 'idle', 'none'].includes(dryerLow));
+
+        const draft = appState.aceDryerDrafts[unit.index] || {};
+        const dTemp = draft.temp !== undefined ? draft.temp : (unit.dryerTargetTemp > 0 ? unit.dryerTargetTemp : 50);
+        const dDur = draft.dur !== undefined ? draft.dur : (unit.dryerDurationMin > 0 ? unit.dryerDurationMin : 240);
+
+        const slotsHtml = slots.map(slot => {
+          const globalIdx = unit.index * 4 + slot.index;
+          const slotLow = String(slot.status || '').toLowerCase();
+          const isLoaded = slotLow === 'loaded' || ma.currentIndex === globalIdx;
+          const isReady = slotLow === 'ready';
+          const isAssist = ma.activeFeedAssistSlot === globalIdx;
+          const statusLabel = isLoaded
+            ? (s.aceLoadedSlot || 'V hlavě')
+            : isReady
+              ? (s.aceReadySlot || 'Připraven')
+              : (!slotLow || slotLow === 'empty')
+                ? (s.aceEmptySlot || 'Prázdný')
+                : slot.status;
+          const badgeClass = isLoaded ? 'chip active' : isReady ? 'chip chip-success' : 'chip chip-muted';
+          const dotColor = slot.colorCss || '#64748b';
+          const details = [slot.subType, slot.brand, slot.source].filter(Boolean).join(' • ');
+
+          return `
+            <div class="card col-stack ${isLoaded ? 'head-card active-head' : ''}" style="padding:10px;gap:8px">
+              <div class="row-between">
+                <div class="row" style="flex:1;min-width:0;gap:8px">
+                  <span style="width:20px;height:20px;border-radius:50%;background:${esc(dotColor)};border:1px solid rgba(255,255,255,0.2);flex-shrink:0"></span>
+                  <div style="min-width:0">
+                    <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">#${slot.index + 1} • ${esc(slot.material || s.aceEmptySlot || 'Prázdný')}</div>
+                    ${details ? `<div class="subtext" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(details)}</div>` : ''}
+                  </div>
+                </div>
+                <span class="${badgeClass}" style="padding:2px 8px;font-size:11px">${esc(statusLabel)}</span>
+              </div>
+              <div class="row" style="flex-wrap:wrap;gap:4px">
+                <button class="btn btn-sm" data-ace-feed="${unit.index}:${slot.index}">${esc(s.aceFeedBtn || 'Podat')}</button>
+                <button class="btn btn-sm" data-ace-retract="${unit.index}:${slot.index}">${esc(s.aceRetractBtn || 'Zatáh.')}</button>
+                ${(ma.hasParkMacro || ma.hasChangeToolMacro || (unit.slots && unit.slots.length > 0))
+                  ? `<button class="btn btn-sm" data-ace-park="${unit.index}:${slot.index}">${esc(s.aceParkBtn || 'Do hlavy')}</button>`
+                  : ''}
+                <button class="btn btn-sm ${isAssist ? 'btn-primary' : ''}" data-ace-assist="${unit.index}:${slot.index}:${isAssist ? 0 : 1}">
+                  ${esc(isAssist ? (s.aceFeedAssistStopBtn || 'Assist ✓') : (s.aceFeedAssistBtn || 'Assist'))}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="card col-stack" style="padding:12px;gap:10px;background:var(--bg-elevated, var(--bg))">
+            <div class="row-between">
+              <div class="row" style="flex-wrap:wrap;gap:6px">
+                <span style="font-weight:700;font-size:14px">${esc(unit.label)}</span>
+                ${unit.protocol ? `<span class="chip chip-muted">${esc(unit.protocol)}</span>` : ''}
+                ${unit.status ? `<span class="chip chip-muted">${esc(unit.status)}</span>` : ''}
+                ${actionBusy ? `<span class="chip active">${esc(unit.action)}</span>` : ''}
+                ${unit.enableRfid ? `<span class="chip chip-success">RFID</span>` : ''}
+              </div>
+              <div class="row" style="gap:8px">
+                ${unit.temp !== null && unit.temp !== undefined ? `<span style="font-weight:600;font-size:12px">${Number(unit.temp).toFixed(1)}°C</span>` : ''}
+                ${unit.humidity !== null && unit.humidity !== undefined ? `<span style="font-weight:600;font-size:12px;color:var(--primary)">${Math.round(Number(unit.humidity))}%</span>` : ''}
+                ${actionBusy ? `<button class="btn btn-danger btn-sm" data-ace-stop="${unit.index}">${esc(s.aceStopBtn || 'Stop')}</button>` : ''}
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px">
+              ${slotsHtml}
+            </div>
+
+            <div style="border-top:1px solid var(--border);padding-top:8px" class="col-stack">
+              <div class="row-between">
+                <span style="font-weight:700;font-size:13px">${esc(s.aceDryerTitle || 'Sušička filamentu')}</span>
+                ${dryerRunning
+                  ? `<span style="font-weight:600;font-size:12px;color:var(--primary)">${esc(s.dryingLabel || 'Sušení')}: ${unit.dryerTargetTemp}°C • ${esc(s.aceDryerRemaining || 'Zbývá')} ${formatAceRemainSec(unit.dryerRemainSec)}</span>`
+                  : (unit.dryerStatus ? `<span class="subtext">${esc(unit.dryerStatus)}</span>` : '')}
+              </div>
+              <div class="row" style="flex-wrap:wrap;gap:6px">
+                <button class="chip" data-ace-dryer-preset="${unit.index}:45:240">PLA 45°C / 240m</button>
+                <button class="chip" data-ace-dryer-preset="${unit.index}:55:240">PETG 55°C / 240m</button>
+                <button class="chip" data-ace-dryer-preset="${unit.index}:65:360">ABS 65°C / 360m</button>
+              </div>
+              <div class="row" style="flex-wrap:wrap;gap:6px;align-items:flex-end">
+                <label class="field" style="width:92px">
+                  <span class="subtext">${esc(s.aceDryerTemp || 'Teplota (°C)')}</span>
+                  <input type="number" class="input" data-ace-dryer-temp="${unit.index}" value="${esc(String(dTemp))}" min="0" max="120" />
+                </label>
+                <label class="field" style="width:96px">
+                  <span class="subtext">${esc(s.aceDryerDuration || 'Čas (min)')}</span>
+                  <input type="number" class="input" data-ace-dryer-dur="${unit.index}" value="${esc(String(dDur))}" min="1" max="1440" />
+                </label>
+                <button class="btn btn-primary btn-sm" data-ace-dryer-start="${unit.index}">${esc(s.aceDryerStart || 'Spustit sušení')}</button>
+                <button class="btn btn-sm" data-ace-dryer-stop="${unit.index}">${esc(s.aceDryerStop || 'Zastavit sušení')}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    } else {
+      const chips = (p.aceUnits || []).map(u => `<span class="chip active">${esc(u)}</span>`).join('');
+      const draft = appState.aceDryerDrafts[0] || { temp: 50, dur: 240 };
+      const dryerHtml = ma.hasDryerMacro ? `
+        <div class="row" style="flex-wrap:wrap;gap:6px;align-items:flex-end">
+          <label class="field" style="width:92px">
+            <span class="subtext">${esc(s.aceDryerTemp || 'Teplota (°C)')}</span>
+            <input type="number" class="input" data-ace-dryer-temp="0" value="${esc(String(draft.temp))}" min="0" max="120" />
+          </label>
+          <label class="field" style="width:96px">
+            <span class="subtext">${esc(s.aceDryerDuration || 'Čas (min)')}</span>
+            <input type="number" class="input" data-ace-dryer-dur="0" value="${esc(String(draft.dur))}" min="1" max="1440" />
+          </label>
+          <button class="btn btn-primary btn-sm" data-ace-dryer-start="0">${esc(s.aceDryerStart || 'Spustit sušení')}</button>
+          <button class="btn btn-sm" data-ace-dryer-stop="0">${esc(s.aceDryerStop || 'Zastavit sušení')}</button>
+        </div>
+      ` : '';
+      unitsHtml = `<div class="row" style="flex-wrap:wrap;gap:6px">${chips}</div>${dryerHtml}`;
+    }
+
+    return `
+      <div class="card col-stack">
+        <div class="row-between">
+          <h3 class="card-title">${esc(s.multiAceTitle || 'Multi-ACE / Anycubic ACE Pro')}</h3>
+          ${activeHeadHtml}
+        </div>
+        ${orchChips.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${orchChips.join('')}</div>` : ''}
+        ${changeToolHtml}
+        ${unitsHtml}
+      </div>
+    `;
+  }
+
   function renderHeadsTab() {
     const s = S();
     const p = appState.printer;
@@ -3978,9 +4159,6 @@
         <div class="card">
           <div class="row-between">
             <h3 class="card-title">${esc(s.headsAndFilaments || 'Hlavy a filamenty')}</h3>
-            ${(p.aceUnits?.length) ? `
-              <div class="row">${p.aceUnits.map(u => `<span class="chip active">${esc(u)}</span>`).join('')}</div>
-            ` : ''}
           </div>
         </div>
         ${p.spoolmanConnected ? `
@@ -4000,6 +4178,7 @@
             </div>
           </div>
         ` : ''}
+        ${renderMultiAceSection(s, p)}
         <div class="filament-grid">
           ${toolheads.map((tool, idx) => {
             const slotIdx = tool.index != null ? tool.index : idx;
@@ -4060,6 +4239,71 @@
         const slot = resolveHeadFilament(tool, slotIdx);
         sendCmd('unload_filament', { index: Number(b.dataset.slotUnload), temp: slot.temp });
       };
+    });
+
+    main.querySelectorAll('[data-ace-tool]').forEach(b => {
+      b.onclick = () => sendCmd('ace_change_tool', { tool: Number(b.dataset.aceTool) });
+    });
+    main.querySelectorAll('[data-ace-stop]').forEach(b => {
+      b.onclick = () => sendCmd('ace_stop', { unit: Number(b.dataset.aceStop), slot: 0 });
+    });
+    main.querySelectorAll('[data-ace-feed]').forEach(b => {
+      b.onclick = () => {
+        const [unit, slot] = String(b.dataset.aceFeed).split(':').map(Number);
+        sendCmd('ace_feed', { unit, slot, length: 50 });
+      };
+    });
+    main.querySelectorAll('[data-ace-retract]').forEach(b => {
+      b.onclick = () => {
+        const [unit, slot] = String(b.dataset.aceRetract).split(':').map(Number);
+        sendCmd('ace_retract', { unit, slot, length: 50 });
+      };
+    });
+    main.querySelectorAll('[data-ace-park]').forEach(b => {
+      b.onclick = () => {
+        const [unit, slot] = String(b.dataset.acePark).split(':').map(Number);
+        sendCmd('ace_park', { unit, slot });
+      };
+    });
+    main.querySelectorAll('[data-ace-assist]').forEach(b => {
+      b.onclick = () => {
+        const [unit, slot, en] = String(b.dataset.aceAssist).split(':').map(Number);
+        sendCmd('ace_feed_assist', { unit, slot, enable: en === 1 });
+      };
+    });
+    main.querySelectorAll('[data-ace-dryer-temp]').forEach(inp => {
+      inp.oninput = () => {
+        const u = Number(inp.dataset.aceDryerTemp);
+        appState.aceDryerDrafts[u] = Object.assign({}, appState.aceDryerDrafts[u], { temp: inp.value });
+      };
+    });
+    main.querySelectorAll('[data-ace-dryer-dur]').forEach(inp => {
+      inp.oninput = () => {
+        const u = Number(inp.dataset.aceDryerDur);
+        appState.aceDryerDrafts[u] = Object.assign({}, appState.aceDryerDrafts[u], { dur: inp.value });
+      };
+    });
+    main.querySelectorAll('[data-ace-dryer-preset]').forEach(b => {
+      b.onclick = () => {
+        const [unit, temp, duration] = String(b.dataset.aceDryerPreset).split(':').map(Number);
+        appState.aceDryerDrafts[unit] = { temp, dur: duration };
+        const tInp = main.querySelector(`[data-ace-dryer-temp="${unit}"]`);
+        const dInp = main.querySelector(`[data-ace-dryer-dur="${unit}"]`);
+        if (tInp) tInp.value = String(temp);
+        if (dInp) dInp.value = String(duration);
+        sendCmd('ace_start_dryer', { unit, temp, duration });
+      };
+    });
+    main.querySelectorAll('[data-ace-dryer-start]').forEach(b => {
+      b.onclick = () => {
+        const unit = Number(b.dataset.aceDryerStart);
+        const temp = parseInt(main.querySelector(`[data-ace-dryer-temp="${unit}"]`)?.value || '50', 10) || 50;
+        const duration = parseInt(main.querySelector(`[data-ace-dryer-dur="${unit}"]`)?.value || '240', 10) || 240;
+        sendCmd('ace_start_dryer', { unit, temp, duration });
+      };
+    });
+    main.querySelectorAll('[data-ace-dryer-stop]').forEach(b => {
+      b.onclick = () => sendCmd('ace_stop_dryer', { unit: Number(b.dataset.aceDryerStop) });
     });
   }
 
@@ -5421,7 +5665,7 @@
           renderChrome();
           if (appState.tab === 'printer') renderPrinterTab(false);
           else if (appState.tab === 'console') renderConsoleTab(false);
-          else if (appState.tab === 'heads') renderHeadsTab();
+          else if (appState.tab === 'heads' && !document.activeElement?.matches('input,select')) renderHeadsTab();
           else if (appState.tab === 'files') {
             const nextQueueSig = `${msg.printer.jobQueueState}|${(msg.printer.jobQueue || []).map(j => j.jobId).join(',')}`;
             if (nextQueueSig !== prevQueueSig) {

@@ -49,6 +49,7 @@ fun DesktopFilamentTab(
         }
 
         DesktopSpoolmanCard(state, moonraker)
+        DesktopMultiAceCard(state, moonraker)
 
         state.toolheads.withIndex().toList().chunked(2).forEach { rowItems ->
             Row(

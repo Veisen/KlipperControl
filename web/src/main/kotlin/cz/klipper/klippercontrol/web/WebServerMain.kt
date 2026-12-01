@@ -1101,6 +1101,14 @@ fun main(args: Array<String>) {
                         "chamber_temp" -> m.setChamberTarget(o.optString("heaterName", ""), o.optInt("target", 0))
                         "chamber_wait" -> m.waitChamberTemp(o.optString("heaterName", ""), o.optInt("target", 0))
                         "breath_reset" -> m.resetPandaBreath()
+                        "ace_feed" -> m.aceFeed(o.optInt("unit", 0), o.optInt("slot", 0), o.optInt("length", 50))
+                        "ace_retract" -> m.aceRetract(o.optInt("unit", 0), o.optInt("slot", 0), o.optInt("length", 50))
+                        "ace_stop" -> m.aceStop(o.optInt("unit", 0), o.optInt("slot", 0))
+                        "ace_park" -> m.aceParkToToolhead(o.optInt("unit", 0), o.optInt("slot", 0))
+                        "ace_change_tool" -> m.aceChangeTool(o.optInt("tool", 0))
+                        "ace_start_dryer" -> m.aceStartDryer(o.optInt("unit", 0), o.optInt("temp", 50), o.optInt("duration", 240))
+                        "ace_stop_dryer" -> m.aceStopDryer(o.optInt("unit", 0))
+                        "ace_feed_assist" -> m.aceSetFeedAssist(o.optInt("unit", 0), o.optInt("slot", 0), o.optBoolean("enable", true))
                         else -> {
                             call.respondJson(JSONObject().put("error", "Neznámá akce: $action"), HttpStatusCode.BadRequest)
                             return@post

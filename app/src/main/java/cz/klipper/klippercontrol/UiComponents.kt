@@ -574,6 +574,7 @@ fun FilamentHeadsTab(
         }
 
         SpoolmanCard(state, moonraker)
+        MultiAceCard(state, moonraker, isWide)
 
         // Karty pro hlavy (na šířku v mřížce 2x2, na výšku pod sebou)
         state.toolheads.withIndex().toList().chunked(if (isWide) 2 else 1).forEach { rowItems ->
