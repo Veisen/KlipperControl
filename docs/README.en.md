@@ -1,16 +1,17 @@
 # KlipperControl
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.0)
 
 🌐 **Language:** [Čeština](../README.md) | **English** | [Deutsch](README.de.md) | [Polski](README.pl.md) | [Español](README.es.md) | [Français](README.fr.md) | [中文](README.zh.md)
 
-Cross-platform client suite for controlling and monitoring **Klipper / Moonraker** 3D printers — with full support for multi-toolhead printers (such as **Snapmaker U1** with `AFC_lane`, `filament_detect`, `lane_data`, and RFID) as well as standard single-extruder printers.
+Cross-platform client suite for controlling and monitoring **Klipper / Moonraker** 3D printers — with full support for multi-toolhead printers (such as **Snapmaker U1** with `AFC_lane`, `filament_detect`, `lane_data`, and RFID), remote access via **Snapmaker Cloud (AWS IoT MQTT)** and **Cloudflare Tunnel**, built-in **OrcaSlicer**, and standard single-extruder printers.
 
-The repository includes **4 native/web modules** sharing the same architecture, UI design, and JSON configuration backup format:
-- **Android (`:app`)** — Jetpack Compose, Material 3, full-featured **Android Auto** app (with live WebRTC camera), Coolwalk media widget, home screen widgets, and background monitoring service.
-- **Desktop (`:desktop`)** — native application for Windows, Linux, and macOS (Compose Desktop + WebRTC + JavaFX + system tray icon with connection indicator).
-- **Wear OS (`:wear`)** — smartwatch app (Wear Compose M3, Tile, Glance widget, communicating via phone DataLayer or directly over LAN / Cloudflare).
-- **Web / PWA (`:web`)** — standalone Kotlin + Ktor backend with a responsive web interface, installable PWA, and built-in proxy for cameras and extended printer web UI (ideal for Docker / TrueNAS SCALE / Raspberry Pi).
+The repository includes **4 client modules + shared slicer modules** sharing the same architecture, theming, and complete JSON configuration backup format:
+- **Android (`:app`)** — Jetpack Compose, Material 3, full-featured **Android Auto** app (with live WebRTC camera and LAN / CF / SM Cloud switching), Coolwalk media widget, home screen widgets, built-in OrcaSlicer (`:slicer`, `:slicer-profiles`), and background monitoring service.
+- **Desktop (`:desktop`)** — native application for Windows, Linux, and macOS (Compose Desktop + WebRTC + JavaFX + system tray icon with connection indicator + Snapmaker Cloud).
+- **Wear OS (`:wear`)** — smartwatch app (Wear Compose M3, Tile, Glance widget, communicating via phone DataLayer incl. SM Cloud or directly over LAN / Cloudflare).
+- **Web / PWA (`:web`)** — standalone Kotlin + Ktor backend with a responsive web interface, installable PWA, headless OrcaSlicer, Snapmaker Cloud support, and built-in proxy for cameras and extended printer web UI (ideal for Docker / TrueNAS SCALE / Raspberry Pi).
 
 ---
 
@@ -66,11 +67,14 @@ Homing, X/Y/Z jogging, extrude/retract, overview of all fans including automatic
 - **Quick Actions & Calibration** — `Home (G28)`, `Bed Mesh`, `EDDYng Tap` (`PROBE_EDDY_NG_TAP`), `PID Tune`, `Detach Head`, `Motors OFF`, `SAVE_CONFIG`.
 - **Exclude Object** — interactive 2D bed map to inspect and exclude failed objects mid-print (with responsive layout for Android Auto).
 - **Smart Plug & Power Metering** — **Shelly** (local HTTP & remote CF URL) and **MQTT** (e.g., Tasmota / Zigbee2MQTT), automatic shutoff after hotend cooldown (*Auto-OFF*), monthly `kWh` & cost statistics, and power limit alerts.
-- **Auto LAN ↔ Cloudflare Switching** — detects local LAN reachability automatically; uses direct WebRTC/WS at home and seamlessly falls back to HTTPS Cloudflare Tunnel + Snapshots away from home.
+- **Snapmaker Cloud (`SM Cloud` via AWS IoT MQTT)** — third connection mode alongside `LAN` and `CF` across all platforms (Android, Android Auto, Desktop, Web, and Wear OS via phone): Snapmaker account login (Global / CN), device discovery and binding, live telemetry, print history, G-code upload/pull, thumbnails, Job Queue, Spoolman, DragonBreath, and Multi-ACE macros; HTTP-only features (live camera stream, 2D toolpath preview, FW tab, log downloads) are automatically hidden and safely guarded in SM Cloud mode.
+- **DragonBreath / Panda Breath** — live monitoring of chamber temperature, PTC heater, humidity, VOC, heater demand, and target temperature/filter control over LAN, CF, and Snapmaker Cloud.
+- **Built-in OrcaSlicer & Multi-ACE Preflight** — *Quick* and *Full* slicer modes, 3D STL/3MF/OBJ & G-code toolpath preview, Klipper profile/toolhead sync, and automatic pre-print filament matching (Multi-ACE preflight).
+- **Auto LAN ↔ Cloudflare Switching** — detects local LAN reachability automatically; uses direct WebRTC/WS at home and seamlessly falls back to HTTPS Cloudflare Tunnel + Snapshots away from home (active `SM Cloud` profiles are never overwritten).
 - **G-code Files & Thumbnails** — browse `gcodes`, `config`, `timelapse`, and `logs`, view model thumbnails, search, sort, batch delete/move, edit config files, and upload & print directly.
 - **Console & Macros** — interactive G-code terminal with command history and quick macro buttons.
 - **Wear OS & Home Widgets** — dedicated watch app, Tile, Glance widget, and Android home screen widgets.
-- **7 Languages (+ Auto) & Config Backup** — `Čeština`, `English`, `Deutsch`, `Polski`, `Español`, `Français`, `中文`; full JSON export/import compatible across Android, Desktop, and Web.
+- **7 Languages (+ Custom Packs), Plugins, Themes & Full Backup** — `Čeština`, `English`, `Deutsch`, `Polski`, `Español`, `Français`, `中文`, custom language packs and plugins, selectable UI themes, and complete JSON export/import across Android, Desktop, and Web (including profiles, connection mode, Snapmaker Cloud session, theme, slicer mode, dashboard cards, filaments, energy, Multi-ACE options, languages, and plugins).
 
 ---
 
@@ -112,9 +116,10 @@ flowchart LR
         WEB["Web / PWA (:web)\nKtor + Vanilla JS"]
     end
 
-    subgraph Network["Connectivity (Auto LAN ↔ CF)"]
+    subgraph Network["Connectivity (LAN / CF / SM Cloud)"]
         LAN["Home LAN\nHTTP / WS / WebRTC"]
         CF["Cloudflare Tunnel\nHTTPS / WSS / Snapshot"]
+        SMC["Snapmaker Cloud\nAWS IoT MQTT RPC"]
     end
 
     subgraph Printer["Printer & Peripherals"]
@@ -123,20 +128,23 @@ flowchart LR
         PWR["Shelly / MQTT\n(Smart Plug + Metering)"]
     end
 
-    APP & DESK & WEB --> LAN & CF
+    APP & DESK & WEB --> LAN & CF & SMC
     WEAR -->|"Bluetooth / DataLayer"| APP
     WEAR -->|"Direct"| LAN & CF
     LAN & CF --> MR & CAM & PWR
+    SMC --> MR
 ```
 
 ### Directory Structure
 
 ```text
 KlipperControl/
-├── app/                     # Android + Android Auto + Phone Wear sync
+├── app/                     # Android + Android Auto + Widgets + Phone Wear sync
 ├── desktop/                 # Compose Desktop (Windows, Linux, macOS)
+├── slicer/                  # Embedded OrcaSlicer engine, 3D preview & Klipper sync
+├── slicer-profiles/         # GitHub Orca profiles & CLI integration
 ├── wear/                    # Wear OS app (Tile, Glance Widget, App)
-├── web/                     # Web / PWA server (Ktor) + Dockerfile + docker-compose.yml
+├── web/                     # Web / PWA server (Ktor) + headless Orca + Dockerfile
 ├── docs/                    # Translated READMEs and screenshots (docs/images/)
 └── .github/workflows/       # GitHub Actions (Web Docker, Desktop, Android & Wear)
 ```
@@ -287,7 +295,7 @@ By default, Android Auto hides apps not installed from the Google Play Store. To
 
 ### Prerequisites
 - **JDK 17+** (Gradle daemon toolchain is configured automatically via [gradle/gradle-daemon-jvm.properties](../gradle/gradle-daemon-jvm.properties) and `foojay-resolver-convention`).
-- For Android (`:app`) and Wear OS (`:wear`): **Android SDK API 37** (`compileSdk = 37`, `minSdk = 26` for phone / `minSdk = 30` for Wear OS).
+- For Android (`:app`) and Wear OS (`:wear`): **Android SDK API 37** (`compileSdk = 37`, `minSdk = 28` for phone / `minSdk = 30` for Wear OS).
 - For Web (`:web`) and Desktop (`:desktop`): JDK only (no Android SDK required).
 
 ### Build & Run Commands
@@ -346,8 +354,8 @@ Three workflows are configured in [.github/workflows](../.github/workflows):
 
 ### Creating a Multi-Platform Release
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
 Pushing a `v*` tag triggers all 3 workflows, publishes the tagged Docker image to `ghcr.io`, and creates a GitHub **Release** containing ready-to-download binaries for **Android, Wear OS, Windows, Linux, and macOS**.
 
