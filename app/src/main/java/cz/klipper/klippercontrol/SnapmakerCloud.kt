@@ -41,6 +41,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -1111,5 +1116,76 @@ class SnapmakerMqttLink(
                 runCatching { clientToClose.close() }
             }, "snapmaker-mqtt-close").apply { isDaemon = true }.start()
         }
+    }
+}
+
+object SnapmakerSnapshotCrypto {
+    fun isPlainImage(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val isJpeg = (bytes[0].toInt() and 0xFF) == 0xFF &&
+            (bytes[1].toInt() and 0xFF) == 0xD8 &&
+            (bytes[2].toInt() and 0xFF) == 0xFF
+        val isPng = (bytes[0].toInt() and 0xFF) == 0x89 &&
+            bytes[1].toInt() == 0x50 &&
+            bytes[2].toInt() == 0x4E &&
+            bytes[3].toInt() == 0x47
+        return isJpeg || isPng
+    }
+
+    fun decodeHexSalt(saltHex: String): ByteArray {
+        var clean = saltHex.trim()
+        if (clean.startsWith("0x", ignoreCase = true)) clean = clean.substring(2)
+        clean = clean.replace(Regex("\\s+"), "").lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return ByteArray(0)
+        if (clean.length % 2 != 0) clean = "0$clean"
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(clean[i * 2], 16)
+            val lo = Character.digit(clean[i * 2 + 1], 16)
+            require(hi >= 0 && lo >= 0) { "Invalid hex character in salt" }
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
+    fun decryptSnapshot(
+        rawBytes: ByteArray,
+        sn: String,
+        pw: String?,
+        saltHex: String?,
+        iterations: Int?
+    ): ByteArray {
+        if (isPlainImage(rawBytes)) return rawBytes
+        val cleanPw = pw.orEmpty()
+        val cleanSalt = saltHex.orEmpty()
+        val iter = iterations ?: 0
+        if (cleanPw.isBlank() || cleanSalt.isBlank() || iter <= 0) {
+            throw SnapmakerCloudException("Snímek z kamery je šifrovaný a chybí dešifrovací parametry.")
+        }
+        if (rawBytes.size <= 16) {
+            throw SnapmakerCloudException("Neplatná velikost šifrovaného snímku (${rawBytes.size} B).")
+        }
+        val passwordChars = (sn + cleanPw).toCharArray()
+        val saltBytes = decodeHexSalt(cleanSalt)
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passwordChars, saltBytes, iter, 48 * 8)
+        val derived = factory.generateSecret(spec).encoded
+        val keyBytes = derived.copyOfRange(0, 32)
+        val ivBytes = derived.copyOfRange(32, 48)
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(keyBytes, "AES"),
+            IvParameterSpec(ivBytes)
+        )
+        val plain = try {
+            cipher.doFinal(rawBytes, 16, rawBytes.size - 16)
+        } catch (e: Exception) {
+            throw SnapmakerCloudException("Dešifrování snímku selhalo (${e.message ?: "bad key"})")
+        }
+        if (!isPlainImage(plain)) {
+            throw SnapmakerCloudException("Dešifrovaný snímek není platný obrázek JPEG/PNG.")
+        }
+        return plain
     }
 }

@@ -221,6 +221,8 @@ class WebSnapmakerCloudTest {
             mqttConfig = MqttConfig(host = "mqtt.local", port = "1884", user = "u", pass = "p"),
             languageCode = "cs",
             snapshotIntervalMs = 800L,
+            mjpegFps = 15,
+            cfCamMode = "snapshot",
             autoSwitchLanCf = false,
             dashboardCards = listOf(
                 DashboardCardConfig(DashboardCardIds.PRINT_STATUS, enabled = true),
@@ -237,6 +239,8 @@ class WebSnapmakerCloudTest {
         assertEquals("sm1", parsed.activeProfileId)
         assertEquals("cs", parsed.languageCode)
         assertEquals(800L, parsed.snapshotIntervalMs)
+        assertEquals(15, parsed.mjpegFps)
+        assertEquals("snapshot", parsed.cfCamMode)
         assertFalse(parsed.autoSwitchLanCf)
         assertTrue(parsed.multiacePreflight)
         assertEquals("on_mismatch", parsed.multiaceSelect)
@@ -291,6 +295,51 @@ class WebSnapmakerCloudTest {
         )
         val themeRoundtrip = WebThemeStore.fromJsonObject(WebThemeStore.toJsonObject(theme))
         assertEquals(theme, themeRoundtrip)
+    }
+
+    @Test
+    fun snapmakerSnapshotCrypto_handlesPlainAndEncryptedSnapshots() {
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+        assertArrayEquals(fakeJpeg, SnapmakerSnapshotCrypto.decryptSnapshot(fakeJpeg, "SN123", null, null, null))
+
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A)
+        assertArrayEquals(fakePng, SnapmakerSnapshotCrypto.decryptSnapshot(fakePng, "SN123", null, null, null))
+
+        // Encrypt using OpenSSL-style Salted__ 16-byte prefix + PBKDF2-HMAC-SHA256(sn + pw, salt, iter, 48 bytes)
+        val sn = "8110026082900254P2V5"
+        val pw = "camSecretPw99"
+        val saltHex = "0x0A1B2C3D4E5F6071"
+        val saltBytes = SnapmakerSnapshotCrypto.decodeHexSalt(saltHex)
+        assertEquals(8, saltBytes.size)
+        // Odd length hex normalization
+        assertArrayEquals(byteArrayOf(0x0A, 0xBC.toByte()), SnapmakerSnapshotCrypto.decodeHexSalt("abc"))
+
+        val iterations = 1000
+        val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val derived = factory.generateSecret(
+            javax.crypto.spec.PBEKeySpec((sn + pw).toCharArray(), saltBytes, iterations, 48 * 8)
+        ).encoded
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(derived.copyOfRange(0, 32), "AES"),
+            javax.crypto.spec.IvParameterSpec(derived.copyOfRange(32, 48))
+        )
+        val header = "Salted__12345678".toByteArray(StandardCharsets.US_ASCII)
+        assertEquals(16, header.size)
+        val encrypted = header + cipher.doFinal(fakeJpeg)
+
+        val decrypted = SnapmakerSnapshotCrypto.decryptSnapshot(encrypted, sn, pw, saltHex, iterations)
+        assertArrayEquals(fakeJpeg, decrypted)
+
+        // Wrong SN/password must fail
+        var failed = false
+        try {
+            SnapmakerSnapshotCrypto.decryptSnapshot(encrypted, "WRONG_SN", pw, saltHex, iterations)
+        } catch (_: SnapmakerCloudException) {
+            failed = true
+        }
+        assertTrue(failed)
     }
 
     private fun extractPkcs8InnerOctetString(pkcs8: ByteArray): ByteArray {

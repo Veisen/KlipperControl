@@ -1,7 +1,7 @@
 # KlipperControl
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.5-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.5)
 
 🌐 **语言：** [Čeština](../README.md) | [English](README.en.md) | [Deutsch](README.de.md) | [Polski](README.pl.md) | [Español](README.es.md) | [Français](README.fr.md) | **中文**
 
@@ -62,15 +62,15 @@
 
 - **可自定义仪表盘（`打印机` 标签页）** — 在*设置*中自由调整卡片顺序或单独开启/关闭任意卡片（摄像头、打印进度、打印头与热床、电源、温度曲线、Live Tuning、传感器、快捷操作、控制台）。在宽屏设备（横屏、平板、Desktop、Web、Android Auto）上会自动平衡分布为双列，并保存在 JSON 备份中。
 - **多打印机管理与机群视图** — 一键切换打印机配置，并在*机群（Fleet）*视图中集中查看所有打印机的实时状态和智能插座状态。
-- **低延迟摄像头** — 支持 **WebRTC**（`camera-streamer`、`go2rtc` / WHEP）、**MJPEG** 视频流、定时 **CF 快照**以及远程打印机屏幕（`/screen/`）。
+- **低延迟摄像头与 V4L2 控制** — 支持 **WebRTC**（`camera-streamer`、`go2rtc` / WHEP）、可调帧率的 **MJPEG** 视频流（`/webcam/stream.mjpg?fps=...`）、**Cloudflare MJPEG 与快照**、加密 **Snapmaker Cloud 快照**（含 Android Auto 和小组件）、远程打印机屏幕（`/screen/`）以及 V4L2 摄像头参数调节（`/webcam/control`）。
 - **Live Tuning 与遥测** — 实时速度（`mm/s` + `req`）、体积流量（`mm³/s`）、`Z` 高度、`Z-Offset` 微调、`速度`（M220）、`流量`（M221）、`最大速度 / 加速度 / Min Cruise Ratio / Accel to Decel / SCV`、`Pressure Advance` 以及 `Firmware Retraction`。
 - **快捷操作与校准** — `Home (G28)`、`Bed Mesh`、`EDDYng Tap`（`PROBE_EDDY_NG_TAP`）、`PID 校准`、`分离打印头`、`关闭电机`、`SAVE_CONFIG`。
 - **Exclude Object（排除打印对象）** — 交互式 2D 热床对象分布图，可在打印中途选择并排除失败的单个模型（针对 Android Auto 做了响应式布局优化）。
 - **智能插座与电量计量** — 支持 **Shelly**（本地 HTTP 与远程 CF URL）和 **MQTT**（如 Tasmota / Zigbee2MQTT），支持热端冷却后自动断电（*Auto-OFF*）、月度 `kWh` 与电费统计以及功率超限提醒。
-- **Snapmaker Cloud（通过 AWS IoT MQTT 的 `SM Cloud` 模式）** — 除 `LAN` 和 `CF` 外的第三种连接模式，覆盖所有平台（Android、Android Auto、Desktop、Web 及经由手机的 Wear OS）：支持 Snapmaker 账号登录（Global / CN）、设备发现与绑定、实时遥测、打印历史、G-code 上传/拉取、缩略图、Job Queue、Spoolman、DragonBreath 以及 Multi-ACE 宏；在 SM Cloud 模式下自动隐藏并安全禁用仅支持本地 HTTP 的功能（实时摄像头流、2D 路径预览、FW 标签页、日志下载等）。
+- **Snapmaker Cloud（通过 AWS IoT MQTT 的 `SM Cloud` 模式）** — 除 `LAN` 和 `CF` 外的第三种连接模式，覆盖所有平台（Android、Android Auto、Desktop、Web 及经由手机的 Wear OS）：支持 Snapmaker 账号登录（Global / CN）、设备发现与绑定、实时遥测、AES-256-CBC 加密摄像头快照、打印历史、G-code 上传/拉取、缩略图、Job Queue、Spoolman、DragonBreath 以及 Multi-ACE 宏；在 SM Cloud 模式下自动隐藏并安全禁用仅支持本地 HTTP 的功能（2D 路径预览、FW 标签页、日志下载等）。
 - **DragonBreath / Panda Breath** — 通过 LAN、CF 和 Snapmaker Cloud 实时监测腔室温度、PTC 加热器、湿度、VOC、加热负载，并调节目标温度与过滤开关。
 - **内置 OrcaSlicer 与 Multi-ACE Preflight** — 提供 *Quick* 与 *Full* 双切片模式、STL/3MF/OBJ 与 G-code 3D 预览、从 Klipper 同步配置文件/打印头参数，以及打印前自动耗材匹配检查。
-- **LAN ↔ Cloudflare 自动切换** — 自动检测局域网可达性；在家时直连 WebRTC/WS，外出时无缝切换为 HTTPS Cloudflare Tunnel + 快照模式（不会覆盖处于 `SM Cloud` 模式的配置文件）。
+- **LAN ↔ Cloudflare 自动切换** — 自动检测局域网可达性；在家时直连 WebRTC/WS，外出时无缝切换为 HTTPS Cloudflare Tunnel 并可选 MJPEG 流或快照模式（不会覆盖处于 `SM Cloud` 模式的配置文件）。
 - **G-code 文件与缩略图** — 浏览 `gcodes`、`config`、`timelapse` 和 `logs`，查看模型缩略图、搜索、排序、批量删除/移动、在线编辑配置文件以及上传后直接打印。
 - **控制台与宏命令** — 带命令历史记录的交互式 G-code 终端和快捷宏按钮。
 - **Wear OS 与桌面小组件** — 专用手表应用、Tile 磁贴、Glance 小组件以及 Android 主屏幕小组件。
@@ -354,8 +354,8 @@ docker run -d --name klippercontrol-web --network host \
 
 ### 发布跨平台新版本
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.3.5
+git push origin v1.3.5
 ```
 推送 `v*` 标签后会自动触发全部 3 个工作流，将带版本标签的 Docker 镜像推送至 `ghcr.io`，并在 GitHub 创建一个包含 **Android、Wear OS、Windows、Linux 和 macOS** 安装包的 **Release**。
 

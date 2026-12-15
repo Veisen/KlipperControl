@@ -58,6 +58,8 @@ object CarSnapshotHelper {
         if (u.isBlank()) return ""
         if (u.contains("action=stream")) {
             u = u.replace("action=stream", "action=snapshot")
+        } else if (u.contains("/stream.mjpg", ignoreCase = true)) {
+            u = u.substringBefore("?").replace("/stream.mjpg", "/snapshot.jpg", ignoreCase = true)
         }
         if (u.startsWith("/")) return "$camOrigin$u"
         if (profile.useRemote && u.startsWith("http", true)) {
@@ -122,7 +124,25 @@ object CarSnapshotHelper {
     ): SnapshotResult = withContext(Dispatchers.IO) {
         val profile = CarPrinterHelper.activeProfile(context)
         if (profile?.isSnapmakerCloud == true) {
-            return@withContext SnapshotResult(null, "Kamera", 0, "Snapmaker Cloud video nepřenáší")
+            val moonraker = PrinterSession.moonraker
+            if (!moonraker.isSnapmakerCloudConnected || !moonraker.state.value.connected) {
+                return@withContext SnapshotResult(null, "Snapmaker Cloud", 1, "Snapmaker Cloud offline / spojuji...")
+            }
+            val bytesRes = moonraker.fetchSnapmakerCloudSnapshotBytes()
+            val bytes = bytesRes.getOrNull()
+                ?: return@withContext SnapshotResult(
+                    null,
+                    "Snapmaker Cloud",
+                    1,
+                    bytesRes.exceptionOrNull()?.message ?: "Snapshot nedostupný"
+                )
+            val bmp = decodeScaled(bytes, maxWidth, maxHeight)
+            return@withContext SnapshotResult(
+                bmp,
+                "Snapmaker Cloud",
+                1,
+                if (bmp == null) "Neplatný obrázek" else null
+            )
         }
         val st = PrinterSession.moonraker.state.value
         val cams = availableCameras(st, profile)
@@ -147,9 +167,14 @@ object CarSnapshotHelper {
         try {
             client.newCall(reqBuilder.build()).execute().use { res ->
                 if (!res.isSuccessful) {
-                    // Fallback na /webcam/snapshot.jpg pokud /webcam/?action=snapshot vratí 404 při remote
-                    if (res.code == 404 && finalUrl.contains("action=snapshot")) {
-                        val altUrl = finalUrl.replace("/webcam/?action=snapshot", "/webcam/snapshot.jpg")
+                    val altUrl = when {
+                        (res.code == 404 || res.code == 502) && finalUrl.contains("/?action=snapshot", ignoreCase = true) ->
+                            finalUrl.replace("/?action=snapshot", "/snapshot.jpg", ignoreCase = true)
+                        (res.code == 404 || res.code == 502) && finalUrl.contains("/snapshot.jpg", ignoreCase = true) ->
+                            finalUrl.replace("/snapshot.jpg", "/?action=snapshot", ignoreCase = true)
+                        else -> ""
+                    }
+                    if (altUrl.isNotBlank()) {
                         val altReq = reqBuilder.url(altUrl).build()
                         client.newCall(altReq).execute().use { altRes ->
                             if (!altRes.isSuccessful) {

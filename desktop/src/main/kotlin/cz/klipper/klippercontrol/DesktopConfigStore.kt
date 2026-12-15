@@ -213,6 +213,8 @@ data class DesktopConfig(
     val mqttConfig: MqttConfig = MqttConfig(),
     val languageCode: String = "auto",
     val snapshotIntervalMs: Long = 600L,
+    val mjpegFps: Int = 0,
+    val cfCamMode: String = "mjpeg",
     val autoSwitchLanCf: Boolean = true,
     val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
     val themeId: String = "dark"
@@ -400,6 +402,8 @@ object DesktopConfigStore {
             })
             put("lang", cfg.languageCode)
             put("snapshot_interval_ms", cfg.snapshotIntervalMs)
+            put("mjpeg_fps", cfg.mjpegFps.coerceIn(0, 60))
+            put("cf_cam_mode", if (cfg.cfCamMode.equals("snapshot", true)) "snapshot" else "mjpeg")
             put("auto_switch_lan_cf", cfg.autoSwitchLanCf)
             put("filaments", filamentsArr)
             put("energy_settings", JSONObject().apply {
@@ -492,6 +496,9 @@ object DesktopConfigStore {
         )
         val langCode = root.optString("lang", "auto").trim().ifBlank { "auto" }.lowercase()
         val snapMs = root.optLong("snapshot_interval_ms", 600L).coerceIn(250L, 10000L)
+        val mjpegFps = (if (root.has("mjpeg_fps")) root.optInt("mjpeg_fps", 0) else root.optInt("mjpegFps", 0)).coerceIn(0, 60)
+        val cfCamMode = root.optString("cf_cam_mode", root.optString("cfCamMode", "mjpeg"))
+            .trim().lowercase().let { if (it == "snapshot") "snapshot" else "mjpeg" }
         val autoLanCf = if (root.has("auto_switch_lan_cf")) root.optBoolean("auto_switch_lan_cf", true) else true
 
         if (applyExternalStores) {
@@ -596,6 +603,8 @@ object DesktopConfigStore {
             mqttConfig = mqtt,
             languageCode = langCode,
             snapshotIntervalMs = snapMs,
+            mjpegFps = mjpegFps,
+            cfCamMode = cfCamMode,
             autoSwitchLanCf = autoLanCf,
             dashboardCards = dashboardCards,
             themeId = themeId

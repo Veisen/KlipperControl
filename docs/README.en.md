@@ -1,7 +1,7 @@
 # KlipperControl
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.5-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.5)
 
 🌐 **Language:** [Čeština](../README.md) | **English** | [Deutsch](README.de.md) | [Polski](README.pl.md) | [Español](README.es.md) | [Français](README.fr.md) | [中文](README.zh.md)
 
@@ -62,15 +62,15 @@ Homing, X/Y/Z jogging, extrude/retract, overview of all fans including automatic
 
 - **Customizable Dashboard (`Printer` tab)** — reorder cards or toggle individual cards on/off in Settings (Camera, Print Progress, Heads & Bed, Power, Temperature Chart, Live Tuning, Sensors, Quick Actions, Console). Automatically balances into 2 columns on wide screens (Landscape, Tablet, Desktop, Web, Android Auto) and persists in JSON backup.
 - **Multi-Printer & Fleet View** — instant profile switching and a *Fleet* overview showing live status and smart plug state of all printers at once.
-- **Low-Latency Camera** — supports **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** streams, periodic **CF Snapshots**, and remote printer display (`/screen/`).
+- **Low-Latency Camera & V4L2 Controls** — supports **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** streams with configurable FPS (`/webcam/stream.mjpg?fps=...`), **Cloudflare MJPEG & Snapshots**, encrypted **Snapmaker Cloud Snapshots** (incl. Android Auto and widgets), remote printer display (`/screen/`), and V4L2 camera settings (`/webcam/control`).
 - **Live Tuning & Telemetry** — live velocity (`mm/s` + `req`), volumetric flow (`mm³/s`), `Z` height, `Z-Offset` babystepping, `Speed` (M220), `Flow` (M221), `Max Velocity / Accel / Min Cruise Ratio / Accel to Decel / SCV`, `Pressure Advance`, and `Firmware Retraction`.
 - **Quick Actions & Calibration** — `Home (G28)`, `Bed Mesh`, `EDDYng Tap` (`PROBE_EDDY_NG_TAP`), `PID Tune`, `Detach Head`, `Motors OFF`, `SAVE_CONFIG`.
 - **Exclude Object** — interactive 2D bed map to inspect and exclude failed objects mid-print (with responsive layout for Android Auto).
 - **Smart Plug & Power Metering** — **Shelly** (local HTTP & remote CF URL) and **MQTT** (e.g., Tasmota / Zigbee2MQTT), automatic shutoff after hotend cooldown (*Auto-OFF*), monthly `kWh` & cost statistics, and power limit alerts.
-- **Snapmaker Cloud (`SM Cloud` via AWS IoT MQTT)** — third connection mode alongside `LAN` and `CF` across all platforms (Android, Android Auto, Desktop, Web, and Wear OS via phone): Snapmaker account login (Global / CN), device discovery and binding, live telemetry, print history, G-code upload/pull, thumbnails, Job Queue, Spoolman, DragonBreath, and Multi-ACE macros; HTTP-only features (live camera stream, 2D toolpath preview, FW tab, log downloads) are automatically hidden and safely guarded in SM Cloud mode.
+- **Snapmaker Cloud (`SM Cloud` via AWS IoT MQTT)** — third connection mode alongside `LAN` and `CF` across all platforms (Android, Android Auto, Desktop, Web, and Wear OS via phone): Snapmaker account login (Global / CN), device discovery and binding, live telemetry, AES-256-CBC encrypted camera snapshots, print history, G-code upload/pull, thumbnails, Job Queue, Spoolman, DragonBreath, and Multi-ACE macros; HTTP-only features (2D toolpath preview, FW tab, log downloads) are automatically hidden and safely guarded in SM Cloud mode.
 - **DragonBreath / Panda Breath** — live monitoring of chamber temperature, PTC heater, humidity, VOC, heater demand, and target temperature/filter control over LAN, CF, and Snapmaker Cloud.
 - **Built-in OrcaSlicer & Multi-ACE Preflight** — *Quick* and *Full* slicer modes, 3D STL/3MF/OBJ & G-code toolpath preview, Klipper profile/toolhead sync, and automatic pre-print filament matching (Multi-ACE preflight).
-- **Auto LAN ↔ Cloudflare Switching** — detects local LAN reachability automatically; uses direct WebRTC/WS at home and seamlessly falls back to HTTPS Cloudflare Tunnel + Snapshots away from home (active `SM Cloud` profiles are never overwritten).
+- **Auto LAN ↔ Cloudflare Switching** — detects local LAN reachability automatically; uses direct WebRTC/WS at home and seamlessly falls back to HTTPS Cloudflare Tunnel with configurable MJPEG or Snapshots away from home (active `SM Cloud` profiles are never overwritten).
 - **G-code Files & Thumbnails** — browse `gcodes`, `config`, `timelapse`, and `logs`, view model thumbnails, search, sort, batch delete/move, edit config files, and upload & print directly.
 - **Console & Macros** — interactive G-code terminal with command history and quick macro buttons.
 - **Wear OS & Home Widgets** — dedicated watch app, Tile, Glance widget, and Android home screen widgets.
@@ -354,8 +354,8 @@ Three workflows are configured in [.github/workflows](../.github/workflows):
 
 ### Creating a Multi-Platform Release
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.3.5
+git push origin v1.3.5
 ```
 Pushing a `v*` tag triggers all 3 workflows, publishes the tagged Docker image to `ghcr.io`, and creates a GitHub **Release** containing ready-to-download binaries for **Android, Wear OS, Windows, Linux, and macOS**.
 

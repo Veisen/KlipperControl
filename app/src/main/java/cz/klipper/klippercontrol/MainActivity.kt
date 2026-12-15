@@ -492,6 +492,15 @@ fun U1ControlApp(
     var snapshotIntervalMs by remember {
         mutableLongStateOf(prefs.getLong("snapshot_interval_ms", 600L))
     }
+    var mjpegFps by remember {
+        mutableIntStateOf(prefs.getInt("mjpeg_fps", 0).coerceIn(0, 60))
+    }
+    var cfCamMode by remember {
+        mutableStateOf(
+            (prefs.getString("cf_cam_mode", "mjpeg") ?: "mjpeg")
+                .let { if (it.equals("snapshot", true)) "snapshot" else "mjpeg" }
+        )
+    }
 
     var autoSwitchLanCf by remember {
         mutableStateOf(prefs.getBoolean("auto_switch_lan_cf", true))
@@ -719,6 +728,22 @@ fun U1ControlApp(
                     powerController = powerController,
                     autoPowerOff = autoPowerOff,
                     snapshotIntervalMs = snapshotIntervalMs,
+                    onSnapshotIntervalChange = { ms ->
+                        snapshotIntervalMs = ms
+                        prefs.edit { putLong("snapshot_interval_ms", ms) }
+                    },
+                    mjpegFps = mjpegFps,
+                    onMjpegFpsChange = { fps ->
+                        val clamped = fps.coerceIn(0, 60)
+                        mjpegFps = clamped
+                        prefs.edit { putInt("mjpeg_fps", clamped) }
+                    },
+                    cfCamMode = cfCamMode,
+                    onCfCamModeChange = { mode ->
+                        val norm = if (mode.equals("snapshot", true)) "snapshot" else "mjpeg"
+                        cfCamMode = norm
+                        prefs.edit { putString("cf_cam_mode", norm) }
+                    },
                     profiles = profiles,
                     activeProfile = activeProfile,
                     isWide = isWide,
@@ -817,6 +842,18 @@ fun U1ControlApp(
                         snapshotIntervalMs = ms
                         prefs.edit { putLong("snapshot_interval_ms", ms) }
                     },
+                    mjpegFps = mjpegFps,
+                    onMjpegFpsChange = { fps ->
+                        val clamped = fps.coerceIn(0, 60)
+                        mjpegFps = clamped
+                        prefs.edit { putInt("mjpeg_fps", clamped) }
+                    },
+                    cfCamMode = cfCamMode,
+                    onCfCamModeChange = { mode ->
+                        val norm = if (mode.equals("snapshot", true)) "snapshot" else "mjpeg"
+                        cfCamMode = norm
+                        prefs.edit { putString("cf_cam_mode", norm) }
+                    },
                     onToggleBackground = { enabled ->
                         runInBackground = enabled
                         prefs.edit { putBoolean("run_in_background", enabled) }
@@ -869,6 +906,10 @@ fun U1ControlApp(
                         }
                         backup.runInBackground?.let { runInBackground = it }
                         backup.snapshotIntervalMs?.let { snapshotIntervalMs = it }
+                        backup.mjpegFps?.let { mjpegFps = it.coerceIn(0, 60) }
+                        backup.cfCamMode?.let {
+                            cfCamMode = if (it.equals("snapshot", true)) "snapshot" else "mjpeg"
+                        }
                         backup.autoSwitchLanCf?.let { autoSwitchLanCf = it }
                         backup.multiacePreflight?.let { multiacePreflight = it }
                         backup.multiaceSelect?.let { multiaceSelect = it }
@@ -885,6 +926,10 @@ fun U1ControlApp(
                             putString("lang", backup.languageCode)
                             backup.runInBackground?.let { putBoolean("run_in_background", it) }
                             backup.snapshotIntervalMs?.let { putLong("snapshot_interval_ms", it) }
+                            backup.mjpegFps?.let { putInt("mjpeg_fps", it.coerceIn(0, 60)) }
+                            backup.cfCamMode?.let {
+                                putString("cf_cam_mode", if (it.equals("snapshot", true)) "snapshot" else "mjpeg")
+                            }
                             backup.autoSwitchLanCf?.let { putBoolean("auto_switch_lan_cf", it) }
                             backup.multiacePreflight?.let { putBoolean("multiace_preflight", it) }
                             backup.multiaceSelect?.let { putString("multiace_select", it) }
@@ -1179,6 +1224,11 @@ fun PrinterTab(
     autoPowerOff: Boolean,
     profiles: List<PrinterProfile>,
     snapshotIntervalMs: Long,
+    onSnapshotIntervalChange: (Long) -> Unit = {},
+    mjpegFps: Int = 0,
+    onMjpegFpsChange: (Int) -> Unit = {},
+    cfCamMode: String = "mjpeg",
+    onCfCamModeChange: (String) -> Unit = {},
     activeProfile: PrinterProfile?,
     isWide: Boolean,
     dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
@@ -1223,6 +1273,8 @@ fun PrinterTab(
     var selectedCamIndex by rememberSaveable(activeProfile?.id) { mutableStateOf<Int?>(null) }
     var selectedCamMode by rememberSaveable(activeProfile?.id, activeProfile?.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
     var autoFallbackMode by remember(activeProfile?.id, selectedCamIndex, activeProfile?.useRemote) { mutableStateOf<AndroidCamMode?>(null) }
+    var camRunning by rememberSaveable(activeProfile?.id) { mutableStateOf(true) }
+    var showCamSettingsDialog by remember { mutableStateOf(false) }
     var webReloadTrigger by remember { mutableIntStateOf(0) }
 
     val defaultCamIndex = remember(effectiveCams) {
@@ -1241,11 +1293,59 @@ fun PrinterTab(
     val useRemote = activeProfile?.useRemote == true
     val activeToken = if (useRemote) activeProfile?.remoteToken.orEmpty() else ""
 
-    val defaultCamMode = remember(detectedCam, useRemote, isCarSurface) {
+    LaunchedEffect(cfCamMode, useRemote) {
+        if (useRemote) {
+            selectedCamMode = null
+            autoFallbackMode = null
+        }
+    }
+
+    val profileCamBase = remember(
+        activeProfile?.id,
+        activeProfile?.useRemote,
+        activeProfile?.host,
+        activeProfile?.port,
+        activeProfile?.remoteUrl
+    ) {
+        if (activeProfile == null) "" else if (activeProfile.useRemote && activeProfile.remoteUrl.isNotBlank()) {
+            activeProfile.effectiveEndpoint().trimEnd('/')
+        } else {
+            val cleanHost = activeProfile.host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
+            val portNum = activeProfile.port.trim().toIntOrNull()
+            if (cleanHost.isBlank()) ""
+            else if (portNum != null && portNum !in 7125..7135 && portNum != 80) "http://$cleanHost:$portNum"
+            else "http://$cleanHost"
+        }
+    }
+
+    val (effectiveMjpegUrl, effectiveAltMjpegUrl) = remember(detectedCam, profileCamBase, mjpegFps) {
+        derivePrimaryAndAltMjpegUrls(detectedCam, profileCamBase, mjpegFps)
+    }
+    val (effectiveSnapshotUrl, effectiveAltSnapshotUrl) = remember(detectedCam, profileCamBase) {
+        derivePrimaryAndAltSnapshotUrls(detectedCam, profileCamBase)
+    }
+    val controlUrl = remember(detectedCam, profileCamBase) {
+        deriveV4l2ControlUrl(detectedCam, profileCamBase)
+    }
+
+    val defaultCamMode = remember(detectedCam, useRemote, isCarSurface, cfCamMode, effectiveMjpegUrl) {
         when {
             detectedCam?.isRemoteScreen == true -> AndroidCamMode.REMOTE_SCREEN
             isCarSurface -> AndroidCamMode.SNAPSHOT
-            useRemote -> AndroidCamMode.SNAPSHOT
+            useRemote -> {
+                val wantsSnapshot = cfCamMode.equals("snapshot", ignoreCase = true)
+                val proto = detectedCam?.detectedProtocol
+                if (!wantsSnapshot &&
+                    effectiveMjpegUrl.isNotBlank() &&
+                    proto != WebcamProtocol.HLS &&
+                    proto != WebcamProtocol.RTSP &&
+                    proto != WebcamProtocol.VIDEO_STREAM
+                ) {
+                    AndroidCamMode.MJPEG
+                } else {
+                    AndroidCamMode.SNAPSHOT
+                }
+            }
             detectedCam?.detectedProtocol == WebcamProtocol.HLS -> AndroidCamMode.HLS
             detectedCam?.detectedProtocol == WebcamProtocol.RTSP -> AndroidCamMode.RTSP
             detectedCam?.detectedProtocol == WebcamProtocol.VIDEO_STREAM -> AndroidCamMode.VIDEO
@@ -1287,19 +1387,26 @@ fun PrinterTab(
     var showKlipperErrorDialog by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(isSnapmakerCloud, activeProfile?.id) {
+        onDispose {
+            if (isSnapmakerCloud) {
+                moonraker.stopSnapmakerCameraMonitor()
+            }
+        }
+    }
     DisposableEffect(activeProfile?.id, effectiveCamUrl, effectiveIsWebRtc, effectiveWebRtcMode, activeCamMode) {
         onDispose {
             webrtcClient?.release()
             webrtcClient = null
         }
     }
-    DisposableEffect(lifecycleOwner, webrtcClient, activeCamMode, effectiveCamUrl, effectiveWebRtcMode, activeToken) {
+    DisposableEffect(lifecycleOwner, webrtcClient, activeCamMode, effectiveCamUrl, effectiveWebRtcMode, activeToken, camRunning) {
         val observer = LifecycleEventObserver { _, event ->
             val client = webrtcClient ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_STOP -> client.stop()
                 Lifecycle.Event.ON_START -> {
-                    if (activeCamMode == AndroidCamMode.WEBRTC && !showFullscreenCam && effectiveCamUrl.isNotBlank()) {
+                    if (camRunning && activeCamMode == AndroidCamMode.WEBRTC && !showFullscreenCam && effectiveCamUrl.isNotBlank()) {
                         client.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
                     }
                 }
@@ -1308,41 +1415,6 @@ fun PrinterTab(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val profileCamBase = remember(
-        activeProfile?.id,
-        activeProfile?.useRemote,
-        activeProfile?.host,
-        activeProfile?.port,
-        activeProfile?.remoteUrl
-    ) {
-        if (activeProfile == null) "" else if (activeProfile.useRemote && activeProfile.remoteUrl.isNotBlank()) {
-            activeProfile.effectiveEndpoint().trimEnd('/')
-        } else {
-            val cleanHost = activeProfile.host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
-            val portNum = activeProfile.port.trim().toIntOrNull()
-            if (cleanHost.isBlank()) ""
-            else if (portNum != null && portNum !in 7125..7135 && portNum != 80) "http://$cleanHost:$portNum"
-            else "http://$cleanHost"
-        }
-    }
-    val effectiveSnapshotUrl = detectedCam?.snapshotUrl?.ifBlank {
-        when {
-            effectiveCamUrl.contains("action=stream") -> effectiveCamUrl.replace("action=stream", "action=snapshot")
-            effectiveCamUrl.contains("/api/webrtc") -> effectiveCamUrl.replace("/api/webrtc", "/api/frame.jpeg")
-            profileCamBase.isNotBlank() -> "$profileCamBase/webcam/?action=snapshot"
-            else -> ""
-        }
-    } ?: if (profileCamBase.isNotBlank()) "$profileCamBase/webcam/?action=snapshot" else ""
-
-    val effectiveMjpegUrl = when {
-        detectedCam?.detectedProtocol == WebcamProtocol.MJPEG || detectedCam?.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG ->
-            effectiveCamUrl.ifBlank { if (profileCamBase.isNotBlank()) "$profileCamBase/webcam/?action=stream" else "" }
-        effectiveCamUrl.contains("/webrtc") -> effectiveCamUrl.substringBefore("/webrtc") + "/?action=stream"
-        effectiveCamUrl.contains("/api/webrtc") -> effectiveCamUrl.replace("/api/webrtc", "/api/stream.mjpeg")
-        profileCamBase.isNotBlank() -> "$profileCamBase/webcam/?action=stream"
-        else -> ""
     }
 
     val effectiveSnapIntervalMs = remember(detectedCam, snapshotIntervalMs, useRemote) {
@@ -1398,13 +1470,21 @@ fun PrinterTab(
     @OptIn(ExperimentalLayoutApi::class)
     val cameraCard = remember(
         isSnapmakerCloud,
-        s.snapmakerNoCamHint,
+        activeProfile?.id,
+        state.connected,
+        state.statusText,
+        camRunning,
+        mjpegFps,
+        cfCamMode,
+        controlUrl,
         effectiveCams,
         safeCamIndex,
         activeCamMode,
         effectiveCamUrl,
         effectiveSnapshotUrl,
+        effectiveAltSnapshotUrl,
         effectiveMjpegUrl,
+        effectiveAltMjpegUrl,
         remoteScreenUrl,
         effectiveIsWebRtc,
         effectiveWebRtcMode,
@@ -1433,11 +1513,32 @@ fun PrinterTab(
                             contentAlignment = Alignment.Center
                         ) {
                             if (isSnapmakerCloud) {
+                                if (camRunning && state.connected && !showFullscreenCam) {
+                                    SnapshotCameraView(
+                                        snapshotUrl = "snapmaker://cloud/${activeProfile?.id.orEmpty()}",
+                                        remoteToken = "",
+                                        intervalMs = snapshotIntervalMs,
+                                        customFetcher = { moonraker.fetchSnapmakerCloudSnapshotBytes() },
+                                        modifier = Modifier.fillMaxSize(),
+                                        onStatus = { cameraStatus = it }
+                                    )
+                                } else {
+                                    Text(
+                                        text = when {
+                                            showFullscreenCam -> "Snapmaker Cloud"
+                                            !state.connected -> state.statusText.ifBlank { s.offline }
+                                            else -> s.cameraInactive
+                                        },
+                                        color = Color.LightGray,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            } else if (!camRunning) {
                                 Text(
-                                    text = s.snapmakerNoCamHint,
+                                    text = s.cameraInactive,
                                     color = Color.LightGray,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(16.dp)
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                             } else {
                             when (activeCamMode) {
@@ -1460,6 +1561,7 @@ fun PrinterTab(
                                 AndroidCamMode.SNAPSHOT -> {
                                     SnapshotCameraView(
                                         snapshotUrl = effectiveSnapshotUrl,
+                                        alternateUrl = effectiveAltSnapshotUrl,
                                         remoteToken = activeToken,
                                         intervalMs = effectiveSnapIntervalMs,
                                         flipHorizontal = camFlipH,
@@ -1533,6 +1635,7 @@ fun PrinterTab(
                                 AndroidCamMode.MJPEG -> {
                                     MjpegStreamView(
                                         url = effectiveMjpegUrl,
+                                        alternateUrl = effectiveAltMjpegUrl,
                                         remoteToken = activeToken,
                                         flipHorizontal = camFlipH,
                                         flipVertical = camFlipV,
@@ -1547,20 +1650,61 @@ fun PrinterTab(
                         }
 
                         if (isSnapmakerCloud) {
-                            Text(
-                                text = "Snapmaker Cloud",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.Gray
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (!camRunning) {
+                                        "Snapmaker Cloud • ${s.cameraInactive}"
+                                    } else if (!state.connected) {
+                                        "Snapmaker Cloud • ${state.statusText}"
+                                    } else {
+                                        "Snapmaker Cloud • $cameraStatus"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (camRunning) {
+                                        OutlinedButton(onClick = {
+                                            camRunning = false
+                                            cameraStatus = s.stop
+                                            moonraker.stopSnapmakerCameraMonitor()
+                                        }) { Text(s.stop) }
+                                    } else {
+                                        Button(onClick = { camRunning = true }) { Text(s.connectCamera) }
+                                    }
+                                    if (!isCarSurface) {
+                                        IconButton(
+                                            onClick = { showCamSettingsDialog = true },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(Icons.Default.Settings, contentDescription = s.camSettingsTitle)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        enabled = state.connected,
+                                        onClick = { showFullscreenCam = true }
+                                    ) { Text("⛶") }
+                                }
+                            }
                         } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val label = when (activeCamMode) {
-                                AndroidCamMode.REMOTE_SCREEN -> "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})"
-                                AndroidCamMode.MJPEG -> "$cameraStatus • ${detectedCam?.name?.ifBlank { "Cam" } ?: "Cam"}"
+                            val label = when {
+                                !camRunning -> s.cameraInactive
+                                activeCamMode == AndroidCamMode.REMOTE_SCREEN -> "${detectedCam?.name ?: "GUI"} (${s.remoteScreen})"
+                                activeCamMode == AndroidCamMode.MJPEG -> {
+                                    val fpsBadge = if (mjpegFps > 0) " (${mjpegFps} fps)" else ""
+                                    "$cameraStatus • ${detectedCam?.name?.ifBlank { "Cam" } ?: "Cam"}$fpsBadge"
+                                }
                                 else -> cameraStatus
                             }
                             Text(
@@ -1571,19 +1715,51 @@ fun PrinterTab(
                                 modifier = Modifier.weight(1f).padding(end = 6.dp)
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (activeCamMode == AndroidCamMode.REMOTE_SCREEN) {
+                                if (activeCamMode == AndroidCamMode.REMOTE_SCREEN && camRunning) {
                                     IconButton(
                                         onClick = { webReloadTrigger++ },
                                         modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = s.refresh)
                                     }
-                                } else if (activeCamMode == AndroidCamMode.WEBRTC) {
-                                    OutlinedButton(onClick = { webrtcClient?.stop(); cameraStatus = s.stop }) {
-                                        Text(s.stop)
+                                }
+                                if (activeCamMode == AndroidCamMode.WEBRTC) {
+                                    if (camRunning) {
+                                        OutlinedButton(onClick = {
+                                            camRunning = false
+                                            webrtcClient?.stop()
+                                            cameraStatus = s.stop
+                                        }) {
+                                            Text(s.stop)
+                                        }
+                                    } else {
+                                        Button(onClick = {
+                                            camRunning = true
+                                            webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
+                                        }) {
+                                            Text(s.connectCamera)
+                                        }
                                     }
-                                    Button(onClick = { webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken) }) {
-                                        Text(s.connectCamera)
+                                } else {
+                                    if (camRunning) {
+                                        OutlinedButton(onClick = {
+                                            camRunning = false
+                                            cameraStatus = s.stop
+                                        }) {
+                                            Text(s.stop)
+                                        }
+                                    } else {
+                                        Button(onClick = { camRunning = true }) {
+                                            Text(s.connectCamera)
+                                        }
+                                    }
+                                }
+                                if (!isCarSurface) {
+                                    IconButton(
+                                        onClick = { showCamSettingsDialog = true },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Settings, contentDescription = s.camSettingsTitle)
                                     }
                                 }
                                 OutlinedButton(onClick = {
@@ -1631,6 +1807,7 @@ fun PrinterTab(
                                         onClick = {
                                             selectedCamMode = m
                                             autoFallbackMode = null
+                                            camRunning = true
                                         },
                                         label = { Text(mLabel, maxLines = 1) }
                                     )
@@ -2605,8 +2782,32 @@ fun PrinterTab(
         )
     }
 
-    if (showFullscreenCam && hasCameraContent && !isSnapmakerCloud) {
-        when (activeCamMode) {
+    if (showCamSettingsDialog) {
+        AndroidCameraSettingsDialog(
+            isSnapmakerCloud = isSnapmakerCloud,
+            isRemoteScreen = detectedCam?.isRemoteScreen == true,
+            controlUrl = controlUrl,
+            remoteToken = activeToken,
+            mjpegFps = mjpegFps,
+            cfCamMode = cfCamMode,
+            snapshotIntervalMs = snapshotIntervalMs,
+            onMjpegFpsChange = onMjpegFpsChange,
+            onCfCamModeChange = onCfCamModeChange,
+            onSnapshotIntervalChange = onSnapshotIntervalChange,
+            onDismiss = { showCamSettingsDialog = false }
+        )
+    }
+
+    if (showFullscreenCam && (isSnapmakerCloud || hasCameraContent)) {
+        if (isSnapmakerCloud) {
+            FullscreenSnapshotDialog(
+                snapshotUrl = "snapmaker://cloud/${activeProfile?.id.orEmpty()}",
+                remoteToken = "",
+                intervalMs = snapshotIntervalMs,
+                customFetcher = { moonraker.fetchSnapmakerCloudSnapshotBytes() },
+                onDismiss = { showFullscreenCam = false }
+            )
+        } else when (activeCamMode) {
             AndroidCamMode.REMOTE_SCREEN -> {
                 FullscreenRemoteScreenDialog(
                     url = remoteScreenUrl,
@@ -2618,6 +2819,7 @@ fun PrinterTab(
             AndroidCamMode.SNAPSHOT -> {
                 FullscreenSnapshotDialog(
                     snapshotUrl = effectiveSnapshotUrl,
+                    alternateUrl = effectiveAltSnapshotUrl,
                     remoteToken = activeToken,
                     intervalMs = effectiveSnapIntervalMs,
                     flipHorizontal = camFlipH,
@@ -2628,8 +2830,10 @@ fun PrinterTab(
             }
             else -> {
                 val fsUrl = if (activeCamMode == AndroidCamMode.MJPEG) effectiveMjpegUrl else effectiveCamUrl
+                val fsAlt = if (activeCamMode == AndroidCamMode.MJPEG) effectiveAltMjpegUrl else ""
                 FullscreenCameraDialog(
                     cameraUrl = fsUrl,
+                    alternateUrl = fsAlt,
                     webrtcMode = effectiveWebRtcMode,
                     camMode = activeCamMode,
                     remoteToken = activeToken,
@@ -2638,7 +2842,7 @@ fun PrinterTab(
                     rotation = camRotation,
                     onDismiss = {
                         showFullscreenCam = false
-                        if (activeCamMode == AndroidCamMode.WEBRTC) {
+                        if (activeCamMode == AndroidCamMode.WEBRTC && camRunning) {
                             webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
                         }
                     }
@@ -2892,6 +3096,10 @@ fun SettingsTab(
     onDashboardCardsChange: (List<DashboardCardConfig>) -> Unit,
     snapshotIntervalMs: Long,
     onSnapshotIntervalChange: (Long) -> Unit,
+    mjpegFps: Int,
+    onMjpegFpsChange: (Int) -> Unit,
+    cfCamMode: String,
+    onCfCamModeChange: (String) -> Unit,
     connected: Boolean,
     statusText: String,
     moonraker: MoonrakerClient,
@@ -2940,7 +3148,9 @@ fun SettingsTab(
                     themeId = themeId,
                     multiacePreflight = multiacePreflight,
                     multiaceSelect = multiaceSelect,
-                    multiaceTolerance = multiaceTolerance
+                    multiaceTolerance = multiaceTolerance,
+                    mjpegFps = mjpegFps,
+                    cfCamMode = cfCamMode
                 )
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
@@ -3734,6 +3944,47 @@ fun SettingsTab(
                     }
                 }
 
+                Text(
+                    s.mjpegFpsLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MjpegFpsPresets.forEach { fps ->
+                        FilterChip(
+                            selected = mjpegFps == fps,
+                            onClick = { onMjpegFpsChange(fps) },
+                            label = { Text(if (fps == 0) s.mjpegFpsAuto else "$fps") }
+                        )
+                    }
+                }
+
+                Text(
+                    s.cfCamModeLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = cfCamMode != "snapshot",
+                        onClick = { onCfCamModeChange("mjpeg") },
+                        label = { Text(s.cfCamModeMjpeg, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = cfCamMode == "snapshot",
+                        onClick = { onCfCamModeChange("snapshot") },
+                        label = { Text(s.cfCamModeSnapshot, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 HorizontalDivider()
 
                 Row(
@@ -4522,19 +4773,21 @@ private fun decodeScaledBitmap(bytes: ByteArray, maxWidth: Int = 960): android.g
 @Composable
 fun SnapshotCameraView(
     snapshotUrl: String,
+    alternateUrl: String = "",
     remoteToken: String = "",
     intervalMs: Long = 600L,
     flipHorizontal: Boolean = false,
     flipVertical: Boolean = false,
     rotation: Int = 0,
+    customFetcher: (suspend () -> Result<ByteArray>)? = null,
     modifier: Modifier = Modifier,
     onStatus: (String) -> Unit
 ) {
     val s = LocalStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var bitmap by remember(snapshotUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var bitmap by remember(snapshotUrl, alternateUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
-    LaunchedEffect(snapshotUrl, remoteToken, intervalMs, lifecycleOwner) {
+    LaunchedEffect(snapshotUrl, alternateUrl, remoteToken, intervalMs, lifecycleOwner, customFetcher) {
         val cleanToken = remoteToken.trim()
         val authValue = if (cleanToken.isNotBlank()) {
             if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
@@ -4545,22 +4798,50 @@ fun SnapshotCameraView(
         } else {
             ""
         }
+        var useAlt = false
 
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 try {
-                    val bmp = withContext(Dispatchers.IO) {
-                        val sep = if (snapshotUrl.contains("?")) "&" else "?"
-                        val reqBuilder = okhttp3.Request.Builder()
-                            .url("$snapshotUrl${sep}_t=${System.currentTimeMillis()}")
-                            .header("Cache-Control", "no-cache")
-                        if (snapshotUrl.startsWith("https://", true) && authValue.isNotBlank()) {
-                            reqBuilder.header("Authorization", authValue)
-                        }
-                        sharedSnapshotOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                            if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
-                            val bytes = resp.body?.bytes() ?: throw Exception(s.emptyResponse)
+                    val bmp = if (customFetcher != null) {
+                        val bytes = customFetcher().getOrThrow()
+                        withContext(Dispatchers.IO) {
                             decodeScaledBitmap(bytes) ?: throw Exception(s.invalidJpeg)
+                        }
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            val activeUrl = if (useAlt && alternateUrl.isNotBlank()) alternateUrl else snapshotUrl
+                            val sep = if (activeUrl.contains("?")) "&" else "?"
+                            val reqBuilder = okhttp3.Request.Builder()
+                                .url("$activeUrl${sep}_t=${System.currentTimeMillis()}")
+                                .header("Cache-Control", "no-cache")
+                            if (activeUrl.startsWith("https://", true) && authValue.isNotBlank()) {
+                                reqBuilder.header("Authorization", authValue)
+                            }
+                            sharedSnapshotOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                if (!resp.isSuccessful) {
+                                    if ((resp.code == 404 || resp.code == 502) && !useAlt && alternateUrl.isNotBlank()) {
+                                        useAlt = true
+                                        val altSep = if (alternateUrl.contains("?")) "&" else "?"
+                                        val altReqBuilder = okhttp3.Request.Builder()
+                                            .url("$alternateUrl${altSep}_t=${System.currentTimeMillis()}")
+                                            .header("Cache-Control", "no-cache")
+                                        if (alternateUrl.startsWith("https://", true) && authValue.isNotBlank()) {
+                                            altReqBuilder.header("Authorization", authValue)
+                                        }
+                                        sharedSnapshotOkHttpClient.newCall(altReqBuilder.build()).execute().use { altResp ->
+                                            if (!altResp.isSuccessful) throw Exception("HTTP ${altResp.code}")
+                                            val altBytes = altResp.body.bytes()
+                                            decodeScaledBitmap(altBytes) ?: throw Exception(s.invalidJpeg)
+                                        }
+                                    } else {
+                                        throw Exception("HTTP ${resp.code}")
+                                    }
+                                } else {
+                                    val bytes = resp.body.bytes()
+                                    decodeScaledBitmap(bytes) ?: throw Exception(s.invalidJpeg)
+                                }
+                            }
                         }
                     }
                     bitmap = bmp
@@ -4600,11 +4881,13 @@ fun SnapshotCameraView(
 @Composable
 fun FullscreenSnapshotDialog(
     snapshotUrl: String,
+    alternateUrl: String = "",
     remoteToken: String,
     intervalMs: Long,
     flipHorizontal: Boolean = false,
     flipVertical: Boolean = false,
     rotation: Int = 0,
+    customFetcher: (suspend () -> Result<ByteArray>)? = null,
     onDismiss: () -> Unit
 ) {
     var statusText by remember { mutableStateOf("") }
@@ -4642,11 +4925,13 @@ fun FullscreenSnapshotDialog(
         ) {
             SnapshotCameraView(
                 snapshotUrl = snapshotUrl,
+                alternateUrl = alternateUrl,
                 remoteToken = remoteToken,
                 intervalMs = intervalMs,
                 flipHorizontal = flipHorizontal,
                 flipVertical = flipVertical,
                 rotation = rotation,
+                customFetcher = customFetcher,
                 modifier = Modifier.fillMaxSize(),
                 onStatus = { statusText = it }
             )

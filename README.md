@@ -1,7 +1,7 @@
 # KlipperControl
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.5-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.5)
 
 🌐 **Jazyk / Language:** **Čeština** | [English](docs/README.en.md) | [Deutsch](docs/README.de.md) | [Polski](docs/README.pl.md) | [Español](docs/README.es.md) | [Français](docs/README.fr.md) | [中文](docs/README.zh.md)
 
@@ -62,15 +62,15 @@ Homing, krokování os X/Y/Z, extruze/retrakce, přehled všech ventilátorů v�
 
 - **Přizpůsobitelný Dashboard (`Tiskárna`)** — v *Nastavení* si můžete změnit pořadí karet nebo libovolné karty vypnout (Kamera, Průběh tisku, Hlavy & Podložka, Napájení, Graf teplot, Live Tuning, Senzory, Rychlé akce, Konzole). Rozložení se automaticky vyvažuje do 2 sloupců na širokých displejích (Landscape, Tablet, Desktop, Web, Android Auto) a ukládá se do JSON zálohy.
 - **Více tiskáren & Flotila** — rychlé přepínání profilů tiskáren a přehledné okno *Flotila* se stavem všech tiskáren i jejich zásuvek na jednom místě.
-- **Kamera s nízkou latencí** — podpora **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** streamu, periodických **CF snapshotů** i vzdálené obrazovky tiskárny (`/screen/`).
+- **Kamera s nízkou latencí & V4L2 ovládání** — podpora **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** streamu s nastavitelným FPS (`/webcam/stream.mjpg?fps=...`), **Cloudflare MJPEG i snapshotů**, šifrovaných **Snapmaker Cloud snapshotů** (vč. Android Auto a widgetů), vzdálené obrazovky (`/screen/`) a nastavení V4L2 parametrů kamery (`/webcam/control`).
 - **Live Tuning & Telemetrie** — aktuální rychlost (`mm/s` + `req`), objemový průtok (`mm³/s`), výška `Z`, `Z-Offset` babystepping, `Speed` (M220), `Flow` (M221), `Max Velocity / Accel / Min Cruise Ratio / Accel to Decel / SCV`, `Pressure Advance` a `Firmware Retraction`.
 - **Rychlé akce a kalibrace** — `Home (G28)`, `Bed Mesh`, `EDDYng Tap` (`PROBE_EDDY_NG_TAP`), `PID ladění`, `Odložit hlavu`, `Motory OFF`, `SAVE_CONFIG`.
 - **Exclude Object (Vyřazení objektů)** — interaktivní 2D mapa tiskové podložky s výběrem nepovedeného objektu a vyřazením za běhu tisku (responzivní rozložení i na Android Auto).
 - **Chytrá zásuvka & Měření spotřeby** — integrace **Shelly** (lokální HTTP i vzdálená CF URL) a **MQTT** (např. Tasmota / Zigbee2MQTT), automatické vypnutí po vychladnutí hotendu (*Auto-OFF*), měsíční statistiky v `kWh` a ceně + upozornění na překročení příkonu.
-- **Snapmaker Cloud (`SM Cloud` přes AWS IoT MQTT)** — třetí režim připojení vedle `LAN` a `CF` na všech platformách (Android, Android Auto, Desktop, Web, Wear OS přes telefon): přihlášení k účtu Snapmaker (Global / CN), vyhledání a spárování tiskárny, živá telemetrie, historie tisku, nahrávání/stahování G-code, miniatury, Job Queue, Spoolman, DragonBreath i Multi-ACE makra; funkce vyžadující přímé HTTP (živá kamera, 2D náhled drah, FW záložka, stahování logů) jsou v SM Cloud režimu automaticky skryty a bezpečně chráněny.
+- **Snapmaker Cloud (`SM Cloud` přes AWS IoT MQTT)** — třetí režim připojení vedle `LAN` a `CF` na všech platformách (Android, Android Auto, Desktop, Web, Wear OS přes telefon): přihlášení k účtu Snapmaker (Global / CN), vyhledání a spárování tiskárny, živá telemetrie, živé AES-256-CBC šifrované snapshoty kamery, historie tisku, nahrávání/stahování G-code, miniatury, Job Queue, Spoolman, DragonBreath i Multi-ACE makra; funkce vyžadující přímé HTTP (2D náhled drah, FW záložka, stahování logů) jsou v SM Cloud režimu automaticky skryty a bezpečně chráněny.
 - **DragonBreath / Panda Breath** — živé sledování teploty komory, PTC topení, vlhkosti, VOC, výkonu topení a ovládání cílové teploty i filtru přes LAN, CF i Snapmaker Cloud.
 - **Vestavěný OrcaSlicer & Multi-ACE Preflight** — režimy *Quick* a *Full* sliceru, 3D náhled STL/3MF/OBJ a G-code drah, synchronizace profilů a nástrojů z Klipperu a automatická kontrola shody filamentů před tiskem (Multi-ACE preflight).
-- **Auto přepínání LAN ↔ Cloudflare** — automatická detekce dostupnosti domácí LAN; doma jede napřímo s WebRTC, mimo domov se přepne na HTTPS Cloudflare URL a snapshoty (aktivní `SM Cloud` režim není automatikou přepisován).
+- **Auto přepínání LAN ↔ Cloudflare** — automatická detekce dostupnosti domácí LAN; doma jede napřímo s WebRTC, mimo domov se přepne na HTTPS Cloudflare URL s volitelným MJPEG streamem nebo snapshoty (aktivní `SM Cloud` režim není automatikou přepisován).
 - **G-code soubory & náhledy** — procházení `gcodes`, `config`, `timelapse` a `logs`, miniatury modelů, vyhledávání, řazení, hromadné mazání/přesun, editor konfigurací a nahrávání s okamžitým spuštěním tisku.
 - **Konzole & Makra** — interaktivní G-code terminál s historií příkazů a rychlými tlačítky maker.
 - **Wear OS & Widgety** — samostatná aplikace pro hodinky, dlaždice (Tile), Glance widget i widgety na plochu Androidu.
@@ -354,8 +354,8 @@ V adresáři [.github/workflows](.github/workflows) jsou připravené 3 workflow
 
 ### Vydání nové verze (GitHub Release pro všechny platformy najednou)
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.3.5
+git push origin v1.3.5
 ```
 Pushnutí tagu `v*` automaticky spustí všechna 3 workflow, nahraje otagovaný Docker image na `ghcr.io` a vytvoří na GitHubu **Release** se soubory pro **Android, Wear OS, Windows, Linux i macOS** ke stažení.
 

@@ -1,7 +1,7 @@
 # KlipperControl
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.5-emerald.svg)](https://github.com/Veisen/KlipperControl/releases/tag/v1.3.5)
 
 🌐 **Język:** [Čeština](../README.md) | [English](README.en.md) | [Deutsch](README.de.md) | **Polski** | [Español](README.es.md) | [Français](README.fr.md) | [中文](README.zh.md)
 
@@ -62,15 +62,15 @@ Bazowanie (homing), ruch osi X/Y/Z, ekstruzja/retrakcja, podgląd wszystkich wen
 
 - **Konfigurowalny Dashboard (`Drukarka`)** — w *Ustawieniach* możesz zmieniać kolejność kart i ukrywać niepotrzebne (Kamera, Postęp druku, Głowice i stół, Zasilanie, Wykres temperatur, Live Tuning, Czujniki, Szybkie akcje, Konsola). Układ automatycznie równoważy 2 kolumny na szerokich ekranach (Landscape, Tablet, Desktop, Web, Android Auto) i zapisuje się w kopii JSON.
 - **Wiele drukarek i Flota** — szybkie przełączanie profili i okno *Flota* ze stanem wszystkich drukarek oraz gniazdek w jednym miejscu.
-- **Kamera o niskim opóźnieniu** — obsługa **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG**, okresowych **snapshotów CF** oraz zdalnego ekranu drukarki (`/screen/`).
+- **Kamera o niskim opóźnieniu i sterowanie V4L2** — obsługa **WebRTC** (`camera-streamer`, `go2rtc` / WHEP), **MJPEG** z regulowanym FPS (`/webcam/stream.mjpg?fps=...`), **Cloudflare MJPEG i snapshoty**, szyfrowane **snapshoty Snapmaker Cloud** (w tym Android Auto i widżety), zdalny ekran (`/screen/`) oraz ustawienia V4L2 kamery (`/webcam/control`).
 - **Live Tuning i telemetria** — aktualna prędkość (`mm/s` + `req`), przepływ objętościowy (`mm³/s`), wysokość `Z`, `Z-Offset` babystepping, `Speed` (M220), `Flow` (M221), `Max Velocity / Accel / Min Cruise Ratio / Accel to Decel / SCV`, `Pressure Advance` i `Firmware Retraction`.
 - **Szybkie akcje i kalibracja** — `Home (G28)`, `Bed Mesh`, `EDDYng Tap` (`PROBE_EDDY_NG_TAP`), `Strojenie PID`, `Odłóż głowicę`, `Wyłącz silniki`, `SAVE_CONFIG`.
 - **Exclude Object (Wykluczanie obiektów)** — interaktywna mapa 2D stołu pozwalająca pominąć uszkodzony obiekt w trakcie druku (responsywna również w Android Auto).
 - **Inteligentne gniazdko i pomiar energii** — integracja **Shelly** (lokalne HTTP i zdalne CF URL) oraz **MQTT** (np. Tasmota / Zigbee2MQTT), *Auto-OFF* po ostygnięciu, statystyki `kWh` i kosztów oraz alerty przekroczenia mocy.
-- **Snapmaker Cloud (`SM Cloud` przez AWS IoT MQTT)** — trzeci tryb połączenia obok `LAN` i `CF` na wszystkich platformach (Android, Android Auto, Desktop, Web, Wear OS przez telefon): logowanie do konta Snapmaker (Global / CN), wykrywanie i parowanie drukarki, telemetria na żywo, historia druku, wysyłanie/pobieranie G-code, miniatury, Job Queue, Spoolman, DragonBreath i makra Multi-ACE; funkcje czysto HTTP (kamera na żywo, podgląd 2D ścieżek, zakładka FW, pobieranie logów) są automatycznie ukrywane i bezpiecznie blokowane.
+- **Snapmaker Cloud (`SM Cloud` przez AWS IoT MQTT)** — trzeci tryb połączenia obok `LAN` i `CF` na wszystkich platformach (Android, Android Auto, Desktop, Web, Wear OS przez telefon): logowanie do konta Snapmaker (Global / CN), wykrywanie i parowanie drukarki, telemetria na żywo, szyfrowane AES-256-CBC snapshoty kamery, historia druku, wysyłanie/pobieranie G-code, miniatury, Job Queue, Spoolman, DragonBreath i makra Multi-ACE; funkcje czysto HTTP (podgląd 2D ścieżek, zakładka FW, pobieranie logów) są automatycznie ukrywane i bezpiecznie blokowane.
 - **DragonBreath / Panda Breath** — podgląd na żywo temperatury komory, grzałki PTC, wilgotności, VOC, mocy grzania oraz sterowanie temperaturą docelową i filtrem przez LAN, CF i Snapmaker Cloud.
 - **Wbudowany OrcaSlicer i Multi-ACE Preflight** — tryby *Quick* i *Full*, podgląd 3D STL/3MF/OBJ i ścieżek G-code, synchronizacja profili/głowic z Klippera oraz automatyczna kontrola dopasowania filamentów przed drukiem.
-- **Automatyczne przełączanie LAN ↔ Cloudflare** — co 15 s sprawdza dostępność lokalnej sieci; w domu łączy się bezpośrednio z WebRTC, poza domem przełącza się na HTTPS Cloudflare i snapshoty (aktywny tryb `SM Cloud` nie jest nadpisywany).
+- **Automatyczne przełączanie LAN ↔ Cloudflare** — co 15 s sprawdza dostępność lokalnej sieci; w domu łączy się bezpośrednio z WebRTC, poza domem przełącza się na HTTPS Cloudflare z wyborem MJPEG lub snapshotów (aktywny tryb `SM Cloud` nie jest nadpisywany).
 - **Pliki G-code i miniatury** — przeglądanie `gcodes`, `config`, `timelapse` i `logs`, podgląd miniatur, wyszukiwanie, sortowanie, akcje masowe, edycja plików konfiguracyjnych oraz wgrywanie z natychmiastowym startem druku.
 - **Konsola i Makra** — terminal G-code z historią poleceń i szybkimi przyciskami makr.
 - **Wear OS i Widżety** — dedykowana aplikacja na zegarek, Tile, Glance widget i widżety ekranu Androida.
@@ -343,8 +343,8 @@ W katalogu [.github/workflows](../.github/workflows) znajdują się 3 pliki work
 
 ### Publikacja nowej wersji na wszystkie platformy naraz
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.3.5
+git push origin v1.3.5
 ```
 Wysłanie tagu `v*` uruchamia wszystkie 3 workflow, publikuje obraz Docker na `ghcr.io` i tworzy GitHub **Release** z paczkami dla **Android, Wear OS, Windows, Linux i macOS**.
 

@@ -112,6 +112,8 @@ data class AppBackupData(
     val languageCode: String = language.code,
     val runInBackground: Boolean? = null,
     val snapshotIntervalMs: Long? = null,
+    val mjpegFps: Int? = null,
+    val cfCamMode: String? = null,
     val autoSwitchLanCf: Boolean? = null,
     val aaCoolwalkMediaWidget: Boolean? = null,
     val filaments: List<BackupFilamentSlot> = emptyList(),
@@ -202,7 +204,12 @@ object SettingsBackup {
         multiaceSelect: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
             .getString("multiace_select", "auto") ?: "auto",
         multiaceTolerance: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
-            .getString("multiace_tolerance", "exact") ?: "exact"
+            .getString("multiace_tolerance", "exact") ?: "exact",
+        mjpegFps: Int = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getInt("mjpeg_fps", 0).coerceIn(0, 60),
+        cfCamMode: String = (context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("cf_cam_mode", "mjpeg") ?: "mjpeg")
+            .let { if (it.equals("snapshot", true)) "snapshot" else "mjpeg" }
     ): String {
         val profilesArr = JSONArray()
         profiles.forEach { p ->
@@ -287,6 +294,8 @@ object SettingsBackup {
             put("lang", languageCode)
             put("run_in_background", runInBackground)
             put("snapshot_interval_ms", snapshotIntervalMs)
+            put("mjpeg_fps", mjpegFps.coerceIn(0, 60))
+            put("cf_cam_mode", if (cfCamMode.equals("snapshot", true)) "snapshot" else "mjpeg")
             put("auto_switch_lan_cf", autoSwitchLanCf)
             put("aa_coolwalk_media_widget", cz.klipper.klippercontrol.auto.CarMediaBridge.isEnabled(context))
             put("filaments", filamentsArr)
@@ -366,6 +375,18 @@ object SettingsBackup {
                 root.optLong("snapshot_interval_ms", 600L).coerceIn(250L, 10000L)
             } else {
                 null
+            }
+            val mjpegFps = when {
+                root.has("mjpeg_fps") -> root.optInt("mjpeg_fps", 0).coerceIn(0, 60)
+                root.has("mjpegFps") -> root.optInt("mjpegFps", 0).coerceIn(0, 60)
+                else -> null
+            }
+            val cfCamMode = when {
+                root.has("cf_cam_mode") || root.has("cfCamMode") -> {
+                    val raw = root.optString("cf_cam_mode", root.optString("cfCamMode", "mjpeg")).trim().lowercase()
+                    if (raw == "snapshot") "snapshot" else "mjpeg"
+                }
+                else -> null
             }
             val autoLanCf = if (root.has("auto_switch_lan_cf")) {
                 root.optBoolean("auto_switch_lan_cf", true)
@@ -520,6 +541,8 @@ object SettingsBackup {
                     languageCode = langCode,
                     runInBackground = bg,
                     snapshotIntervalMs = snapMs,
+                    mjpegFps = mjpegFps,
+                    cfCamMode = cfCamMode,
                     autoSwitchLanCf = autoLanCf,
                     aaCoolwalkMediaWidget = aaCoolwalk,
                     filaments = filaments,

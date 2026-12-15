@@ -290,6 +290,36 @@ fun DesktopSettingsTab(
                     }
                 }
 
+                Text(s.mjpegFpsLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DesktopMjpegFpsPresets.forEach { fps ->
+                        FilterChip(
+                            selected = config.mjpegFps == fps,
+                            onClick = { onUpdateConfig(config.copy(mjpegFps = fps)) },
+                            label = { Text(if (fps == 0) s.mjpegFpsAuto else "$fps") }
+                        )
+                    }
+                }
+
+                Text(s.cfCamModeLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = config.cfCamMode != "snapshot",
+                        onClick = { onUpdateConfig(config.copy(cfCamMode = "mjpeg")) },
+                        label = { Text(s.cfCamModeMjpeg, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = config.cfCamMode == "snapshot",
+                        onClick = { onUpdateConfig(config.copy(cfCamMode = "snapshot")) },
+                        label = { Text(s.cfCamModeSnapshot, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 HorizontalDivider()
 
                 // Energie

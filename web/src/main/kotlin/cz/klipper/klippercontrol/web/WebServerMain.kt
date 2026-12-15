@@ -363,6 +363,8 @@ class KlipperWebBackend {
                 put("activeProfileId", cfg.activeProfileId)
                 put("language", cfg.languageCode)
                 put("snapshotIntervalMs", cfg.snapshotIntervalMs)
+                put("mjpegFps", cfg.mjpegFps.coerceIn(0, 60))
+                put("cfCamMode", if (cfg.cfCamMode.equals("snapshot", true)) "snapshot" else "mjpeg")
                 put("autoSwitchLanCf", cfg.autoSwitchLanCf)
                 put("multiacePreflight", cfg.multiacePreflight)
                 put("multiaceSelect", cfg.multiaceSelect)
@@ -384,7 +386,7 @@ class KlipperWebBackend {
             put("plugins", WebPluginStore.toJsonArray())
             put("snapmakerCloud", snapmakerCloud.statusJson())
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
-            put("printer", moonraker.state.value.toJsonObject())
+            put("printer", effectivePrinterJson(active))
             put("power", powerController.state.value.toJsonObject())
             put("autoPowerOff", autoPowerOffFlow.value)
             put("filaments", WebFilamentStore.toJsonArray())
@@ -397,13 +399,46 @@ class KlipperWebBackend {
         }
     }
 
+    private fun effectivePrinterJson(active: PrinterProfile?): JSONObject {
+        val obj = moonraker.state.value.toJsonObject()
+        if (active?.isSnapmakerCloud == true) {
+            val arr = obj.optJSONArray("webcams")
+            val hasUsable = arr != null && (0 until arr.length()).any { i ->
+                val w = arr.optJSONObject(i)
+                val isRs = w?.optBoolean("isRemoteScreen", false) == true
+                val u = w?.optString("streamUrl", "")?.trim().orEmpty()
+                !isRs && (u.startsWith("http://", true) || u.startsWith("https://", true) || u.startsWith("rtsp://", true) || u.startsWith("rtsps://", true))
+            }
+            if (!hasUsable && active.fallbackCamUrl.isBlank()) {
+                val outArr = JSONArray()
+                outArr.put(JSONObject().apply {
+                    put("name", "Snapmaker Cloud")
+                    put("streamUrl", "http://snapmaker-cloud/snapshot")
+                    put("service", "snapmaker-cloud")
+                    put("snapshotUrl", "http://snapmaker-cloud/snapshot")
+                    put("flipHorizontal", false)
+                    put("flipVertical", false)
+                    put("rotation", 0)
+                    put("targetFps", 1)
+                    put("isRemoteScreen", false)
+                    put("detectedProtocol", "SNAPSHOT")
+                    put("isWebRtc", false)
+                    put("webrtcMode", "CAMERA_STREAMER")
+                })
+                obj.put("webcams", outArr)
+            }
+        }
+        return obj
+    }
+
     fun buildLivePayloadJson(): JSONObject = JSONObject().apply {
+        val active = activeProfile()
         put("type", "state")
-        put("activeProfileId", activeProfile()?.id.orEmpty())
-        put("connectionMode", activeProfile()?.connectionMode?.wire ?: PrinterConnectionMode.LAN.wire)
-        put("useRemote", activeProfile()?.connectionMode == PrinterConnectionMode.CF)
+        put("activeProfileId", active?.id.orEmpty())
+        put("connectionMode", active?.connectionMode?.wire ?: PrinterConnectionMode.LAN.wire)
+        put("useRemote", active?.connectionMode == PrinterConnectionMode.CF)
         put("autoPowerOff", autoPowerOffFlow.value)
-        put("printer", moonraker.state.value.toJsonObject())
+        put("printer", effectivePrinterJson(active))
         put("power", powerController.state.value.toJsonObject())
     }
 
@@ -516,30 +551,164 @@ class KlipperWebBackend {
         return listOf(WebcamInfo("Camera", fallback, svc, ""))
     }
 
-    fun resolveCamSnapshotUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+    fun withMjpegFps(url: String, fps: Int): String {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return ""
+        val pathOnly = cleanUrl.substringBefore("?").lowercase()
+        if (!pathOnly.contains(".mjpg") && !pathOnly.contains(".mjpeg")) return cleanUrl
+        val base = cleanUrl.substringBefore("?")
+        val query = cleanUrl.substringAfter("?", "")
+        val params = if (query.isBlank()) {
+            mutableListOf()
+        } else {
+            query.split("&")
+                .filter { it.isNotBlank() && !it.startsWith("fps=", ignoreCase = true) }
+                .toMutableList()
+        }
+        val clamped = fps.coerceIn(0, 60)
+        if (clamped > 0) params.add("fps=$clamped")
+        return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
+    }
+
+    fun resolveCamSnapshotUrls(cam: WebcamInfo, profile: PrinterProfile?): Pair<String, String> {
         val base = resolveCamBase(profile)
+        val rawStream = cam.streamUrl.trim()
         val raw = cam.snapshotUrl.ifBlank {
             when {
-                cam.streamUrl.contains("action=stream") -> cam.streamUrl.replace("action=stream", "action=snapshot")
-                cam.streamUrl.contains("/api/webrtc") -> cam.streamUrl.replace("/api/webrtc", "/api/frame.jpeg")
-                base.isNotBlank() && cam.detectedProtocol != WebcamProtocol.RTSP -> "$base/webcam/?action=snapshot"
+                rawStream.contains("action=stream", true) -> rawStream.replace("action=stream", "action=snapshot", true)
+                rawStream.contains("/stream.mjpg", true) ->
+                    rawStream.substringBefore("?").replace("/stream.mjpg", "/snapshot.jpg", true)
+                rawStream.contains("/webrtc", true) && !rawStream.contains("/api/webrtc", true) ->
+                    rawStream.substringBefore("/webrtc").trimEnd('/') + "/snapshot.jpg"
+                rawStream.contains("/api/webrtc", true) -> rawStream.replace("/api/webrtc", "/api/frame.jpeg", true)
+                base.isNotBlank() && cam.detectedProtocol != WebcamProtocol.RTSP -> "$base/webcam/snapshot.jpg"
                 else -> ""
             }
         }
-        return rewriteLanUrlIfRemote(raw, profile)
+        val primary = rewriteLanUrlIfRemote(raw, profile)
+        if (primary.isBlank()) return "" to ""
+        val alt = when {
+            primary.contains("/?action=snapshot", true) -> primary.replace("/?action=snapshot", "/snapshot.jpg", true)
+            primary.contains("?action=snapshot", true) -> primary.replace("?action=snapshot", "/snapshot.jpg", true)
+            primary.contains("/snapshot.jpg", true) -> primary.replace("/snapshot.jpg", "/?action=snapshot", true)
+            else -> ""
+        }.let { if (it == primary) "" else it }
+        return primary to alt
     }
 
-    fun resolveCamMjpegUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
+    fun resolveCamMjpegUrls(cam: WebcamInfo, profile: PrinterProfile?, fps: Int = config.mjpegFps): Pair<String, String> {
         val base = resolveCamBase(profile)
-        val raw = when {
-            cam.detectedProtocol == WebcamProtocol.MJPEG || cam.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG ->
-                cam.streamUrl.ifBlank { if (base.isNotBlank()) "$base/webcam/?action=stream" else "" }
-            cam.streamUrl.contains("/webrtc") -> cam.streamUrl.substringBefore("/webrtc") + "/?action=stream"
-            cam.streamUrl.contains("/api/webrtc") -> cam.streamUrl.replace("/api/webrtc", "/api/stream.mjpeg")
-            base.isNotBlank() -> "$base/webcam/?action=stream"
-            else -> cam.streamUrl
+        val rawStream = cam.streamUrl.trim()
+        val rawSnap = cam.snapshotUrl.trim()
+        val (primaryRaw, altRaw) = when {
+            cam.detectedProtocol == WebcamProtocol.MJPEG || cam.detectedProtocol == WebcamProtocol.ADAPTIVE_MJPEG -> {
+                val p = rawStream.ifBlank { if (base.isNotBlank()) "$base/webcam/stream.mjpg" else "" }
+                val a = when {
+                    p.contains("/stream.mjpg", true) -> p.replace("/stream.mjpg", "/?action=stream", true)
+                    p.contains("/?action=stream", true) -> p.replace("/?action=stream", "/stream.mjpg", true)
+                    p.contains("?action=stream", true) -> p.replace("?action=stream", "/stream.mjpg", true)
+                    else -> ""
+                }
+                p to a
+            }
+            rawStream.contains("/webrtc", true) && !rawStream.contains("/api/webrtc", true) -> {
+                val prefix = rawStream.substringBefore("/webrtc").trimEnd('/')
+                if (rawSnap.contains("action=snapshot", true)) {
+                    "$prefix/?action=stream" to "$prefix/stream.mjpg"
+                } else {
+                    "$prefix/stream.mjpg" to "$prefix/?action=stream"
+                }
+            }
+            rawStream.contains("/api/webrtc", true) -> {
+                rawStream.replace("/api/webrtc", "/api/stream.mjpeg", true) to ""
+            }
+            base.isNotBlank() -> "$base/webcam/stream.mjpg" to "$base/webcam/?action=stream"
+            else -> rawStream to ""
         }
-        return rewriteLanUrlIfRemote(raw, profile)
+        val pOut = withMjpegFps(rewriteLanUrlIfRemote(primaryRaw, profile), fps)
+        val aOut = withMjpegFps(rewriteLanUrlIfRemote(altRaw, profile), fps).let { if (it == pOut) "" else it }
+        return pOut to aOut
+    }
+
+    fun resolveCamControlUrl(cam: WebcamInfo?, profile: PrinterProfile?): String {
+        if (profile?.isSnapmakerCloud == true || cam?.isRemoteScreen == true) return ""
+        val candidates = listOf(cam?.streamUrl.orEmpty(), cam?.snapshotUrl.orEmpty())
+        for (raw in candidates) {
+            val u = rewriteLanUrlIfRemote(raw.trim(), profile)
+            if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) continue
+            val low = u.lowercase()
+            if (low.contains("/api/webrtc") || low.contains("/api/frame.jpeg") || low.contains("/api/stream.") ||
+                low.contains("/janus") || low.contains("/screen") || low.endsWith("/gui") || low.contains("/multiace")
+            ) continue
+            val uri = runCatching { URI(u) }.getOrNull() ?: continue
+            val scheme = uri.scheme ?: continue
+            val auth = uri.rawAuthority ?: continue
+            var path = uri.rawPath.orEmpty().trimEnd('/')
+            val suffixes = listOf("/stream.mjpg", "/stream.mjpeg", "/webrtc", "/snapshot.jpg", "/control")
+            for (sfx in suffixes) {
+                if (path.endsWith(sfx, true)) {
+                    path = path.dropLast(sfx.length)
+                    break
+                }
+            }
+            val cleanPrefix = "$scheme://$auth${path.trimEnd('/')}"
+            return if (path.isBlank()) "$cleanPrefix/webcam/control" else "$cleanPrefix/control"
+        }
+        val base = resolveCamBase(profile)
+        return if (base.isNotBlank()) "$base/webcam/control" else ""
+    }
+
+    fun executeV4l2Rpc(
+        controlUrl: String,
+        profile: PrinterProfile?,
+        method: String,
+        params: JSONObject? = null
+    ): Result<JSONObject> {
+        if (!controlUrl.startsWith("http://", true) && !controlUrl.startsWith("https://", true)) {
+            return Result.failure(IllegalArgumentException("Missing camera URL"))
+        }
+        val payload = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("id", 1)
+            put("method", method)
+            if (params != null) put("params", params)
+        }
+        val req = buildTargetRequest(controlUrl, profile)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        return runCatching {
+            generalHttp.newCall(req).execute().use { res ->
+                val bodyStr = res.body.string()
+                if (!res.isSuccessful) error("HTTP ${res.code}")
+                val trimmed = bodyStr.trim()
+                if (!trimmed.startsWith("{")) error("Invalid server response")
+                val json = JSONObject(trimmed)
+                val errObj = json.optJSONObject("error")
+                if (errObj != null) error(errObj.optString("message", "JSON-RPC error"))
+                json.optJSONObject("result") ?: JSONObject()
+            }
+        }
+    }
+
+    fun fetchV4l2ControlsSnapshot(controlUrl: String, profile: PrinterProfile?): JSONObject {
+        val listRes = executeV4l2Rpc(controlUrl, profile, "list")
+        if (listRes.isFailure) {
+            return JSONObject()
+                .put("supported", false)
+                .put("driverInfo", "")
+                .put("controls", JSONArray())
+                .put("error", listRes.exceptionOrNull()?.message ?: "Control endpoint unavailable")
+        }
+        val controls = listRes.getOrThrow().optJSONArray("controls") ?: JSONArray()
+        val info = executeV4l2Rpc(controlUrl, profile, "info")
+            .getOrNull()
+            ?.optString("info", "")
+            ?.trim()
+            .orEmpty()
+        return JSONObject()
+            .put("supported", true)
+            .put("driverInfo", info)
+            .put("controls", controls)
     }
 
     fun resolveWebRtcUrl(cam: WebcamInfo, profile: PrinterProfile?): String {
@@ -1023,6 +1192,14 @@ fun main(args: Array<String>) {
                     }
                     if (o.has("snapshotIntervalMs")) {
                         cfg = cfg.copy(snapshotIntervalMs = o.optLong("snapshotIntervalMs", cfg.snapshotIntervalMs).coerceIn(250L, 10000L))
+                    }
+                    if (o.has("mjpegFps") || o.has("mjpeg_fps")) {
+                        val fpsVal = if (o.has("mjpegFps")) o.optInt("mjpegFps", cfg.mjpegFps) else o.optInt("mjpeg_fps", cfg.mjpegFps)
+                        cfg = cfg.copy(mjpegFps = fpsVal.coerceIn(0, 60))
+                    }
+                    if (o.has("cfCamMode") || o.has("cf_cam_mode")) {
+                        val rawMode = (if (o.has("cfCamMode")) o.optString("cfCamMode") else o.optString("cf_cam_mode")).trim().lowercase()
+                        cfg = cfg.copy(cfCamMode = if (rawMode == "snapshot") "snapshot" else "mjpeg")
                     }
                     if (o.has("autoSwitchLanCf")) {
                         backend.manualCfOverrideProfiles.clear()
@@ -1978,6 +2155,24 @@ fun main(args: Array<String>) {
 
                 get("/cam/snapshot") {
                     val profile = backend.activeProfile()
+                    if (profile?.isSnapmakerCloud == true) {
+                        if (!backend.moonraker.state.value.connected) {
+                            call.respond(HttpStatusCode.ServiceUnavailable)
+                            return@get
+                        }
+                        val bytes = backend.moonraker.fetchSnapmakerCloudSnapshotBytes().getOrNull()
+                        if (bytes == null || bytes.isEmpty()) {
+                            call.respond(HttpStatusCode.BadGateway)
+                        } else {
+                            val isPng = bytes.size >= 4 &&
+                                bytes[0] == 0x89.toByte() &&
+                                bytes[1] == 0x50.toByte() &&
+                                bytes[2] == 0x4E.toByte() &&
+                                bytes[3] == 0x47.toByte()
+                            call.respondBytes(bytes, if (isPng) ContentType.Image.PNG else ContentType.Image.JPEG)
+                        }
+                        return@get
+                    }
                     val cams = backend.resolveWebcamList(profile)
                     val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
                     val cam = cams.getOrNull(idx)
@@ -1985,7 +2180,7 @@ fun main(args: Array<String>) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
                     }
-                    val snapUrl = backend.resolveCamSnapshotUrl(cam, profile)
+                    val (snapUrl, altSnapUrl) = backend.resolveCamSnapshotUrls(cam, profile)
                     if (snapUrl.isBlank() && cam.detectedProtocol == WebcamProtocol.RTSP) {
                         val ffmpeg = backend.ffmpegPath()
                         val rtspUrl = backend.resolveCamDirectUrl(cam, profile)
@@ -2013,20 +2208,109 @@ fun main(args: Array<String>) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
                     }
-                    val sep = if (snapUrl.contains("?")) "&" else "?"
-                    val req = backend.buildTargetRequest("$snapUrl${sep}_t=${System.currentTimeMillis()}", profile).get().build()
-                    val bytes = withContext(Dispatchers.IO) {
-                        runCatching {
+                    fun fetchSnap(url: String): Pair<Int, ByteArray?> {
+                        val sep = if (url.contains("?")) "&" else "?"
+                        val req = backend.buildTargetRequest("$url${sep}_t=${System.currentTimeMillis()}", profile).get().build()
+                        return runCatching {
                             backend.httpClient().newCall(req).execute().use { res ->
-                                if (res.isSuccessful) res.body.bytes() else null
+                                res.code to (if (res.isSuccessful) res.body.bytes() else null)
                             }
-                        }.getOrNull()
+                        }.getOrElse { 502 to null }
+                    }
+                    val bytes = withContext(Dispatchers.IO) {
+                        val (code, firstBytes) = fetchSnap(snapUrl)
+                        if (firstBytes != null && firstBytes.isNotEmpty()) {
+                            firstBytes
+                        } else if ((code == 404 || code == 502) && altSnapUrl.isNotBlank()) {
+                            fetchSnap(altSnapUrl).second
+                        } else {
+                            null
+                        }
                     }
                     if (bytes == null || bytes.isEmpty()) {
                         call.respond(HttpStatusCode.BadGateway)
                     } else {
                         call.respondBytes(bytes, ContentType.Image.JPEG)
                     }
+                }
+
+                post("/cam/stop") {
+                    backend.moonraker.stopSnapmakerCameraMonitor()
+                    call.respondJson(JSONObject().put("ok", true))
+                }
+
+                get("/cam/control") {
+                    val profile = backend.activeProfile()
+                    if (profile?.isSnapmakerCloud == true) {
+                        call.respondJson(
+                            JSONObject()
+                                .put("supported", false)
+                                .put("driverInfo", "")
+                                .put("controls", JSONArray())
+                        )
+                        return@get
+                    }
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = (call.request.queryParameters["index"]?.toIntOrNull() ?: 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    val controlUrl = backend.resolveCamControlUrl(cam, profile)
+                    if (controlUrl.isBlank()) {
+                        call.respondJson(
+                            JSONObject()
+                                .put("supported", false)
+                                .put("driverInfo", "")
+                                .put("controls", JSONArray())
+                        )
+                        return@get
+                    }
+                    val snapJson = withContext(Dispatchers.IO) {
+                        backend.fetchV4l2ControlsSnapshot(controlUrl, profile)
+                    }
+                    call.respondJson(snapJson)
+                }
+
+                post("/cam/control") {
+                    val profile = backend.activeProfile()
+                    val body = runCatching { JSONObject(call.receiveText()) }.getOrNull() ?: JSONObject()
+                    val cams = backend.resolveWebcamList(profile)
+                    val idx = body.optInt("index", 0).coerceIn(0, (cams.size - 1).coerceAtLeast(0))
+                    val cam = cams.getOrNull(idx)
+                    val controlUrl = backend.resolveCamControlUrl(cam, profile)
+                    if (controlUrl.isBlank()) {
+                        call.respondJson(JSONObject().put("error", "Control endpoint unavailable"), HttpStatusCode.NotFound)
+                        return@post
+                    }
+                    val action = body.optString("action", "set").trim().lowercase()
+                    val rpcRes = withContext(Dispatchers.IO) {
+                        when (action) {
+                            "reset" -> backend.executeV4l2Rpc(controlUrl, profile, "reset")
+                            else -> {
+                                val name = body.optString("name", "").trim()
+                                if (name.isBlank()) {
+                                    Result.failure(IllegalArgumentException("Missing control name"))
+                                } else {
+                                    val rawVal = body.opt("value") ?: 0
+                                    backend.executeV4l2Rpc(
+                                        controlUrl,
+                                        profile,
+                                        "set",
+                                        JSONObject().put("name", name).put("value", rawVal)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (rpcRes.isFailure) {
+                        call.respondJson(
+                            JSONObject().put("error", rpcRes.exceptionOrNull()?.message ?: "Control error"),
+                            HttpStatusCode.BadGateway
+                        )
+                        return@post
+                    }
+                    val snapJson = withContext(Dispatchers.IO) {
+                        backend.fetchV4l2ControlsSnapshot(controlUrl, profile)
+                    }
+                    call.respondJson(snapJson.put("ok", true))
                 }
 
                 get("/cam/stream") {
@@ -2070,14 +2354,21 @@ fun main(args: Array<String>) {
                         }
                         return@get
                     }
-                    val mjpegUrl = backend.resolveCamMjpegUrl(cam, profile)
+                    val reqFps = call.request.queryParameters["fps"]?.toIntOrNull()?.coerceIn(0, 60)
+                        ?: backend.config.mjpegFps
+                    val (mjpegUrl, altMjpegUrl) = backend.resolveCamMjpegUrls(cam, profile, reqFps)
                     if (!mjpegUrl.startsWith("http://", true) && !mjpegUrl.startsWith("https://", true)) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
                     }
-                    val req = backend.buildTargetRequest(mjpegUrl, profile).get().build()
-                    val upstreamRes = withContext(Dispatchers.IO) {
-                        runCatching { backend.streamClient().newCall(req).execute() }.getOrNull()
+                    fun openMjpeg(url: String) = runCatching {
+                        val r = backend.buildTargetRequest(url, profile).get().build()
+                        backend.streamClient().newCall(r).execute()
+                    }.getOrNull()
+                    var upstreamRes = withContext(Dispatchers.IO) { openMjpeg(mjpegUrl) }
+                    if ((upstreamRes == null || upstreamRes.code == 404 || upstreamRes.code == 502) && altMjpegUrl.isNotBlank()) {
+                        upstreamRes?.close()
+                        upstreamRes = withContext(Dispatchers.IO) { openMjpeg(altMjpegUrl) }
                     }
                     if (upstreamRes == null || !upstreamRes.isSuccessful) {
                         upstreamRes?.close()

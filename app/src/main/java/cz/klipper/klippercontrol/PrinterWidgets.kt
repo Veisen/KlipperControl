@@ -659,6 +659,8 @@ class PrinterCameraWidget : AppWidgetProvider() {
             if (u.isBlank()) return ""
             if (u.contains("action=stream")) {
                 u = u.replace("action=stream", "action=snapshot")
+            } else if (u.contains("/stream.mjpg", ignoreCase = true)) {
+                u = u.substringBefore("?").replace("/stream.mjpg", "/snapshot.jpg", ignoreCase = true)
             }
             if (u.startsWith("/")) return "$camOrigin$u"
             if (target.isRemoteActive() && u.startsWith("http", true)) {
@@ -690,6 +692,20 @@ class PrinterCameraWidget : AppWidgetProvider() {
             val baseUrl = target.effectiveBaseUrl()
 
             if (target.isSnapmakerCloud()) {
+                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                val moonraker = PrinterSession.moonraker
+                if (moonraker.isSnapmakerCloudConnected && moonraker.state.value.connected) {
+                    val res = moonraker.fetchSnapmakerCloudSnapshotBytesBlocking()
+                    val bmp = res.getOrNull()?.let { decodeScaledBitmap(it) }
+                    if (bmp != null) {
+                        val views = RemoteViews(context.packageName, R.layout.widget_printer_camera)
+                        bindBaseClicks(context, views, widgetId)
+                        views.setImageViewBitmap(R.id.iv_cam_snapshot, bmp)
+                        views.setTextViewText(R.id.tv_cam_meta, "$printerTitle • SM • $timeStr")
+                        mgr.updateAppWidget(widgetId, views)
+                        return
+                    }
+                }
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
                 bindBaseClicks(context, partial, widgetId)
                 partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • SM • ${s.snapmakerNoCamHint}")
@@ -777,7 +793,22 @@ class PrinterCameraWidget : AppWidgetProvider() {
                     .build()
 
                 WidgetHttp.client.newCall(imgReq).execute().use { imgRes ->
-                    val bytes = if (imgRes.isSuccessful) imgRes.body.bytes() else null
+                    var bytes: ByteArray? = if (imgRes.isSuccessful) imgRes.body.bytes() else null
+                    if (bytes == null && (imgRes.code == 404 || imgRes.code == 502)) {
+                        val altUrl = when {
+                            cacheBustUrl.contains("/?action=snapshot", ignoreCase = true) ->
+                                cacheBustUrl.replace("/?action=snapshot", "/snapshot.jpg", ignoreCase = true)
+                            cacheBustUrl.contains("/snapshot.jpg", ignoreCase = true) ->
+                                cacheBustUrl.replace("/snapshot.jpg", "/?action=snapshot", ignoreCase = true)
+                            else -> ""
+                        }
+                        if (altUrl.isNotBlank()) {
+                            val altReq = Request.Builder().url(altUrl).withRemoteAuth(target).get().build()
+                            WidgetHttp.client.newCall(altReq).execute().use { altRes ->
+                                if (altRes.isSuccessful) bytes = altRes.body.bytes()
+                            }
+                        }
+                    }
                     val bmp = bytes?.let { decodeScaledBitmap(it) }
                     if (bmp != null) {
                         val views = RemoteViews(context.packageName, R.layout.widget_printer_camera)

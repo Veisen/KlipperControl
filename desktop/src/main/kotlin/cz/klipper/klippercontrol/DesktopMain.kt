@@ -574,12 +574,24 @@ private fun DesktopPrinterTab(
     var showPowerOffConfirm by remember { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
 
-    val cameraCard = remember(state.webcams, activeProfile, config.snapshotIntervalMs, cameraState) {
+    val cameraCard = remember(state.webcams, activeProfile, config.snapshotIntervalMs, config.mjpegFps, config.cfCamMode, cameraState) {
         movableContentOf {
             DesktopCameraPanel(
                 webcams = state.webcams,
                 activeProfile = activeProfile,
+                moonraker = moonraker,
                 snapshotIntervalMs = config.snapshotIntervalMs,
+                mjpegFps = config.mjpegFps,
+                cfCamMode = config.cfCamMode,
+                onUpdateCamPrefs = { fps, cfMode, snapMs ->
+                    onUpdateConfig(
+                        config.copy(
+                            mjpegFps = fps.coerceIn(0, 60),
+                            cfCamMode = if (cfMode.equals("snapshot", true)) "snapshot" else "mjpeg",
+                            snapshotIntervalMs = snapMs
+                        )
+                    )
+                },
                 cameraState = cameraState,
                 modifier = Modifier.fillMaxWidth()
             )

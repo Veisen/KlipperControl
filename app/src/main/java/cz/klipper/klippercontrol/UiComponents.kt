@@ -1577,6 +1577,7 @@ private fun decodeMjpegBitmap(bytes: ByteArray, maxWidth: Int = 1280): android.g
 @Composable
 fun MjpegStreamView(
     url: String,
+    alternateUrl: String = "",
     remoteToken: String = "",
     flipHorizontal: Boolean = false,
     flipVertical: Boolean = false,
@@ -1587,10 +1588,10 @@ fun MjpegStreamView(
 ) {
     val s = LocalStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var statusText by remember(url) { mutableStateOf("MJPEG...") }
+    var bitmap by remember(url, alternateUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var statusText by remember(url, alternateUrl) { mutableStateOf("MJPEG...") }
 
-    LaunchedEffect(url, remoteToken, lifecycleOwner) {
+    LaunchedEffect(url, alternateUrl, remoteToken, lifecycleOwner) {
         val cleanToken = remoteToken.trim()
         val authValue = if (cleanToken.isNotBlank()) {
             if (cleanToken.startsWith("Bearer ", true) || cleanToken.startsWith("Basic ", true)) {
@@ -1602,19 +1603,32 @@ fun MjpegStreamView(
             ""
         }
 
+        var activeUrl = url
+        var triedAlternate = false
         var consecutiveErrors = 0
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
+                var switchedToAlternate = false
                 try {
                     statusText = "MJPEG..."
                     onStatus("MJPEG...")
-                    val reqBuilder = okhttp3.Request.Builder().url(url).get()
-                    if (url.startsWith("https://", true) && authValue.isNotBlank()) {
+                    val reqBuilder = okhttp3.Request.Builder().url(activeUrl).get()
+                    if (activeUrl.startsWith("https://", true) && authValue.isNotBlank()) {
                         reqBuilder.header("Authorization", authValue)
                     }
                     withContext(Dispatchers.IO) {
                         mjpegOkHttpClient.newCall(reqBuilder.build()).execute().use { res ->
                             if (!res.isSuccessful) {
+                                if ((res.code == 404 || res.code == 502) &&
+                                    !triedAlternate &&
+                                    alternateUrl.isNotBlank() &&
+                                    alternateUrl != activeUrl
+                                ) {
+                                    triedAlternate = true
+                                    activeUrl = alternateUrl
+                                    switchedToAlternate = true
+                                    return@use
+                                }
                                 val msg = "MJPEG HTTP ${res.code}"
                                 withContext(Dispatchers.Main) {
                                     statusText = msg
@@ -1665,15 +1679,23 @@ fun MjpegStreamView(
                         }
                     }
                 } catch (e: Exception) {
-                    val msg = "MJPEG: ${e.message ?: "error"}"
-                    statusText = msg
-                    onStatus(msg)
-                    consecutiveErrors++
-                    if (consecutiveErrors >= 2) {
-                        onFatalError?.invoke(msg)
+                    if (!triedAlternate && alternateUrl.isNotBlank() && alternateUrl != activeUrl) {
+                        triedAlternate = true
+                        activeUrl = alternateUrl
+                        switchedToAlternate = true
+                    } else {
+                        val msg = "MJPEG: ${e.message ?: "error"}"
+                        statusText = msg
+                        onStatus(msg)
+                        consecutiveErrors++
+                        if (consecutiveErrors >= 2) {
+                            onFatalError?.invoke(msg)
+                        }
                     }
                 }
-                delay(1500L)
+                if (!switchedToAlternate) {
+                    delay(1500L)
+                }
             }
         }
     }
@@ -1879,6 +1901,7 @@ fun Media3StreamView(
 @Composable
 fun FullscreenCameraDialog(
     cameraUrl: String,
+    alternateUrl: String = "",
     webrtcMode: WebRtcMode,
     camMode: AndroidCamMode = AndroidCamMode.WEBRTC,
     remoteToken: String = "",
@@ -1977,6 +2000,7 @@ fun FullscreenCameraDialog(
                 else -> {
                     MjpegStreamView(
                         url = cameraUrl,
+                        alternateUrl = alternateUrl,
                         remoteToken = remoteToken,
                         flipHorizontal = flipHorizontal,
                         flipVertical = flipVertical,

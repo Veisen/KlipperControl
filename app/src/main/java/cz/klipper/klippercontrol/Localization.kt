@@ -425,7 +425,21 @@ class AppStrings private constructor(private val values: Map<String, String>) {
     val snapmakerSnLabel: String get() = str("snapmakerSnLabel", "Snapmaker SN")
     val snapmakerDeviceIdLabel: String get() = str("snapmakerDeviceIdLabel", "Device ID")
     val snapmakerDeviceNameLabel: String get() = str("snapmakerDeviceNameLabel", "Device name")
-    val snapmakerNoCamHint: String get() = str("snapmakerNoCamHint", "Live camera requires LAN or Cloudflare connection.")
+    val snapmakerNoCamHint: String get() = str("snapmakerNoCamHint", "Snapmaker Cloud streams encrypted snapshots over MQTT (requires active printer connection).")
+    val camSettingsTitle: String get() = str("camSettingsTitle", "Camera Settings")
+    val camStreamSettingsTitle: String get() = str("camStreamSettingsTitle", "Stream & Cloudflare")
+    val camV4l2Title: String get() = str("camV4l2Title", "Hardware Camera Controls (V4L2)")
+    val mjpegFpsLabel: String get() = str("mjpegFpsLabel", "MJPEG Framerate (FPS)")
+    val mjpegFpsAuto: String get() = str("mjpegFpsAuto", "Auto")
+    val cfCamModeLabel: String get() = str("cfCamModeLabel", "Cloudflare Camera Mode")
+    val cfCamModeMjpeg: String get() = str("cfCamModeMjpeg", "MJPEG Stream")
+    val cfCamModeSnapshot: String get() = str("cfCamModeSnapshot", "Snapshots")
+    val camControlsLoading: String get() = str("camControlsLoading", "Loading camera controls...")
+    val camControlsEmpty: String get() = str("camControlsEmpty", "Hardware camera controls (V4L2 /webcam/control) are not available on this firmware.")
+    val camControlsReset: String get() = str("camControlsReset", "Reset defaults")
+    val camControlsDriver: String get() = str("camControlsDriver", "Driver")
+    val camControlsDefault: String get() = str("camControlsDefault", "Default")
+    val camSnapmakerModeLabel: String get() = str("camSnapmakerModeLabel", "Snapmaker Cloud (MQTT snapshots)")
     val snapmakerLogsUnavailableHint: String get() = str("snapmakerLogsUnavailableHint", "klippy.log and moonraker.log require a LAN or Cloudflare connection.")
     val snapmakerOverrideUnavailableHint: String get() = str("snapmakerOverrideUnavailableHint", "Editing ACE slot overrides (MultiACE HTTP) requires a LAN or Cloudflare connection.")
     val profileEndpointRequiredExtended: String get() = str("profileEndpointRequiredExtended", "Enter LAN IP/Host, Remote URL, or Snapmaker SN.")
@@ -849,6 +863,20 @@ class AppStrings private constructor(private val values: Map<String, String>) {
         var snapmakerDeviceIdLabel: String get() = get("snapmakerDeviceIdLabel"); set(v) = put("snapmakerDeviceIdLabel", v)
         var snapmakerDeviceNameLabel: String get() = get("snapmakerDeviceNameLabel"); set(v) = put("snapmakerDeviceNameLabel", v)
         var snapmakerNoCamHint: String get() = get("snapmakerNoCamHint"); set(v) = put("snapmakerNoCamHint", v)
+        var camSettingsTitle: String get() = get("camSettingsTitle"); set(v) = put("camSettingsTitle", v)
+        var camStreamSettingsTitle: String get() = get("camStreamSettingsTitle"); set(v) = put("camStreamSettingsTitle", v)
+        var camV4l2Title: String get() = get("camV4l2Title"); set(v) = put("camV4l2Title", v)
+        var mjpegFpsLabel: String get() = get("mjpegFpsLabel"); set(v) = put("mjpegFpsLabel", v)
+        var mjpegFpsAuto: String get() = get("mjpegFpsAuto"); set(v) = put("mjpegFpsAuto", v)
+        var cfCamModeLabel: String get() = get("cfCamModeLabel"); set(v) = put("cfCamModeLabel", v)
+        var cfCamModeMjpeg: String get() = get("cfCamModeMjpeg"); set(v) = put("cfCamModeMjpeg", v)
+        var cfCamModeSnapshot: String get() = get("cfCamModeSnapshot"); set(v) = put("cfCamModeSnapshot", v)
+        var camControlsLoading: String get() = get("camControlsLoading"); set(v) = put("camControlsLoading", v)
+        var camControlsEmpty: String get() = get("camControlsEmpty"); set(v) = put("camControlsEmpty", v)
+        var camControlsReset: String get() = get("camControlsReset"); set(v) = put("camControlsReset", v)
+        var camControlsDriver: String get() = get("camControlsDriver"); set(v) = put("camControlsDriver", v)
+        var camControlsDefault: String get() = get("camControlsDefault"); set(v) = put("camControlsDefault", v)
+        var camSnapmakerModeLabel: String get() = get("camSnapmakerModeLabel"); set(v) = put("camSnapmakerModeLabel", v)
         var snapmakerLogsUnavailableHint: String get() = get("snapmakerLogsUnavailableHint"); set(v) = put("snapmakerLogsUnavailableHint", v)
         var snapmakerOverrideUnavailableHint: String get() = get("snapmakerOverrideUnavailableHint"); set(v) = put("snapmakerOverrideUnavailableHint", v)
         var profileEndpointRequiredExtended: String get() = get("profileEndpointRequiredExtended"); set(v) = put("profileEndpointRequiredExtended", v)
@@ -1166,7 +1194,21 @@ private val StringsCS = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Název zařízení"
-    snapmakerNoCamHint = "Živá kamera vyžaduje LAN nebo Cloudflare připojení (Snapmaker Cloud video stream nepřenáší)."
+    snapmakerNoCamHint = "Snapmaker Cloud přenáší šifrované snapshoty přes MQTT (vyžaduje aktivní připojení tiskárny)."
+    camSettingsTitle = "Nastavení kamery"
+    camStreamSettingsTitle = "Stream & Cloudflare"
+    camV4l2Title = "Hardwarové ovládání kamery (V4L2)"
+    mjpegFpsLabel = "MJPEG snímková frekvence (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Režim kamery přes Cloudflare"
+    cfCamModeMjpeg = "MJPEG stream"
+    cfCamModeSnapshot = "Snapshoty"
+    camControlsLoading = "Načítám ovládání kamery..."
+    camControlsEmpty = "Hardwarové ovládání kamery (V4L2 /webcam/control) není na tomto firmwaru dostupné."
+    camControlsReset = "Obnovit výchozí"
+    camControlsDriver = "Ovladač"
+    camControlsDefault = "Výchozí"
+    camSnapmakerModeLabel = "Snapmaker Cloud (MQTT snapshoty)"
     snapmakerLogsUnavailableHint = "Logy klippy.log a moonraker.log vyžadují LAN nebo Cloudflare připojení."
     snapmakerOverrideUnavailableHint = "Úprava slotů ACE (MultiACE HTTP override) vyžaduje LAN nebo Cloudflare připojení."
     profileEndpointRequiredExtended = "Zadejte LAN IP/Host, Remote URL nebo Snapmaker SN."
@@ -1476,7 +1518,21 @@ private val StringsEN = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Device name"
-    snapmakerNoCamHint = "Live camera requires LAN or Cloudflare connection (Snapmaker Cloud does not relay video)."
+    snapmakerNoCamHint = "Snapmaker Cloud streams encrypted snapshots over MQTT (requires active printer connection)."
+    camSettingsTitle = "Camera Settings"
+    camStreamSettingsTitle = "Stream & Cloudflare"
+    camV4l2Title = "Hardware Camera Controls (V4L2)"
+    mjpegFpsLabel = "MJPEG Framerate (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Cloudflare Camera Mode"
+    cfCamModeMjpeg = "MJPEG Stream"
+    cfCamModeSnapshot = "Snapshots"
+    camControlsLoading = "Loading camera controls..."
+    camControlsEmpty = "Hardware camera controls (V4L2 /webcam/control) are not available on this firmware."
+    camControlsReset = "Reset defaults"
+    camControlsDriver = "Driver"
+    camControlsDefault = "Default"
+    camSnapmakerModeLabel = "Snapmaker Cloud (MQTT snapshots)"
     snapmakerLogsUnavailableHint = "klippy.log and moonraker.log require a LAN or Cloudflare connection."
     snapmakerOverrideUnavailableHint = "Editing ACE slot overrides (MultiACE HTTP) requires a LAN or Cloudflare connection."
     profileEndpointRequiredExtended = "Enter LAN IP/Host, Remote URL, or Snapmaker SN."
@@ -1786,7 +1842,21 @@ private val StringsDE = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Gerätename"
-    snapmakerNoCamHint = "Live-Kamera erfordert LAN- oder Cloudflare-Verbindung."
+    snapmakerNoCamHint = "Snapmaker Cloud überträgt verschlüsselte Snapshots über MQTT (erfordert aktive Druckerverbindung)."
+    camSettingsTitle = "Kamera-Einstellungen"
+    camStreamSettingsTitle = "Stream & Cloudflare"
+    camV4l2Title = "Hardware-Kamerasteuerung (V4L2)"
+    mjpegFpsLabel = "MJPEG-Bildrate (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Kameramodus über Cloudflare"
+    cfCamModeMjpeg = "MJPEG-Stream"
+    cfCamModeSnapshot = "Snapshots"
+    camControlsLoading = "Kamerasteuerung wird geladen..."
+    camControlsEmpty = "Hardware-Kamerasteuerung (V4L2 /webcam/control) wird von dieser Firmware nicht unterstützt."
+    camControlsReset = "Standard wiederherstellen"
+    camControlsDriver = "Treiber"
+    camControlsDefault = "Standard"
+    camSnapmakerModeLabel = "Snapmaker Cloud (MQTT-Snapshots)"
     snapmakerLogsUnavailableHint = "klippy.log und moonraker.log erfordern eine LAN- oder Cloudflare-Verbindung."
     snapmakerOverrideUnavailableHint = "ACE-Slot-Overrides (MultiACE HTTP) erfordern eine LAN- oder Cloudflare-Verbindung."
     profileEndpointRequiredExtended = "LAN IP/Host, Remote-URL oder Snapmaker SN eingeben."
@@ -2096,7 +2166,21 @@ private val StringsPL = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Nazwa urządzenia"
-    snapmakerNoCamHint = "Podgląd kamery wymaga połączenia LAN lub Cloudflare."
+    snapmakerNoCamHint = "Snapmaker Cloud przesyła szyfrowane zrzuty przez MQTT (wymaga aktywnego połączenia z drukarką)."
+    camSettingsTitle = "Ustawienia kamery"
+    camStreamSettingsTitle = "Strumień & Cloudflare"
+    camV4l2Title = "Sprzętowa kontrola kamery (V4L2)"
+    mjpegFpsLabel = "Klatki MJPEG (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Tryb kamery przez Cloudflare"
+    cfCamModeMjpeg = "Strumień MJPEG"
+    cfCamModeSnapshot = "Zrzuty (Snapshot)"
+    camControlsLoading = "Ładowanie ustawień kamery..."
+    camControlsEmpty = "Sprzętowa kontrola kamery (V4L2 /webcam/control) nie jest dostępna w tym firmware."
+    camControlsReset = "Przywróć domyślne"
+    camControlsDriver = "Sterownik"
+    camControlsDefault = "Domyślnie"
+    camSnapmakerModeLabel = "Snapmaker Cloud (zrzuty MQTT)"
     snapmakerLogsUnavailableHint = "Logi klippy.log i moonraker.log wymagają połączenia LAN lub Cloudflare."
     snapmakerOverrideUnavailableHint = "Edycja nadpisań slotów ACE (MultiACE HTTP) wymaga połączenia LAN lub Cloudflare."
     profileEndpointRequiredExtended = "Podaj LAN IP/Host, Remote URL lub Snapmaker SN."
@@ -2406,7 +2490,21 @@ private val StringsES = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Nombre del dispositivo"
-    snapmakerNoCamHint = "La cámara en vivo requiere conexión LAN o Cloudflare."
+    snapmakerNoCamHint = "Snapmaker Cloud transmite capturas cifradas vía MQTT (requiere conexión activa con la impresora)."
+    camSettingsTitle = "Ajustes de cámara"
+    camStreamSettingsTitle = "Stream & Cloudflare"
+    camV4l2Title = "Controles de hardware de cámara (V4L2)"
+    mjpegFpsLabel = "Frecuencia MJPEG (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Modo de cámara en Cloudflare"
+    cfCamModeMjpeg = "Stream MJPEG"
+    cfCamModeSnapshot = "Capturas"
+    camControlsLoading = "Cargando controles de cámara..."
+    camControlsEmpty = "Los controles de hardware (V4L2 /webcam/control) no están disponibles en este firmware."
+    camControlsReset = "Restablecer valores"
+    camControlsDriver = "Controlador"
+    camControlsDefault = "Por defecto"
+    camSnapmakerModeLabel = "Snapmaker Cloud (capturas MQTT)"
     snapmakerLogsUnavailableHint = "Los registros klippy.log y moonraker.log requieren conexión LAN o Cloudflare."
     snapmakerOverrideUnavailableHint = "Editar overrides de ranuras ACE (MultiACE HTTP) requiere conexión LAN o Cloudflare."
     profileEndpointRequiredExtended = "Introduce IP/Host LAN, URL remota o Snapmaker SN."
@@ -2716,7 +2814,21 @@ private val StringsFR = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "Device ID"
     snapmakerDeviceNameLabel = "Nom de l'appareil"
-    snapmakerNoCamHint = "La caméra en direct nécessite une connexion LAN ou Cloudflare."
+    snapmakerNoCamHint = "Snapmaker Cloud diffuse des instantanés chiffrés via MQTT (nécessite une connexion active à l'imprimante)."
+    camSettingsTitle = "Paramètres de la caméra"
+    camStreamSettingsTitle = "Flux & Cloudflare"
+    camV4l2Title = "Contrôles matériels caméra (V4L2)"
+    mjpegFpsLabel = "Images par seconde MJPEG (FPS)"
+    mjpegFpsAuto = "Auto"
+    cfCamModeLabel = "Mode caméra via Cloudflare"
+    cfCamModeMjpeg = "Flux MJPEG"
+    cfCamModeSnapshot = "Instantanés"
+    camControlsLoading = "Chargement des contrôles caméra..."
+    camControlsEmpty = "Les contrôles matériels (V4L2 /webcam/control) ne sont pas disponibles sur ce firmware."
+    camControlsReset = "Réinitialiser"
+    camControlsDriver = "Pilote"
+    camControlsDefault = "Par défaut"
+    camSnapmakerModeLabel = "Snapmaker Cloud (instantanés MQTT)"
     snapmakerLogsUnavailableHint = "Les journaux klippy.log et moonraker.log nécessitent une connexion LAN ou Cloudflare."
     snapmakerOverrideUnavailableHint = "La modification des emplacements ACE (MultiACE HTTP) nécessite une connexion LAN ou Cloudflare."
     profileEndpointRequiredExtended = "Saisissez une IP/hôte LAN, une URL distante ou un SN Snapmaker."
@@ -3026,7 +3138,21 @@ private val StringsZH = AppStrings.build {
     snapmakerSnLabel = "Snapmaker SN"
     snapmakerDeviceIdLabel = "设备 ID"
     snapmakerDeviceNameLabel = "设备名称"
-    snapmakerNoCamHint = "实时摄像头需要 LAN 或 Cloudflare 连接（Snapmaker Cloud 不中继视频流）。"
+    snapmakerNoCamHint = "Snapmaker Cloud 通过 MQTT 传输加密快照（需要保持打印机在线连接）。"
+    camSettingsTitle = "摄像头设置"
+    camStreamSettingsTitle = "视频流与 Cloudflare"
+    camV4l2Title = "硬件摄像头控制 (V4L2)"
+    mjpegFpsLabel = "MJPEG 帧率 (FPS)"
+    mjpegFpsAuto = "自动"
+    cfCamModeLabel = "Cloudflare 摄像头模式"
+    cfCamModeMjpeg = "MJPEG 视频流"
+    cfCamModeSnapshot = "定时快照"
+    camControlsLoading = "正在加载摄像头控制..."
+    camControlsEmpty = "当前固件不支持硬件摄像头控制 (V4L2 /webcam/control)。"
+    camControlsReset = "恢复默认"
+    camControlsDriver = "驱动"
+    camControlsDefault = "默认"
+    camSnapmakerModeLabel = "Snapmaker Cloud (MQTT 快照)"
     snapmakerLogsUnavailableHint = "查看 klippy.log 和 moonraker.log 需要 LAN 或 Cloudflare 连接。"
     snapmakerOverrideUnavailableHint = "修改 ACE 槽位覆盖 (MultiACE HTTP) 需要 LAN 或 Cloudflare 连接。"
     profileEndpointRequiredExtended = "请输入 LAN IP/主机、远程 URL 或 Snapmaker SN。"

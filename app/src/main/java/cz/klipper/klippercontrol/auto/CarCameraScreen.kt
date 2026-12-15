@@ -48,6 +48,9 @@ class CarCameraScreen(carContext: CarContext) : Screen(carContext) {
             override fun onStop(owner: LifecycleOwner) {
                 refreshJob?.cancel()
                 refreshJob = null
+                if (CarPrinterHelper.activeProfile(carContext)?.isSnapmakerCloud == true) {
+                    PrinterSession.moonraker.stopSnapmakerCameraMonitor()
+                }
             }
 
             override fun onDestroy(owner: LifecycleOwner) {

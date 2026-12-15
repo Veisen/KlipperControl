@@ -266,9 +266,8 @@ data class WebcamInfo(
                 svc.contains("mjpeg") ||
                     svc.contains("uv4l-mjpeg") ||
                     u.contains("action=stream") ||
-                    u.endsWith(".mjpg") ||
-                    u.endsWith(".mjpeg") ||
-                    u.contains("/stream.mjpeg") -> WebcamProtocol.MJPEG
+                    u.contains(".mjpg") ||
+                    u.contains(".mjpeg") -> WebcamProtocol.MJPEG
                 svc.contains("ipstream") ||
                     u.contains(".mp4") ||
                     u.contains(".webm") ||
@@ -997,6 +996,22 @@ class WebMoonrakerClient {
     private var snapmakerPollFuture: ScheduledFuture<*>? = null
     @Volatile private var subscribedObjectsPayload: JSONObject? = null
 
+    private data class SnapmakerCamSession(
+        val targetKey: String,
+        val url: String,
+        val pw: String,
+        val salt: String,
+        val iterations: Int,
+        val createdAtMs: Long
+    )
+
+    private val snapCamLock = Any()
+    @Volatile private var snapmakerCamSession: SnapmakerCamSession? = null
+    private val snapSnapshotHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
     val isSnapmakerCloud: Boolean
         get() = snapmakerMode
 
@@ -1255,6 +1270,7 @@ class WebMoonrakerClient {
                 probed.add(WebcamInfo("Camera", "$camBase/webcam/webrtc", "webrtc-camerastreamer", foundSnap, source = "probe"))
             } else {
                 val mjpegCandidates = buildList {
+                    add("$camBase/webcam/stream.mjpg")
                     add("$camBase/webcam/?action=stream")
                     if (!httpsSnapshot && hostSnapshot.isNotBlank()) add("http://$hostSnapshot:8080/?action=stream")
                 }
@@ -1272,7 +1288,11 @@ class WebMoonrakerClient {
                     }
                 }
                 if (mjpegFound.isNotBlank()) {
-                    val snap = foundSnap.ifBlank { mjpegFound.replace("action=stream", "action=snapshot") }
+                    val snap = foundSnap.ifBlank {
+                        mjpegFound
+                            .replace("stream.mjpg", "snapshot.jpg")
+                            .replace("action=stream", "action=snapshot")
+                    }
                     probed.add(WebcamInfo("Camera", mjpegFound, "mjpegstreamer", snap, source = "probe"))
                 } else {
                     val hlsCandidates = listOf("$camBase/webcam/index.m3u8", "$camBase/webcam/stream.m3u8")
@@ -1384,6 +1404,112 @@ class WebMoonrakerClient {
                 if (err != null) onDone(null, err) else onDone(resp, null)
             } catch (e: Throwable) {
                 onDone(null, e.message ?: "Chyba Snapmaker Cloud")
+            }
+        }
+    }
+
+    private fun clearSnapmakerCamSession() {
+        synchronized(snapCamLock) {
+            snapmakerCamSession = null
+        }
+    }
+
+    private fun parseSnapmakerCamSession(resp: JSONObject, targetKey: String): SnapmakerCamSession? {
+        val res = resp.optJSONObject("result") ?: resp
+        val url = res.optString("url", "").trim()
+        if (url.isBlank()) return null
+        val pw = res.optString("pw", "")
+        val salt = res.optString("salt", "")
+        val iter = res.optInt("iterations", 1000).let { if (it > 0) it else 1000 }
+        return SnapmakerCamSession(
+            targetKey = targetKey,
+            url = url,
+            pw = pw,
+            salt = salt,
+            iterations = iter,
+            createdAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun downloadAndDecryptSnapmakerSnapshot(session: SnapmakerCamSession, sn: String): Result<ByteArray> {
+        return try {
+            val req = Request.Builder()
+                .url(session.url)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .get()
+                .build()
+            snapSnapshotHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    return Result.failure(IOException("HTTP ${res.code}"))
+                }
+                val raw = res.body.bytes()
+                if (raw.isEmpty()) return Result.failure(IOException("Prázdný snímek"))
+                val plain = SnapmakerSnapshotCrypto.decryptSnapshot(
+                    rawBytes = raw,
+                    sn = sn,
+                    pw = session.pw,
+                    saltHex = session.salt,
+                    iterations = session.iterations
+                )
+                Result.success(plain)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchSnapmakerCloudSnapshotBytes(): Result<ByteArray> {
+        if (!snapmakerMode || snapmakerLink == null || !_state.value.connected) {
+            return Result.failure(IllegalStateException("Snapmaker Cloud není připojeno"))
+        }
+        val targetKey = lastHostAndPort
+        val sn = snapmakerSn
+        if (sn.isBlank()) {
+            return Result.failure(IllegalStateException("Chybí SN tiskárny"))
+        }
+        val now = System.currentTimeMillis()
+        var session = synchronized(snapCamLock) {
+            snapmakerCamSession?.takeIf {
+                it.targetKey == targetKey && (now - it.createdAtMs) < 40_000L && it.url.isNotBlank()
+            }
+        }
+        if (session != null) {
+            val attempt = withContext(Dispatchers.IO) { downloadAndDecryptSnapmakerSnapshot(session, sn) }
+            if (attempt.isSuccess) return attempt
+            clearSnapmakerCamSession()
+        }
+
+        val params = JSONObject()
+            .put("domain", "wan")
+            .put("interval", 0)
+            .put("expect_pw", true)
+        val (resp, err) = callSnapmakerRpcSuspend("camera.start_monitor", params, timeoutMs = 20_000L)
+        if (resp == null) {
+            return Result.failure(IOException(err ?: "camera.start_monitor selhalo"))
+        }
+        session = parseSnapmakerCamSession(resp, targetKey)
+            ?: return Result.failure(IOException("Tiskárna nevrátila URL snímku"))
+        synchronized(snapCamLock) {
+            if (lastHostAndPort == targetKey && snapmakerMode) {
+                snapmakerCamSession = session
+            }
+        }
+        val res = withContext(Dispatchers.IO) { downloadAndDecryptSnapmakerSnapshot(session, sn) }
+        if (res.isFailure) {
+            clearSnapmakerCamSession()
+        }
+        return res
+    }
+
+    fun stopSnapmakerCameraMonitor() {
+        clearSnapmakerCamSession()
+        val link = snapmakerLink ?: return
+        if (!snapmakerMode) return
+        val epochTarget = lastHostAndPort
+        snapmakerRpcExecutor.execute {
+            if (!snapmakerMode || snapmakerLink !== link || lastHostAndPort != epochTarget) return@execute
+            runCatching {
+                link.call("camera.stop_monitor", JSONObject().put("domain", "wan"), 5_000L)
             }
         }
     }
@@ -1981,6 +2107,7 @@ class WebMoonrakerClient {
         snapmakerDeviceId = ""
         snapmakerDeviceName = ""
         subscribedObjectsPayload = null
+        clearSnapmakerCamSession()
 
         shouldReconnect = true
         val isSameHost = (endpoint == lastHostAndPort)
@@ -2090,6 +2217,7 @@ class WebMoonrakerClient {
 
         snapmakerMode = true
         snapmakerAccount = account
+        clearSnapmakerCamSession()
         snapmakerSn = cleanSn
         snapmakerDeviceId = deviceId.trim()
         snapmakerDeviceName = deviceName.trim()
@@ -2302,6 +2430,7 @@ class WebMoonrakerClient {
         snapmakerDeviceId = ""
         snapmakerDeviceName = ""
         subscribedObjectsPayload = null
+        clearSnapmakerCamSession()
         multiAceToolheadMeta.clear()
         lastHostAndPort = ""
         webSocket?.close(1000, "Client disconnect")
