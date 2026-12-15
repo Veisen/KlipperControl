@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.LruCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +39,13 @@ data class ToolheadState(
     val filamentTemp: Int? = null,
     val filamentLoaded: Boolean? = null,
     val filamentOfficial: Boolean = false,
-    val filamentEditable: Boolean = true
+    val filamentEditable: Boolean = true,
+    val aceIndex: Int? = null,
+    val aceSlot: Int? = null,
+    val feeder: Boolean = false,
+    val manual: Boolean = false,
+    val channelState: String = "",
+    val channelError: String = ""
 )
 
 data class SensorState(
@@ -130,7 +137,15 @@ data class AceUnitState(
     val dryerRemainSec: Int = 0,
     val enableRfid: Boolean = false,
     val feedAssistCount: Int = 0,
-    val slots: List<AceSlotInfo> = emptyList()
+    val slots: List<AceSlotInfo> = emptyList(),
+    val hasDryer: Boolean = true,
+    val hasHumidity: Boolean = false,
+    val autoDryEnabled: Boolean = false,
+    val autoDryRhStart: Int = 45,
+    val autoDryRhEnd: Int = 35,
+    val autoDryTemp: Int = 50,
+    val autoDryAddTime: Int = 60,
+    val autoDryRunning: Boolean = false
 )
 
 data class MultiAceOrchestrationState(
@@ -148,7 +163,27 @@ data class MultiAceOrchestrationState(
     val hasDryerMacro: Boolean = false,
     val hasParkMacro: Boolean = false,
     val hasFeedMacro: Boolean = false,
-    val hasRetractMacro: Boolean = false
+    val hasRetractMacro: Boolean = false,
+    val headAceMap: Map<Int, Int> = emptyMap(),
+    val headFeederMap: Map<Int, Boolean> = emptyMap(),
+    val headManualList: List<Int> = emptyList(),
+    val pickupCleaning: Boolean = false,
+    val confirmCommands: Boolean = false,
+    val airprintDetection: Boolean = false,
+    val quadReplenish: Boolean = false,
+    val quadFirst: Boolean = true,
+    val purgeMatrix: Boolean = true,
+    val purgeScale: Int = 100,
+    val purgeFloor: Int = 0,
+    val purgeCap: Int = 0,
+    val paSync: Boolean = false,
+    val rememberFilament: Boolean = false,
+    val preflightMaxCopies: Int = 1,
+    val preflightCopiesStrict: Boolean = false,
+    val spoolmanUrl: String = "",
+    val spoolmanAuto: Boolean = false,
+    val ejectLockSlots: List<String> = emptyList(),
+    val availableMaterials: List<String> = emptyList()
 )
 
 enum class WebcamProtocol {
@@ -282,6 +317,8 @@ data class PrinterState(
     val bedMinY: Float = 0f,
     val bedMaxX: Float = 270f,
     val bedMaxY: Float = 270f,
+    val bedMaxZ: Float = 250f,
+    val nozzleDiameter: Double = 0.4,
     val toolheadX: Float? = null,
     val toolheadY: Float? = null,
     val toolheadZ: Float? = null,
@@ -561,14 +598,50 @@ class MoonrakerClient {
     private val laneDataTemps = mutableMapOf<Int, Pair<String, Int>>()
     private val macroParamRegex = Regex("""params\.([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*default\(([^)]*)\))?""")
 
+    private data class MultiAceToolheadMeta(
+        val material: String = "",
+        val subType: String = "",
+        val brand: String = "",
+        val colorHex: Long? = null,
+        val temp: Int? = null,
+        val loaded: Boolean? = null,
+        val aceIndex: Int? = null,
+        val aceSlot: Int? = null,
+        val feeder: Boolean = false,
+        val manual: Boolean = false,
+        val channelState: String = "",
+        val channelError: String = ""
+    )
+    private val multiAceToolheadMeta = java.util.concurrent.ConcurrentHashMap<Int, MultiAceToolheadMeta>()
+    @Volatile private var aceRestLastAttemptMs = 0L
+    @Volatile private var materialsFetchLastMs = 0L
+    private var acePollFuture: ScheduledFuture<*>? = null
+
     private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor()
+    private val snapmakerRpcExecutor = Executors.newCachedThreadPool()
     private var reconnectFuture: ScheduledFuture<*>? = null
+    private var snapmakerPollFuture: ScheduledFuture<*>? = null
     @Volatile private var shouldReconnect = false
     @Volatile private var lastHostAndPort: String = ""
+    @Volatile private var snapmakerMode: Boolean = false
+    @Volatile private var snapmakerLink: SnapmakerMqttLink? = null
+    @Volatile private var snapmakerAccount: SnapmakerCloudAccount? = null
+    @Volatile private var snapmakerSn: String = ""
+    @Volatile private var snapmakerDeviceId: String = ""
+    @Volatile private var snapmakerDeviceName: String = ""
+    @Volatile private var subscribedObjectsPayload: JSONObject? = null
+
+    val isSnapmakerCloudConnected: Boolean
+        get() = snapmakerMode
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        mainHandler.post { block() }
+    }
+
     private fun baseHttpUrl(): String {
+        if (snapmakerMode) return ""
         val clean = lastHostAndPort
             .removePrefix("https://")
             .removePrefix("http://")
@@ -581,6 +654,7 @@ class MoonrakerClient {
     }
 
     private fun camBaseUrl(): String {
+        if (snapmakerMode) return ""
         val clean = lastHostAndPort
             .removePrefix("https://")
             .removePrefix("http://")
@@ -719,6 +793,7 @@ class MoonrakerClient {
     }
 
     private fun discoverWebcamsFallbackAsync(epochHost: String) {
+        if (snapmakerMode) return
         val baseApi = baseHttpUrl()
         val camBase = camBaseUrl()
         val hostSnapshot = currentHost
@@ -890,7 +965,95 @@ class MoonrakerClient {
         sendRpc("printer.print.start", JSONObject().put("filename", filename))
     }
 
+    private fun extractSnapmakerRpcError(resp: JSONObject): String? {
+        val err = resp.opt("error")
+        return when (err) {
+            is JSONObject -> err.optString("message", "").ifBlank { err.toString() }
+            is String -> err.ifBlank { null }
+            else -> null
+        }
+    }
+
+    private fun callSnapmakerRpcSync(
+        method: String,
+        params: JSONObject = JSONObject(),
+        timeoutMs: Long = 15_000L
+    ): Pair<JSONObject?, String?> {
+        val link = snapmakerLink ?: return null to "Snapmaker Cloud není připojeno"
+        return try {
+            val resp = link.call(method, params, timeoutMs)
+            val err = extractSnapmakerRpcError(resp)
+            if (err != null) null to err else resp to null
+        } catch (e: Throwable) {
+            null to (e.message ?: "Chyba Snapmaker Cloud")
+        }
+    }
+
+    private fun callSnapmakerRpcFallbackSync(
+        methods: List<String>,
+        params: JSONObject = JSONObject(),
+        timeoutMs: Long = 15_000L
+    ): Pair<JSONObject?, String?> {
+        var lastErr: String? = null
+        for (m in methods) {
+            val (resp, err) = callSnapmakerRpcSync(m, params, timeoutMs)
+            if (resp != null) return resp to null
+            lastErr = err
+            if (err == null || (!err.contains("Method not found", true) && !err.contains("-32601"))) {
+                break
+            }
+        }
+        return null to (lastErr ?: "Chyba Snapmaker Cloud")
+    }
+
+    private fun callSnapmakerRpcAsync(
+        method: String,
+        params: JSONObject = JSONObject(),
+        timeoutMs: Long = 15_000L,
+        onDone: (JSONObject?, String?) -> Unit
+    ) {
+        val link = snapmakerLink
+        if (link == null) {
+            onDone(null, "Snapmaker Cloud není připojeno")
+            return
+        }
+        val epochTarget = lastHostAndPort
+        snapmakerRpcExecutor.execute {
+            if (!snapmakerMode || snapmakerLink !== link || lastHostAndPort != epochTarget) {
+                onDone(null, "Relace se změnila")
+                return@execute
+            }
+            val (resp, err) = callSnapmakerRpcSync(method, params, timeoutMs)
+            onDone(resp, err)
+        }
+    }
+
     fun listFiles(root: String, onResult: (List<RemoteFileItem>, String?) -> Unit) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.files.list", JSONObject().put("root", root)) { resp, err ->
+                if (resp == null) {
+                    runOnMain { onResult(emptyList(), err ?: "Chyba Snapmaker Cloud") }
+                    return@callSnapmakerRpcAsync
+                }
+                val arr = resp.optJSONArray("result")
+                val items = mutableListOf<RemoteFileItem>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        items.add(
+                            RemoteFileItem(
+                                path = o.optString("path", ""),
+                                size = o.optLong("size", 0L),
+                                modified = o.optDouble("modified", 0.0)
+                            )
+                        )
+                    }
+                }
+                items.sortByDescending { it.modified }
+                runOnMain { onResult(items, null) }
+            }
+            return
+        }
         if (lastHostAndPort.isBlank()) {
             onResult(emptyList(), "Není připojeno")
             return
@@ -938,6 +1101,10 @@ class MoonrakerClient {
     }
 
     fun downloadFileText(root: String, path: String, onResult: (String?, String?) -> Unit) {
+        if (snapmakerMode) {
+            runOnMain { onResult(null, "Stažení souboru vyžaduje LAN nebo Cloudflare připojení.") }
+            return
+        }
         val req = Request.Builder()
             .url("${baseHttpUrl()}/server/files/$root/${encodeFilePath(path)}")
             .get()
@@ -962,6 +1129,10 @@ class MoonrakerClient {
     }
 
     fun downloadFileBytes(root: String, path: String, onResult: (ByteArray?, String?) -> Unit) {
+        if (snapmakerMode) {
+            runOnMain { onResult(null, "Stažení souboru vyžaduje LAN nebo Cloudflare připojení.") }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null, "Není připojeno") }
@@ -991,6 +1162,10 @@ class MoonrakerClient {
     }
 
     fun streamGcodeToolpath(path: String, onResult: (GcodeToolpathModel?, String?) -> Unit) {
+        if (snapmakerMode) {
+            runOnMain { onResult(null, "2D náhled G-codu vyžaduje LAN nebo Cloudflare připojení.") }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null, "Není připojeno") }
@@ -1034,6 +1209,60 @@ class MoonrakerClient {
         limit: Int = 50,
         onResult: (List<PrintHistoryItem>, PrintHistoryTotals?, String?) -> Unit
     ) {
+        if (snapmakerMode) {
+            val epochTarget = lastHostAndPort
+            snapmakerRpcExecutor.execute {
+                val targetLimit = limit.coerceAtLeast(1)
+                val pageSize = 25
+                val jobs = mutableListOf<PrintHistoryItem>()
+                var start = 0
+                while (jobs.size < targetLimit) {
+                    if (!snapmakerMode || lastHostAndPort != epochTarget) return@execute
+                    val batchLimit = minOf(pageSize, targetLimit - jobs.size)
+                    val (listResp, listErr) = callSnapmakerRpcSync(
+                        "server.history.list",
+                        JSONObject().put("limit", batchLimit).put("start", start).put("order", "desc")
+                    )
+                    if (listResp == null) {
+                        if (jobs.isEmpty()) {
+                            runOnMain { onResult(emptyList(), null, listErr ?: "Chyba Snapmaker Cloud") }
+                            return@execute
+                        }
+                        break
+                    }
+                    val arr = listResp.optJSONObject("result")?.optJSONArray("jobs") ?: break
+                    if (arr.length() == 0) break
+                    for (i in 0 until arr.length()) {
+                        val j = arr.optJSONObject(i) ?: continue
+                        jobs.add(
+                            PrintHistoryItem(
+                                jobId = j.optString("job_id", "${start + i}"),
+                                filename = j.optString("filename", ""),
+                                status = j.optString("status", ""),
+                                startTimeSec = j.optDouble("start_time", 0.0).toLong(),
+                                endTimeSec = j.optDouble("end_time", 0.0).toLong(),
+                                printDurationSec = j.optDouble("print_duration", 0.0),
+                                totalDurationSec = j.optDouble("total_duration", 0.0),
+                                filamentUsedMm = j.optDouble("filament_used", 0.0)
+                            )
+                        )
+                    }
+                    if (arr.length() < batchLimit) break
+                    start += arr.length()
+                }
+                val (totResp, _) = callSnapmakerRpcSync("server.history.totals")
+                val totals = totResp?.optJSONObject("result")?.optJSONObject("job_totals")?.let { jt ->
+                    PrintHistoryTotals(
+                        totalJobs = jt.optInt("total_jobs", 0),
+                        totalTimeSec = jt.optDouble("total_time", 0.0),
+                        totalPrintTimeSec = jt.optDouble("total_print_time", 0.0),
+                        totalFilamentMm = jt.optDouble("total_filament_used", 0.0)
+                    )
+                }
+                runOnMain { onResult(jobs, totals, null) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(emptyList(), null, "Není připojeno") }
@@ -1126,6 +1355,74 @@ class MoonrakerClient {
         startPrint: Boolean = false,
         onResult: (Boolean, String?) -> Unit
     ) {
+        if (snapmakerMode) {
+            if (root != "gcodes") {
+                runOnMain { onResult(false, "Zápis jinam než do G-code vyžaduje LAN nebo Cloudflare.") }
+                return
+            }
+            val account = snapmakerAccount
+            if (account == null) {
+                runOnMain { onResult(false, "Chybí Snapmaker Cloud účet.") }
+                return
+            }
+            val epochTarget = lastHostAndPort
+            snapmakerRpcExecutor.execute {
+                if (!snapmakerMode || lastHostAndPort != epochTarget) return@execute
+                val fileName = path.substringAfterLast("/").ifBlank { "print.gcode" }
+                val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                val fileType = if (ext == "3mf") "3mf" else "gcode"
+                val cloudUrl = try {
+                    account.uploadFileToCloud(snapmakerDeviceId, fileName, bytes)
+                } catch (e: Throwable) {
+                    runOnMain { onResult(false, e.message ?: "Nahrání do Snapmaker Cloudu selhalo.") }
+                    return@execute
+                }
+                val pullParams = JSONObject().apply {
+                    put("url", cloudUrl)
+                    put("type", fileType)
+                    put("auto_start", false)
+                    put("size", bytes.size)
+                }
+                val (pullResp, pullErr) = callSnapmakerRpcSync("server.files.pull", pullParams, timeoutMs = 30_000L)
+                if (pullResp == null) {
+                    runOnMain { onResult(false, pullErr ?: "Tiskárna odmítla stažení souboru z cloudu.") }
+                    return@execute
+                }
+                var savedName = pullResp.optJSONObject("result")?.optString("filename", "")?.trim().orEmpty()
+                    .ifBlank { fileName }
+                val deadlineMs = System.currentTimeMillis() + 120_000L
+                while (System.currentTimeMillis() < deadlineMs) {
+                    Thread.sleep(500L)
+                    if (!snapmakerMode || lastHostAndPort != epochTarget) return@execute
+                    val (statResp, _) = callSnapmakerRpcSync("server.files.get_status", JSONObject(), timeoutMs = 10_000L)
+                    val res = statResp?.optJSONObject("result") ?: continue
+                    val st = res.optString("state", "").trim().lowercase(Locale.ROOT)
+                    val errDetail = res.optString("error", "").trim()
+                        .ifBlank { res.optString("message", "").trim() }
+                    if (st == "error" || st == "failed") {
+                        runOnMain { onResult(false, errDetail.ifBlank { "Stažení G-codu na tiskárně selhalo." }) }
+                        return@execute
+                    }
+                    val fn = res.optString("filename", "").trim()
+                    if (fn.isNotBlank()) savedName = fn
+                    if (st != "downloading") break
+                }
+                val (metaResp, _) = callSnapmakerRpcSync("server.files.metadata", JSONObject().put("filename", savedName), timeoutMs = 10_000L)
+                if (metaResp == null && savedName != fileName) {
+                    val (fallbackMeta, _) = callSnapmakerRpcSync("server.files.metadata", JSONObject().put("filename", fileName), timeoutMs = 10_000L)
+                    if (fallbackMeta != null) savedName = fileName
+                }
+                if (startPrint) {
+                    val (startResp, startErr) = callSnapmakerRpcSync("printer.print.start", JSONObject().put("filename", savedName))
+                    if (startResp == null) {
+                        runOnMain { onResult(false, startErr ?: "Soubor nahrán, ale spuštění tisku selhalo.") }
+                        return@execute
+                    }
+                }
+                runOnMain { onResult(true, null) }
+            }
+            return
+        }
         val fileName = path.substringAfterLast("/")
         val dirPath = if (path.contains("/")) path.substringBeforeLast("/") else ""
 
@@ -1168,6 +1465,17 @@ class MoonrakerClient {
     }
 
     fun deleteFile(root: String, path: String, onResult: (Boolean, String?) -> Unit) {
+        if (snapmakerMode) {
+            val cleanRoot = root.trim().trim('/')
+            val cleanPath = path.trim().trimStart('/')
+            callSnapmakerRpcAsync(
+                "server.files.delete_file",
+                JSONObject().put("path", "$cleanRoot/$cleanPath")
+            ) { resp, err ->
+                runOnMain { onResult(resp != null, err) }
+            }
+            return
+        }
         val req = Request.Builder()
             .url("${baseHttpUrl()}/server/files/$root/${encodeFilePath(path)}")
             .delete()
@@ -1191,6 +1499,15 @@ class MoonrakerClient {
     }
 
     fun moveFile(source: String, dest: String, onResult: (Boolean, String?) -> Unit) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync(
+                "server.files.move",
+                JSONObject().put("source", source).put("dest", dest)
+            ) { resp, err ->
+                runOnMain { onResult(resp != null, err) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(false, "Není připojeno") }
@@ -1227,6 +1544,26 @@ class MoonrakerClient {
     fun fetchGcodeThumbnail(path: String, onResult: (Bitmap?) -> Unit) {
         thumbCache.get(path)?.let { cached ->
             onResult(cached)
+            return
+        }
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync(
+                "server.files.thumbnails_base64",
+                JSONObject().put("path", path),
+                timeoutMs = 15_000L
+            ) { resp, _ ->
+                val resObj = resp?.optJSONObject("result") ?: resp
+                val b64 = resObj?.optString("data", "")?.trim().orEmpty()
+                val bmp = if (b64.isNotBlank()) {
+                    val cleanB64 = b64.substringAfter("base64,", b64).replace(Regex("\\s+"), "")
+                    runCatching {
+                        val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                        if (bytes.isNotEmpty()) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+                    }.getOrNull()
+                } else null
+                if (bmp != null) thumbCache.put(path, bmp)
+                runOnMain { onResult(bmp) }
+            }
             return
         }
         if (lastHostAndPort.isBlank()) {
@@ -1312,9 +1649,26 @@ class MoonrakerClient {
 
     fun connect(endpoint: String) {
         reconnectFuture?.cancel(false)
+        acePollFuture?.cancel(false)
+        acePollFuture = null
+        snapmakerPollFuture?.cancel(false)
+        snapmakerPollFuture = null
+        val oldLink = snapmakerLink
+        snapmakerLink = null
+        oldLink?.close()
+        snapmakerMode = false
+        snapmakerAccount = null
+        snapmakerSn = ""
+        snapmakerDeviceId = ""
+        snapmakerDeviceName = ""
+        subscribedObjectsPayload = null
+
         shouldReconnect = true
         val isSameHost = (endpoint == lastHostAndPort)
         lastHostAndPort = endpoint
+        if (!isSameHost) {
+            multiAceToolheadMeta.clear()
+        }
 
         webSocket?.close(1000, "Reconnect")
         webSocket = null
@@ -1382,12 +1736,230 @@ class MoonrakerClient {
         })
     }
 
+    fun connectSnapmakerCloud(
+        account: SnapmakerCloudAccount,
+        sn: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ) {
+        val cleanSn = sn.trim()
+        if (cleanSn.isBlank()) {
+            disconnect()
+            return
+        }
+        reconnectFuture?.cancel(false)
+        acePollFuture?.cancel(false)
+        acePollFuture = null
+        snapmakerPollFuture?.cancel(false)
+        snapmakerPollFuture = null
+        val oldLink = snapmakerLink
+        snapmakerLink = null
+        oldLink?.close()
+
+        webSocket?.close(1000, "Switch to Snapmaker Cloud")
+        webSocket = null
+
+        val targetKey = "snapmaker://$cleanSn"
+        val isSameTarget = (targetKey == lastHostAndPort)
+        lastHostAndPort = targetKey
+        if (!isSameTarget) {
+            multiAceToolheadMeta.clear()
+        }
+
+        snapmakerMode = true
+        snapmakerAccount = account
+        snapmakerSn = cleanSn
+        snapmakerDeviceId = deviceId.trim()
+        snapmakerDeviceName = deviceName.trim()
+        subscribedObjectsPayload = null
+        isHttps = false
+        currentHost = cleanSn
+        shouldReconnect = true
+
+        val label = deviceName.trim().ifBlank { cleanSn }
+        if (isSameTarget) {
+            _state.update { it.copy(connected = false, statusText = "Připojuji přes Snapmaker Cloud ($label)...", hasExtendedFw = false) }
+        } else {
+            _state.value = PrinterState(connected = false, statusText = "Připojuji přes Snapmaker Cloud ($label)...", hasExtendedFw = false)
+        }
+
+        lateinit var link: SnapmakerMqttLink
+        link = SnapmakerMqttLink(
+            account = account,
+            sn = cleanSn,
+            deviceId = deviceId.trim(),
+            onUnsolicitedMessage = { topic, payload ->
+                if (!snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return@SnapmakerMqttLink
+                handleSnapmakerMqttPayload(topic, payload, label)
+            },
+            onConnectionStateChanged = { brokerConnected, message ->
+                if (!snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return@SnapmakerMqttLink
+                if (brokerConnected) {
+                    _state.update {
+                        it.copy(
+                            statusText = if (it.connected) "Připojeno přes Snapmaker Cloud ($label)"
+                            else "Snapmaker Cloud připojen, ověřuji tiskárnu ($label)...",
+                            hasExtendedFw = false
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(connected = false, statusText = message, hasExtendedFw = false) }
+                    if (shouldReconnect) {
+                        scheduleReconnect()
+                    }
+                }
+            }
+        )
+        snapmakerLink = link
+
+        fun scheduleSnapmakerPrinterProbe() {
+            if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return
+            reconnectFuture?.cancel(false)
+            reconnectFuture = reconnectExecutor.schedule({
+                if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return@schedule
+                if (!link.isConnected) {
+                    scheduleReconnect()
+                    return@schedule
+                }
+                bootstrapSnapmakerPrinter(link, targetKey, label, ::scheduleSnapmakerPrinterProbe)
+            }, 10, TimeUnit.SECONDS)
+        }
+
+        reconnectExecutor.execute {
+            if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) {
+                return@execute
+            }
+            try {
+                link.ensureConnected()
+                bootstrapSnapmakerPrinter(link, targetKey, label, ::scheduleSnapmakerPrinterProbe)
+            } catch (e: SnapmakerSignedOutException) {
+                shouldReconnect = false
+                _state.update { it.copy(connected = false, statusText = e.message ?: "Odhlášeno ze Snapmaker Cloud") }
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        statusText = "${e.message ?: "Snapmaker Cloud nedostupný"} – zkouším znovu za 3 s..."
+                    )
+                }
+                scheduleReconnect()
+            }
+        }
+    }
+
+    private fun bootstrapSnapmakerPrinter(
+        link: SnapmakerMqttLink,
+        targetKey: String,
+        label: String,
+        onPrinterTimeout: () -> Unit
+    ) {
+        if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return
+        try {
+            laneDataTemps.clear()
+            afcLaneNames = emptyList()
+
+            val objListId = reqCounter.getAndIncrement()
+            listObjectsReqId = objListId
+            val objListResp = link.call("printer.objects.list")
+            if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return
+            _state.update { it.copy(connected = true, statusText = "Připojeno přes Snapmaker Cloud ($label)", hasExtendedFw = false) }
+            objListResp.put("id", objListId)
+            handleMessage(objListResp.toString())
+
+            fetchDevicePower()
+            fetchJobQueue()
+            fetchSpoolman()
+            fetchAnnouncements()
+            fetchThrottledState()
+            webcamsReqId = sendRpc("server.webcams.list")
+            laneDataReqId = sendRpc("server.database.get_item", JSONObject().put("namespace", "lane_data"))
+            gcodeHelpReqId = sendRpc("printer.gcode.help")
+            configQueryReqId = sendRpc(
+                "printer.objects.query",
+                JSONObject().put("objects", JSONObject().put("configfile", JSONArray(listOf("settings"))))
+            )
+            runCatching { link.call("server.gcode.enable_output", JSONObject()) }
+
+            snapmakerPollFuture?.cancel(false)
+            snapmakerPollFuture = reconnectExecutor.scheduleAtFixedRate({
+                if (!shouldReconnect || !snapmakerMode || snapmakerLink !== link || lastHostAndPort != targetKey) return@scheduleAtFixedRate
+                val subObjs = subscribedObjectsPayload ?: return@scheduleAtFixedRate
+                if (!link.isConnected) return@scheduleAtFixedRate
+                try {
+                    val resp = link.call("printer.objects.query", JSONObject().put("objects", subObjs))
+                    resp.remove("id")
+                    handleMessage(resp.toString())
+                } catch (e: SnapmakerSignedOutException) {
+                    shouldReconnect = false
+                    _state.update { it.copy(connected = false, statusText = e.message ?: "Odhlášeno ze Snapmaker Cloud") }
+                } catch (_: Throwable) {
+                }
+            }, 2500L, 2500L, TimeUnit.MILLISECONDS)
+        } catch (e: SnapmakerSignedOutException) {
+            shouldReconnect = false
+            _state.update { it.copy(connected = false, statusText = e.message ?: "Odhlášeno ze Snapmaker Cloud") }
+        } catch (e: Throwable) {
+            if (link.isConnected) {
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        statusText = "Tiskárna ($label) je v Snapmaker Cloudu offline – čekám na odpověď..."
+                    )
+                }
+                onPrinterTimeout()
+            } else {
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        statusText = "${e.message ?: "Snapmaker Cloud nedostupný"} – zkouším znovu za 3 s..."
+                    )
+                }
+                scheduleReconnect()
+            }
+        }
+    }
+
+    private fun handleSnapmakerMqttPayload(topic: String, payload: String, label: String = snapmakerDeviceName.ifBlank { snapmakerSn }) {
+        val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return
+        if (obj.has("method") || obj.has("result")) {
+            if (snapmakerMode && !_state.value.connected) {
+                _state.update { it.copy(connected = true, statusText = "Připojeno přes Snapmaker Cloud ($label)", hasExtendedFw = false) }
+            }
+            handleMessage(payload)
+            return
+        }
+        val statusObj = obj.optJSONObject("status")
+        if (statusObj != null) {
+            if (snapmakerMode && !_state.value.connected) {
+                _state.update { it.copy(connected = true, statusText = "Připojeno přes Snapmaker Cloud ($label)", hasExtendedFw = false) }
+            }
+            applyStatusUpdate(statusObj)
+            return
+        }
+        if (topic.endsWith("/status") && (
+                obj.has("webhooks") || obj.has("toolhead") || obj.has("heater_bed") ||
+                    obj.has("print_stats") || obj.has("extruder") || obj.has("display_status") ||
+                    obj.has("virtual_sdcard")
+                )
+        ) {
+            if (snapmakerMode && !_state.value.connected) {
+                _state.update { it.copy(connected = true, statusText = "Připojeno přes Snapmaker Cloud ($label)", hasExtendedFw = false) }
+            }
+            applyStatusUpdate(obj)
+        }
+    }
+
     private fun scheduleReconnect() {
         if (!shouldReconnect || lastHostAndPort.isBlank()) return
+        val targetKey = lastHostAndPort
         reconnectFuture?.cancel(false)
         reconnectFuture = reconnectExecutor.schedule({
-            if (shouldReconnect && lastHostAndPort.isNotBlank()) {
-                connect(lastHostAndPort)
+            if (!shouldReconnect || lastHostAndPort != targetKey) return@schedule
+            if (snapmakerMode) {
+                val acc = snapmakerAccount ?: return@schedule
+                connectSnapmakerCloud(acc, snapmakerSn, snapmakerDeviceId, snapmakerDeviceName)
+            } else {
+                connect(targetKey)
             }
         }, 3, TimeUnit.SECONDS)
     }
@@ -1395,6 +1967,20 @@ class MoonrakerClient {
     fun disconnect() {
         shouldReconnect = false
         reconnectFuture?.cancel(false)
+        acePollFuture?.cancel(false)
+        acePollFuture = null
+        snapmakerPollFuture?.cancel(false)
+        snapmakerPollFuture = null
+        val oldLink = snapmakerLink
+        snapmakerLink = null
+        oldLink?.close()
+        snapmakerMode = false
+        snapmakerAccount = null
+        snapmakerSn = ""
+        snapmakerDeviceId = ""
+        snapmakerDeviceName = ""
+        subscribedObjectsPayload = null
+        multiAceToolheadMeta.clear()
         webSocket?.close(1000, "Client disconnect")
         webSocket = null
     }
@@ -1404,31 +1990,70 @@ class MoonrakerClient {
         lastHostAndPort = ""
         currentHost = ""
         isHttps = false
+        multiAceToolheadMeta.clear()
         _state.value = PrinterState()
     }
 
     private fun checkExtendedFw(cleanEndpoint: String) {
-        if (cleanEndpoint.isBlank()) return
+        if (snapmakerMode || cleanEndpoint.isBlank()) return
+        val hostPart = cleanEndpoint.substringBefore("/").trim()
         val url = if (isHttps) {
-            "https://$cleanEndpoint/firmware-config/"
+            "https://$hostPart/firmware-config/"
         } else {
-            "http://${cleanEndpoint.substringBefore(":")}/firmware-config/"
+            val cleanedHostPort = if (hostPart.endsWith(":7125") || hostPart.endsWith(":7126")) {
+                hostPart.substringBefore(":")
+            } else {
+                hostPart
+            }
+            "http://$cleanedHostPort/firmware-config/"
         }
-        val req = Request.Builder().url(url).head().build()
-        httpClient.newCall(req).enqueue(object : Callback {
+
+        fun probeGetFallback() {
+            val getReq = Request.Builder().url(url).get().build()
+            httpClient.newCall(getReq).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    _state.update { it.copy(hasExtendedFw = false) }
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    val exists = response.code in 200..399
+                    response.close()
+                    _state.update { it.copy(hasExtendedFw = exists) }
+                }
+            })
+        }
+
+        val headReq = Request.Builder().url(url).head().build()
+        httpClient.newCall(headReq).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                _state.update { it.copy(hasExtendedFw = false) }
+                probeGetFallback()
             }
             override fun onResponse(call: Call, response: Response) {
-                val exists = response.isSuccessful
+                val code = response.code
                 response.close()
-                _state.update { it.copy(hasExtendedFw = exists) }
+                if (code in 200..399) {
+                    _state.update { it.copy(hasExtendedFw = true) }
+                } else {
+                    probeGetFallback()
+                }
             }
         })
     }
 
     private fun sendRpc(method: String, params: JSONObject? = null): Int {
         val id = reqCounter.getAndIncrement()
+        if (snapmakerMode) {
+            val link = snapmakerLink ?: return id
+            val epochTarget = lastHostAndPort
+            snapmakerRpcExecutor.execute {
+                if (!snapmakerMode || snapmakerLink !== link || lastHostAndPort != epochTarget) return@execute
+                runCatching {
+                    val resp = link.call(method, params ?: JSONObject())
+                    resp.put("id", id)
+                    handleMessage(resp.toString())
+                }
+            }
+            return id
+        }
         val payload = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("method", method)
@@ -1496,23 +2121,61 @@ class MoonrakerClient {
     fun detachToolhead() = sendGcode("PARK_EXTRUDER")
 
     fun loadFilament(index: Int, temp: Int) {
-        sendGcode("T$index\nM109 S$temp\nM83\nG1 E60 F300")
+        if (hasGcodeCommand("ACE_LOAD_HEAD") || _state.value.multiAce.detected) {
+            val tool = _state.value.toolheads.firstOrNull { it.index == index }
+            val cmd = if (tool?.aceIndex != null && tool.aceSlot != null && !tool.feeder && !tool.manual) {
+                "ACE_LOAD_HEAD HEAD=$index ACE=${tool.aceIndex} SLOT=${tool.aceSlot}"
+            } else {
+                "ACE_LOAD_HEAD HEAD=$index"
+            }
+            sendGcode(cmd)
+            scheduleDelayedAceRefresh(1200L)
+        } else {
+            sendGcode("T$index\nM109 S$temp\nM83\nG1 E60 F300")
+        }
     }
 
     fun unloadFilament(index: Int, temp: Int) {
-        sendGcode("T$index\nM109 S$temp\nM83\nG1 E-60 F300")
+        if (hasGcodeCommand("ACE_UNLOAD_HEAD") || _state.value.multiAce.detected) {
+            sendGcode("ACE_UNLOAD_HEAD HEAD=$index")
+            scheduleDelayedAceRefresh(1200L)
+        } else {
+            sendGcode("T$index\nM109 S$temp\nM83\nG1 E-60 F300")
+        }
     }
 
-    fun setFilamentConfig(index: Int, material: String, colorHex: Long, subType: String = "") {
-        if (!_state.value.supportsPrinterFilamentConfig) return
+    fun setFilamentConfig(index: Int, material: String, colorHex: Long, subType: String = "", vendor: String = "") {
         val tool = _state.value.toolheads.getOrNull(index)
-        if (tool != null && !tool.filamentEditable) return
+        val cleanMat = material.trim().replace("'", "").replace("\"", "").replace("\n", " ")
+        val cleanSub = subType.trim().replace("'", "").replace("\"", "").replace("\n", " ")
+        val cleanVendor = vendor.trim().replace("'", "").replace("\"", "").replace("\n", " ")
+        if (tool != null && tool.aceIndex != null && tool.aceSlot != null && !tool.feeder && !tool.manual && _state.value.multiAce.detected) {
+            aceSetSlotOverride(
+                unitIdx = tool.aceIndex,
+                slotIdx = tool.aceSlot,
+                material = cleanMat.ifBlank { "PLA" },
+                colorHex = colorHex,
+                brand = cleanVendor.ifBlank { tool.filamentVendor ?: "Generic" },
+                subType = cleanSub.ifBlank { tool.filamentSubType ?: "Basic" }
+            )
+            return
+        }
+        if (!_state.value.supportsPrinterFilamentConfig && !hasGcodeCommand("SET_PRINT_FILAMENT_CONFIG")) return
+        if (tool != null && !tool.filamentEditable && tool.filamentOfficial) return
+        val rgba = String.format(Locale.US, "%06XFF", (colorHex and 0xFFFFFFL))
+        if (afcLaneNames.isEmpty() && hasGcodeCommand("SET_PRINT_FILAMENT_CONFIG")) {
+            val parts = mutableListOf("SET_PRINT_FILAMENT_CONFIG", "CONFIG_EXTRUDER=$index")
+            if (cleanMat.isNotBlank()) parts.add("FILAMENT_TYPE=\"$cleanMat\"")
+            parts.add("FILAMENT_COLOR_RGBA=$rgba")
+            if (cleanVendor.isNotBlank()) parts.add("VENDOR=\"$cleanVendor\"")
+            if (cleanSub.isNotBlank()) parts.add("FILAMENT_SUBTYPE=\"$cleanSub\"")
+            sendGcode(parts.joinToString(" "))
+            scheduleDelayedAceRefresh(1000L)
+            return
+        }
         val laneName = afcLaneNames.firstOrNull { it.endsWith("E$index", ignoreCase = true) }
             ?.removePrefix("AFC_lane ")
             ?: "E$index"
-        val cleanMat = material.trim().replace("'", "").replace("\n", " ")
-        val cleanSub = subType.trim().replace("'", "").replace("\n", " ")
-        val rgba = String.format(Locale.US, "%06XFF", (colorHex and 0xFFFFFFL))
         val cmds = buildList {
             if (cleanMat.isNotBlank() && !cleanMat.contains(" ")) {
                 val subPart = if (cleanSub.isNotBlank() && !cleanSub.contains(" ")) " SUBTYPE=$cleanSub" else ""
@@ -1573,6 +2236,12 @@ class MoonrakerClient {
     fun pidCalibrate(heater: String, target: Int) =
         sendGcode("PID_CALIBRATE HEATER=$heater TARGET=$target")
 
+    private fun hasGcodeCommand(name: String): Boolean {
+        val st = _state.value
+        return st.macroInfos.any { it.name.equals(name, ignoreCase = true) } ||
+            st.gcodeHelp.keys.any { it.equals(name, ignoreCase = true) }
+    }
+
     private fun findMacroInfo(vararg names: String): MacroInfo? {
         val infos = _state.value.macroInfos
         for (n in names) {
@@ -1590,7 +2259,10 @@ class MoonrakerClient {
         return fallback
     }
 
-    private fun buildAceUnitArg(macro: MacroInfo?, unitIdx: Int): String? {
+    private fun buildAceUnitArg(macro: MacroInfo?, unitIdx: Int, commandName: String = ""): String? {
+        if (macro == null && ((commandName.isNotBlank() && hasGcodeCommand(commandName)) || _state.value.multiAce.detected)) {
+            return "ACE=$unitIdx"
+        }
         val multi = _state.value.aceUnitStates.size > 1 || unitIdx > 0
         val explicit = macro?.params?.firstOrNull { p ->
             p.name.equals("INSTANCE", true) || p.name.equals("ACE", true) || p.name.equals("UNIT", true)
@@ -1604,20 +2276,22 @@ class MoonrakerClient {
 
     fun aceFeed(unitIdx: Int, slotIdx: Int, length: Int = 50) {
         val m = findMacroInfo("ACE_FEED")
-        val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+        val pSlot = pickMacroParamName(m, if (m == null && _state.value.multiAce.detected) "SLOT" else "INDEX", "INDEX", "SLOT")
         val pLen = pickMacroParamName(m, "LENGTH", "LENGTH", "DISTANCE")
         val parts = mutableListOf("ACE_FEED", "$pSlot=$slotIdx", "$pLen=$length")
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        buildAceUnitArg(m, unitIdx, "ACE_FEED")?.let { parts.add(it) }
         sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh()
     }
 
     fun aceRetract(unitIdx: Int, slotIdx: Int, length: Int = 50) {
         val m = findMacroInfo("ACE_RETRACT")
-        val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+        val pSlot = pickMacroParamName(m, if (m == null && _state.value.multiAce.detected) "SLOT" else "INDEX", "INDEX", "SLOT")
         val pLen = pickMacroParamName(m, "LENGTH", "LENGTH", "DISTANCE")
         val parts = mutableListOf("ACE_RETRACT", "$pSlot=$slotIdx", "$pLen=$length")
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        buildAceUnitArg(m, unitIdx, "ACE_RETRACT")?.let { parts.add(it) }
         sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh()
     }
 
     fun aceStop(unitIdx: Int, slotIdx: Int) {
@@ -1633,20 +2307,22 @@ class MoonrakerClient {
         val m = findMacroInfo(targetMacro)
         val parts = mutableListOf(targetMacro)
         if (m == null || m.params.any { it.name.equals("INDEX", true) || it.name.equals("SLOT", true) }) {
-            val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+            val pSlot = pickMacroParamName(m, if (m == null && _state.value.multiAce.detected) "SLOT" else "INDEX", "INDEX", "SLOT")
             parts.add("$pSlot=$slotIdx")
         }
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        buildAceUnitArg(m, unitIdx, targetMacro)?.let { parts.add(it) }
         sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh()
     }
 
     fun aceParkToToolhead(unitIdx: Int, slotIdx: Int) {
         val m = findMacroInfo("ACE_PARK_TO_TOOLHEAD")
-        if (m != null || _state.value.multiAce.hasParkMacro) {
+        if (m != null || hasGcodeCommand("ACE_PARK_TO_TOOLHEAD")) {
             val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
             val parts = mutableListOf("ACE_PARK_TO_TOOLHEAD", "$pSlot=$slotIdx")
-            buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+            buildAceUnitArg(m, unitIdx, "ACE_PARK_TO_TOOLHEAD")?.let { parts.add(it) }
             sendGcode(parts.joinToString(" "))
+            scheduleDelayedAceRefresh()
         } else {
             aceChangeTool(unitIdx * 4 + slotIdx)
         }
@@ -1654,28 +2330,56 @@ class MoonrakerClient {
 
     fun aceChangeTool(toolIdx: Int) {
         val m = findMacroInfo("ACE_CHANGE_TOOL")
-        if (m != null || _state.value.multiAce.hasChangeToolMacro) {
+        if (m != null) {
             val pTool = pickMacroParamName(m, "TOOL", "TOOL", "INDEX", "T")
             sendGcode("ACE_CHANGE_TOOL $pTool=$toolIdx")
+        } else if (hasGcodeCommand("ACE_TOOL")) {
+            sendGcode("ACE_TOOL TOOL=$toolIdx")
+        } else if (hasGcodeCommand("ACE_CHANGE_TOOL") || _state.value.multiAce.hasChangeToolMacro) {
+            sendGcode("ACE_CHANGE_TOOL TOOL=$toolIdx")
         } else {
             sendGcode("T$toolIdx")
         }
+        scheduleDelayedAceRefresh()
     }
 
     fun aceStartDryer(unitIdx: Int, temp: Int, durationMin: Int) {
-        val m = findMacroInfo("ACE_START_DRYING")
-        val pTemp = pickMacroParamName(m, "TEMP", "TEMP", "TEMPERATURE")
-        val pDur = pickMacroParamName(m, "DURATION", "DURATION", "TIME")
-        val parts = mutableListOf("ACE_START_DRYING", "$pTemp=$temp", "$pDur=$durationMin")
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
-        sendGcode(parts.joinToString(" "))
+        val mDry = findMacroInfo("ACE_START_DRYING")
+        if (hasGcodeCommand("ACE_DRY") || (_state.value.multiAce.detected && mDry == null)) {
+            sendGcode("ACE_DRY ACE=$unitIdx TEMP=$temp DURATION=$durationMin")
+        } else {
+            val pTemp = pickMacroParamName(mDry, "TEMP", "TEMP", "TEMPERATURE")
+            val pDur = pickMacroParamName(mDry, "DURATION", "DURATION", "TIME")
+            val parts = mutableListOf("ACE_START_DRYING", "$pTemp=$temp", "$pDur=$durationMin")
+            buildAceUnitArg(mDry, unitIdx, "ACE_START_DRYING")?.let { parts.add(it) }
+            sendGcode(parts.joinToString(" "))
+        }
+        scheduleDelayedAceRefresh()
     }
 
     fun aceStopDryer(unitIdx: Int) {
         val m = findMacroInfo("ACE_STOP_DRYING")
         val parts = mutableListOf("ACE_STOP_DRYING")
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        buildAceUnitArg(m, unitIdx, "ACE_STOP_DRYING")?.let { parts.add(it) }
         sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh()
+    }
+
+    fun aceSetAutoDry(
+        unitIdx: Int,
+        enable: Boolean,
+        rhStart: Int = 45,
+        rhEnd: Int = 35,
+        temp: Int = 50,
+        addTime: Int = 60
+    ) {
+        val en = if (enable) 1 else 0
+        val rs = rhStart.coerceIn(5, 95)
+        val re = rhEnd.coerceIn(1, 94).coerceAtMost((rs - 1).coerceAtLeast(1))
+        val t = temp.coerceIn(35, 80)
+        val add = addTime.coerceIn(0, 600)
+        sendGcode("ACE_SET_AUTO_DRY ACE=$unitIdx ENABLE=$en RH_START=$rs RH_END=$re TEMP=$t ADD_TIME=$add")
+        scheduleDelayedAceRefresh()
     }
 
     fun aceSetFeedAssist(unitIdx: Int, slotIdx: Int, enable: Boolean) {
@@ -1683,11 +2387,234 @@ class MoonrakerClient {
         val m = findMacroInfo(macroName)
         val parts = mutableListOf(macroName)
         if (enable || (m != null && m.params.any { it.name.equals("INDEX", true) || it.name.equals("SLOT", true) })) {
-            val pSlot = pickMacroParamName(m, "INDEX", "INDEX", "SLOT")
+            val pSlot = pickMacroParamName(m, if (m == null && _state.value.multiAce.detected) "SLOT" else "INDEX", "INDEX", "SLOT")
             parts.add("$pSlot=$slotIdx")
         }
-        buildAceUnitArg(m, unitIdx)?.let { parts.add(it) }
+        buildAceUnitArg(m, unitIdx, macroName)?.let { parts.add(it) }
         sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh()
+    }
+
+    private fun multiAceBaseUrls(): List<String> {
+        val camBase = camBaseUrl()
+        val base = baseHttpUrl()
+        return listOfNotNull(
+            camBase.takeIf { it.isNotBlank() },
+            base.takeIf { it.isNotBlank() }
+        ).distinct()
+    }
+
+    private fun executeMultiAceHttp(
+        method: String,
+        subPath: String,
+        bodyJson: JSONObject? = null,
+        onDone: ((Boolean, String?) -> Unit)? = null
+    ) {
+        if (snapmakerMode) {
+            onDone?.invoke(false, "MultiACE HTTP vyžaduje LAN nebo Cloudflare připojení.")
+            return
+        }
+        val bases = multiAceBaseUrls()
+        if (bases.isEmpty()) {
+            onDone?.invoke(false, "Není připojeno")
+            return
+        }
+        val path = if (subPath.startsWith("/")) subPath else "/$subPath"
+        fun tryIdx(i: Int, lastErr: String?) {
+            if (i >= bases.size) {
+                onDone?.invoke(false, lastErr ?: "multiACE HTTP chyba")
+                return
+            }
+            val url = "${bases[i]}/multiace$path"
+            val builder = Request.Builder().url(url)
+            val reqBody = bodyJson?.toString()?.toRequestBody("application/json".toMediaType())
+                ?: if (method.equals("POST", true) || method.equals("PUT", true)) {
+                    "{}".toRequestBody("application/json".toMediaType())
+                } else null
+            builder.method(method.uppercase(Locale.US), reqBody)
+            httpClient.newCall(builder.build()).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = tryIdx(i + 1, e.message)
+                override fun onResponse(call: Call, response: Response) {
+                    val ok = response.isSuccessful
+                    val msg = response.use { res -> if (ok) res.body?.string() else "HTTP ${res.code}: ${res.body?.string()?.take(180)}" }
+                    if (ok) {
+                        onDone?.invoke(true, msg)
+                    } else if (response.code == 404 || response.code >= 500) {
+                        tryIdx(i + 1, msg)
+                    } else {
+                        onDone?.invoke(false, msg)
+                    }
+                }
+            })
+        }
+        tryIdx(0, null)
+    }
+
+    fun aceSetSlotOverride(
+        unitIdx: Int,
+        slotIdx: Int,
+        material: String,
+        colorHex: Long,
+        brand: String = "Generic",
+        subType: String = "Basic"
+    ) {
+        val hexStr = String.format(Locale.US, "#%06x", colorHex and 0xFFFFFFL)
+        val body = JSONObject().apply {
+            put("ace", unitIdx)
+            put("slot", slotIdx)
+            put("material", material.trim())
+            put("brand", brand.trim())
+            put("subtype", subType.trim())
+            put("color", hexStr)
+        }
+        executeMultiAceHttp("POST", "/api/slot-override", body) { ok, _ ->
+            if (ok) {
+                if (hasGcodeCommand("MULTIACE_REFRESH_OVERRIDES")) sendGcode("MULTIACE_REFRESH_OVERRIDES")
+                scheduleDelayedAceRefresh(250L)
+            }
+        }
+    }
+
+    fun aceClearSlotOverride(unitIdx: Int, slotIdx: Int) {
+        executeMultiAceHttp("DELETE", "/api/slot-override/$unitIdx/$slotIdx") { ok, _ ->
+            if (ok) {
+                if (hasGcodeCommand("MULTIACE_REFRESH_OVERRIDES")) sendGcode("MULTIACE_REFRESH_OVERRIDES")
+                scheduleDelayedAceRefresh(250L)
+            }
+        }
+    }
+
+    fun multiAceSetMode(mode: String) {
+        val m = mode.trim().lowercase(Locale.US)
+        if (m !in setOf("normal", "single", "head", "multi")) return
+        val cmd = if (hasGcodeCommand("SET_ACE_MODE")) "SET_ACE_MODE MODE=$m" else "ACE_RUN_MODE_SWITCH MODE=$m"
+        sendGcode(cmd)
+        scheduleDelayedAceRefresh(1200L)
+    }
+
+    fun multiAceSetHeadAce(headIdx: Int, aceIdx: Int) {
+        if (snapmakerMode) {
+            sendGcode("ACE_SET_HEAD_ACE HEAD=$headIdx ACE=$aceIdx")
+            scheduleDelayedAceRefresh(350L)
+            return
+        }
+        val body = JSONObject().put("head", headIdx).put("ace", aceIdx)
+        executeMultiAceHttp("POST", "/api/head-ace", body) { ok, _ ->
+            if (!ok) sendGcode("ACE_SET_HEAD_ACE HEAD=$headIdx ACE=$aceIdx")
+            scheduleDelayedAceRefresh(350L)
+        }
+    }
+
+    fun multiAceSetHeadFeeder(headIdx: Int, enable: Boolean) {
+        if (snapmakerMode) {
+            sendGcode("ACE_SET_HEAD_FEEDER HEAD=$headIdx ENABLE=${if (enable) 1 else 0}")
+            scheduleDelayedAceRefresh(350L)
+            return
+        }
+        val body = JSONObject().put("head", headIdx).put("enable", enable)
+        executeMultiAceHttp("POST", "/api/head-feeder", body) { ok, _ ->
+            if (!ok) sendGcode("ACE_SET_HEAD_FEEDER HEAD=$headIdx ENABLE=${if (enable) 1 else 0}")
+            scheduleDelayedAceRefresh(350L)
+        }
+    }
+
+    fun multiAceSetHeadManual(headIdx: Int, enable: Boolean) {
+        if (snapmakerMode) {
+            sendGcode("ACE_SET_HEAD_MANUAL HEAD=$headIdx ENABLE=${if (enable) 1 else 0}")
+            scheduleDelayedAceRefresh(350L)
+            return
+        }
+        val body = JSONObject().put("head", headIdx).put("enable", enable)
+        executeMultiAceHttp("POST", "/api/head-manual", body) { ok, _ ->
+            if (!ok) sendGcode("ACE_SET_HEAD_MANUAL HEAD=$headIdx ENABLE=${if (enable) 1 else 0}")
+            scheduleDelayedAceRefresh(350L)
+        }
+    }
+
+    fun multiAceSetToggle(setting: String, enable: Boolean) {
+        val v = if (enable) 1 else 0
+        val cmd = when (setting) {
+            "pickup_cleaning" -> "ACE_SET_PICKUP_CLEANING ENABLE=$v"
+            "confirm_commands" -> "ACE_SET_CONFIRM_COMMANDS ENABLE=$v"
+            "airprint_detection" -> "ACE_SET_AIRPRINT_DETECTION ENABLE=$v"
+            "quad_replenish" -> "ACE_SET_QUAD_REPLENISH ENABLE=$v"
+            "quad_first" -> "ACE_SET_QUAD_REPLENISH ENABLE=${if (_state.value.multiAce.quadReplenish) 1 else 0} FIRST=$v"
+            "pa_sync" -> "ACE_SET_PA_SYNC ENABLE=$v"
+            "remember_filament" -> "ACE_SET_REMEMBER_FILAMENT ENABLE=$v"
+            "purge_matrix" -> "ACE_SET_PURGE MATRIX=$v"
+            "preflight_copies_strict" -> "ACE_SET_PREFLIGHT_COPIES STRICT=$v"
+            else -> return
+        }
+        sendGcode(cmd)
+        scheduleDelayedAceRefresh(500L)
+    }
+
+    fun multiAceSetPurge(
+        scale: Int? = null,
+        floor: Int? = null,
+        cap: Int? = null,
+        matrix: Boolean? = null,
+        defaults: Boolean = false
+    ) {
+        if (defaults) {
+            sendGcode("ACE_SET_PURGE DEFAULTS=1")
+            scheduleDelayedAceRefresh(500L)
+            return
+        }
+        val parts = mutableListOf("ACE_SET_PURGE")
+        matrix?.let { parts.add("MATRIX=${if (it) 1 else 0}") }
+        scale?.let { parts.add("SCALE=${it.coerceIn(25, 200)}") }
+        floor?.let { parts.add("FLOOR=${it.coerceIn(0, 1000)}") }
+        cap?.let { parts.add("CAP=${it.coerceIn(0, 2000)}") }
+        if (parts.size > 1) {
+            sendGcode(parts.joinToString(" "))
+            scheduleDelayedAceRefresh(500L)
+        }
+    }
+
+    fun multiAceSetPreflightCopies(maxCopies: Int, strict: Boolean? = null) {
+        val parts = mutableListOf("ACE_SET_PREFLIGHT_COPIES", "MAX=${maxCopies.coerceIn(1, 4)}")
+        strict?.let { parts.add("STRICT=${if (it) 1 else 0}") }
+        sendGcode(parts.joinToString(" "))
+        scheduleDelayedAceRefresh(500L)
+    }
+
+    fun multiAceSetEjectLock(unitIdx: Int, slotIdx: Int, locked: Boolean) {
+        sendGcode("ACE_SET_EJECT_LOCK ACE=$unitIdx SLOT=$slotIdx LOCK=${if (locked) 1 else 0}")
+        scheduleDelayedAceRefresh(500L)
+    }
+
+    fun refreshAceState() {
+        val host = lastHostAndPort
+        if (host.isBlank()) return
+        fetchAceRestFallbackAsync(host)
+    }
+
+    private fun scheduleDelayedAceRefresh(delayMs: Long = 1500L) {
+        val host = lastHostAndPort
+        if (host.isBlank()) return
+        reconnectExecutor.schedule({
+            if (shouldReconnect && lastHostAndPort == host) {
+                fetchAceRestFallbackAsync(host)
+            }
+        }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun maybeScheduleAceRestRefresh(epochHost: String, minIntervalMs: Long = 2500L) {
+        if (epochHost.isBlank() || lastHostAndPort != epochHost) return
+        val now = System.currentTimeMillis()
+        if (now - aceRestLastAttemptMs < minIntervalMs) return
+        aceRestLastAttemptMs = now
+        fetchAceRestFallbackAsync(epochHost)
+    }
+
+    private fun startAcePollLoop(epochHost: String) {
+        acePollFuture?.cancel(false)
+        acePollFuture = reconnectExecutor.scheduleAtFixedRate({
+            if (shouldReconnect && lastHostAndPort == epochHost) {
+                fetchAceRestFallbackAsync(epochHost)
+            }
+        }, 6, 6, TimeUnit.SECONDS)
     }
 
     private fun subscribeObjects(
@@ -1788,7 +2715,12 @@ class MoonrakerClient {
                 put("save_variables", JSONArray(listOf("variables")))
             }
         }
-        sendRpc("printer.objects.subscribe", JSONObject().put("objects", objects))
+        subscribedObjectsPayload = objects
+        if (snapmakerMode) {
+            sendRpc("printer.objects.query", JSONObject().put("objects", objects))
+        } else {
+            sendRpc("printer.objects.subscribe", JSONObject().put("objects", objects))
+        }
         tempStoreReqId = sendRpc("server.temperature_store")
     }
 
@@ -1882,7 +2814,32 @@ class MoonrakerClient {
                         val k = keys.next()
                         map[k] = helpObj.optString(k, "")
                     }
-                    _state.update { it.copy(gcodeHelp = map) }
+                    var foundAceInHelp = false
+                    _state.update { cur ->
+                        val allCmds = (cur.macroInfos.map { it.name } + map.keys).distinct()
+                        val hasAnyAce = allCmds.any { it.startsWith("ACE_", ignoreCase = true) }
+                        foundAceInHelp = hasAnyAce
+                        val hasSetMat = allCmds.any { it.equals("SET_MATERIAL", true) }
+                        val hasSetCol = allCmds.any { it.equals("SET_COLOR", true) }
+                        val hasSetPrintFil = allCmds.any { it.equals("SET_PRINT_FILAMENT_CONFIG", true) }
+                        cur.copy(
+                            gcodeHelp = map,
+                            multiAce = cur.multiAce.copy(
+                                detected = cur.multiAce.detected || hasAnyAce,
+                                hasChangeToolMacro = cur.multiAce.hasChangeToolMacro || allCmds.any { it.equals("ACE_CHANGE_TOOL", true) || it.equals("ACE_TOOL", true) },
+                                hasFeedAssistMacro = cur.multiAce.hasFeedAssistMacro || allCmds.any { it.equals("ACE_ENABLE_FEED_ASSIST", true) || it.equals("ACE_DISABLE_FEED_ASSIST", true) },
+                                hasDryerMacro = cur.multiAce.hasDryerMacro || allCmds.any { it.equals("ACE_DRY", true) || it.equals("ACE_START_DRYING", true) || it.equals("ACE_STOP_DRYING", true) },
+                                hasParkMacro = cur.multiAce.hasParkMacro || allCmds.any { it.equals("ACE_PARK_TO_TOOLHEAD", true) || it.equals("ACE_LOAD_HEAD", true) },
+                                hasFeedMacro = cur.multiAce.hasFeedMacro || allCmds.any { it.equals("ACE_FEED", true) },
+                                hasRetractMacro = cur.multiAce.hasRetractMacro || allCmds.any { it.equals("ACE_RETRACT", true) }
+                            ),
+                            supportsPrinterFilamentConfig = cur.supportsPrinterFilamentConfig || (hasSetMat && hasSetCol) || hasSetPrintFil
+                        )
+                    }
+                    if (foundAceInHelp) {
+                        fetchAceRestFallbackAsync(lastHostAndPort)
+                        if (acePollFuture == null) startAcePollLoop(lastHostAndPort)
+                    }
                 }
                 return
             }
@@ -1904,6 +2861,10 @@ class MoonrakerClient {
                     val sxFreq = shaperObj?.optDouble("shaper_freq_x", 0.0) ?: 0.0
                     val syType = shaperObj?.optString("shaper_type_y", shaperObj.optString("shaper_type", "")).orEmpty()
                     val syFreq = shaperObj?.optDouble("shaper_freq_y", 0.0) ?: 0.0
+                    val extruderCfg = settings.optJSONObject("extruder")
+                    val nozzleCfg = extruderCfg?.optDouble("nozzle_diameter", 0.0)?.takeIf { it in 0.05..3.0 }
+                    val stepperZCfg = settings.optJSONObject("stepper_z")
+                    val zMaxCfg = stepperZCfg?.optDouble("position_max", 0.0)?.takeIf { it > 10.0 }?.toFloat()
 
                     _state.update { cur ->
                         val updatedMacros = cur.macroInfos.map { info ->
@@ -1928,6 +2889,8 @@ class MoonrakerClient {
                         }
                         cur.copy(
                             macroInfos = updatedMacros,
+                            bedMaxZ = zMaxCfg ?: cur.bedMaxZ,
+                            nozzleDiameter = nozzleCfg ?: cur.nozzleDiameter,
                             hasProbe = cur.hasProbe || hasProbeCfg,
                             hasZTilt = cur.hasZTilt || hasZTiltCfg,
                             hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglCfg,
@@ -2109,19 +3072,22 @@ class MoonrakerClient {
                 }
                 val sortedAce = foundAce.sorted()
                 aceObjectNames = sortedAce
-                val hasAnyAceMacro = foundAllMacroNames.any { it.startsWith("ACE_", ignoreCase = true) }
-                val hasAceChangeTool = foundAllMacroNames.any { it.equals("ACE_CHANGE_TOOL", ignoreCase = true) }
-                val hasAceFeedAssist = foundAllMacroNames.any {
+                val allCommandNames = (foundAllMacroNames + _state.value.gcodeHelp.keys).distinct()
+                val hasAnyAceMacro = allCommandNames.any { it.startsWith("ACE_", ignoreCase = true) }
+                val hasAceChangeTool = allCommandNames.any { it.equals("ACE_CHANGE_TOOL", ignoreCase = true) || it.equals("ACE_TOOL", ignoreCase = true) }
+                val hasAceFeedAssist = allCommandNames.any {
                     it.equals("ACE_ENABLE_FEED_ASSIST", ignoreCase = true) ||
                         it.equals("ACE_DISABLE_FEED_ASSIST", ignoreCase = true)
                 }
-                val hasAceDryer = foundAllMacroNames.any {
-                    it.equals("ACE_START_DRYING", ignoreCase = true) ||
+                val hasAceDryer = allCommandNames.any {
+                    it.equals("ACE_DRY", ignoreCase = true) ||
+                        it.equals("ACE_START_DRYING", ignoreCase = true) ||
                         it.equals("ACE_STOP_DRYING", ignoreCase = true)
                 }
-                val hasAcePark = foundAllMacroNames.any { it.equals("ACE_PARK_TO_TOOLHEAD", ignoreCase = true) }
-                val hasAceFeed = foundAllMacroNames.any { it.equals("ACE_FEED", ignoreCase = true) }
-                val hasAceRetract = foundAllMacroNames.any { it.equals("ACE_RETRACT", ignoreCase = true) }
+                val hasAcePark = allCommandNames.any { it.equals("ACE_PARK_TO_TOOLHEAD", ignoreCase = true) || it.equals("ACE_LOAD_HEAD", ignoreCase = true) }
+                val hasAceFeed = allCommandNames.any { it.equals("ACE_FEED", ignoreCase = true) }
+                val hasAceRetract = allCommandNames.any { it.equals("ACE_RETRACT", ignoreCase = true) }
+                val hasSetPrintFil = allCommandNames.any { it.equals("SET_PRINT_FILAMENT_CONFIG", ignoreCase = true) }
 
                 _state.update { cur ->
                     val existingParamMap = cur.macroInfos.associateBy({ it.name }, { it.params })
@@ -2140,7 +3106,7 @@ class MoonrakerClient {
                             val nice = if (objName == "ace" || objName == "filament_hub") "ACE" else "ACE #${parsedIdx + 1}"
                             AceUnitState(index = parsedIdx, objectName = objName, label = nice)
                         },
-                        multiAce = MultiAceOrchestrationState(
+                        multiAce = cur.multiAce.copy(
                             detected = sortedAce.isNotEmpty() || hasAnyAceMacro,
                             hasChangeToolMacro = hasAceChangeTool,
                             hasFeedAssistMacro = hasAceFeedAssist,
@@ -2171,7 +3137,7 @@ class MoonrakerClient {
                         hasZTilt = cur.hasZTilt || hasZTiltObj,
                         hasQuadGantryLevel = cur.hasQuadGantryLevel || hasQglObj,
                         hasFirmwareRetraction = hasFirmwareRetraction,
-                        supportsPrinterFilamentConfig = hasSetMaterialMacro && hasSetColorMacro
+                        supportsPrinterFilamentConfig = (hasSetMaterialMacro && hasSetColorMacro) || hasSetPrintFil
                     )
                 }
                 subscribeObjects(
@@ -2193,6 +3159,10 @@ class MoonrakerClient {
                 )
                 if (sortedAce.isNotEmpty() || hasAnyAceMacro) {
                     fetchAceRestFallbackAsync(lastHostAndPort)
+                    startAcePollLoop(lastHostAndPort)
+                } else {
+                    acePollFuture?.cancel(false)
+                    acePollFuture = null
                 }
                 return
             }
@@ -2266,6 +3236,7 @@ class MoonrakerClient {
                 bedMinY = minArr?.optDouble(1, current.bedMinY.toDouble())?.toFloat() ?: current.bedMinY,
                 bedMaxX = maxArr?.optDouble(0, current.bedMaxX.toDouble())?.toFloat() ?: current.bedMaxX,
                 bedMaxY = maxArr?.optDouble(1, current.bedMaxY.toDouble())?.toFloat() ?: current.bedMaxY,
+                bedMaxZ = maxArr?.optDouble(2, current.bedMaxZ.toDouble())?.toFloat()?.takeIf { it > 10f } ?: current.bedMaxZ,
                 toolheadX = posArr?.optDouble(0)?.toFloat() ?: current.toolheadX,
                 toolheadY = posArr?.optDouble(1)?.toFloat() ?: current.toolheadY,
                 toolheadZ = posArr?.optDouble(2)?.toFloat() ?: current.toolheadZ,
@@ -2451,6 +3422,31 @@ class MoonrakerClient {
                 }
             }
 
+            var nextAceIndex = tool.aceIndex
+            var nextAceSlot = tool.aceSlot
+            var nextFeeder = tool.feeder
+            var nextManual = tool.manual
+            var nextChannelState = tool.channelState
+            var nextChannelError = tool.channelError
+            multiAceToolheadMeta[tool.index]?.let { maMeta ->
+                if (!official) {
+                    if (maMeta.material.isNotBlank() && mat.isNullOrBlank()) mat = maMeta.material
+                    if (maMeta.subType.isNotBlank() && sub.isNullOrBlank()) sub = maMeta.subType
+                    if (maMeta.brand.isNotBlank() && vendor.isNullOrBlank()) vendor = maMeta.brand
+                    if (maMeta.colorHex != null && (colorHex == null || (colorHex!! and 0xFFFFFFL) == 0L)) {
+                        colorHex = maMeta.colorHex
+                    }
+                    if (maMeta.temp != null && filTemp == null) filTemp = maMeta.temp
+                    if (maMeta.loaded != null && loaded == null) loaded = maMeta.loaded
+                }
+                nextAceIndex = maMeta.aceIndex
+                nextAceSlot = maMeta.aceSlot
+                nextFeeder = maMeta.feeder
+                nextManual = maMeta.manual
+                nextChannelState = maMeta.channelState
+                nextChannelError = maMeta.channelError
+            }
+
             if (!mat.isNullOrBlank() && (filTemp == null || !mat.equals(nextTool.filamentMaterial, ignoreCase = true))) {
                 val ld = laneDataTemps[tool.index]
                 filTemp = if (ld != null && ld.first.equals(mat, ignoreCase = true)) {
@@ -2468,7 +3464,13 @@ class MoonrakerClient {
                 filamentTemp = filTemp,
                 filamentLoaded = loaded,
                 filamentOfficial = official,
-                filamentEditable = editable
+                filamentEditable = editable,
+                aceIndex = nextAceIndex,
+                aceSlot = nextAceSlot,
+                feeder = nextFeeder,
+                manual = nextManual,
+                channelState = nextChannelState,
+                channelError = nextChannelError
             )
         }
         val activeTool = updatedTools.firstOrNull { it.objectName == current.activeExtruder } ?: updatedTools.firstOrNull()
@@ -2812,6 +3814,13 @@ class MoonrakerClient {
         _state.value = current
     }
 
+    private fun hasAceSlotMeta(slot: AceSlotInfo): Boolean =
+        slot.material.isNotBlank() ||
+            slot.subType.isNotBlank() ||
+            slot.brand.isNotBlank() ||
+            slot.sku.isNotBlank() ||
+            (slot.colorHex != null && (slot.colorHex and 0xFFFFFFL) != 0L)
+
     private fun parseAceColorHex(raw: Any?): Long? = when (raw) {
         is JSONArray -> if (raw.length() >= 3) {
             val r = raw.optInt(0, 0).coerceIn(0, 255)
@@ -2831,16 +3840,27 @@ class MoonrakerClient {
             val o = arr.optJSONObject(i) ?: continue
             val slotIdx = when {
                 o.has("index") -> o.optInt("index", i)
+                o.has("idx") -> o.optInt("idx", i)
                 o.has("slot") -> o.optInt("slot", i)
                 else -> i
             }
             val st = o.optString("status", o.optString("state", "empty")).ifBlank { "empty" }
-            val mat = o.optString("type", o.optString("material", "")).let { if (it.equals("NONE", true)) "" else it }
-            val sub = o.optString("sub_type", o.optString("subtype", "")).let { if (it.equals("NONE", true)) "" else it }
-            val brand = o.optString("brand", o.optString("vendor", "")).let { if (it.equals("NONE", true)) "" else it }
-            val sku = o.optString("sku", "").let { if (it.equals("NONE", true)) "" else it }
+            val mat = o.optString("type", o.optString("material", o.optString("mat", o.optString("filament_type", ""))))
+                .let { if (it.equals("NONE", true)) "" else it.trim() }
+            val sub = o.optString("sub_type", o.optString("subtype", ""))
+                .let { if (it.equals("NONE", true)) "" else it.trim() }
+            val brand = o.optString("brand", o.optString("vendor", o.optString("manufacturer", "")))
+                .let { if (it.equals("NONE", true)) "" else it.trim() }
+            val sku = o.optString("sku", "").let { if (it.equals("NONE", true)) "" else it.trim() }
             val src = o.optString("source", "")
-            val col = parseAceColorHex(o.opt("color"))
+            val rawColor = o.opt("color")
+                ?: o.opt("color_hex")
+                ?: o.opt("colorCss")
+                ?: o.opt("color_css")
+            val col = parseAceColorHex(rawColor)
+                ?: parseAceColorHex(o.opt("color_hex"))
+                ?: parseAceColorHex(o.opt("colorCss"))
+                ?: parseAceColorHex(o.opt("color_css"))
             val tmp = if (o.has("temp") && !o.isNull("temp")) o.optInt("temp", 0).takeIf { it > 0 } else null
             list.add(
                 AceSlotInfo(
@@ -2865,7 +3885,7 @@ class MoonrakerClient {
         idx: Int,
         objName: String,
         defaultLabel: String
-    ): AceUnitState {
+    ): Pair<AceUnitState, Boolean> {
         val dryerObj = obj.optJSONObject("dryer") ?: obj.optJSONObject("dryer_status")
         val dStatus = dryerObj?.let { d ->
             when {
@@ -2884,7 +3904,24 @@ class MoonrakerClient {
             }
         } ?: prev?.dryerRemainSec ?: 0
 
-        val slots = if (obj.has("slots")) parseAceSlotsArray(obj.optJSONArray("slots")) else (prev?.slots ?: emptyList())
+        var sawBlankIncomingSlots = false
+        val slots = if (obj.has("slots")) {
+            val incoming = parseAceSlotsArray(obj.optJSONArray("slots"))
+            if (incoming.isNotEmpty() && incoming.none { hasAceSlotMeta(it) }) {
+                sawBlankIncomingSlots = true
+            }
+            val prevMap = prev?.slots?.associateBy { it.index }.orEmpty()
+            incoming.map { inc ->
+                val p = prevMap[inc.index]
+                if (!hasAceSlotMeta(inc) && p != null && hasAceSlotMeta(p)) {
+                    p.copy(status = inc.status)
+                } else {
+                    inc
+                }
+            }
+        } else {
+            prev?.slots ?: emptyList()
+        }
         val temp = when {
             obj.has("temp") && !obj.isNull("temp") -> obj.optDouble("temp", Double.NaN).takeIf { !it.isNaN() }
             obj.has("temperature") && !obj.isNull("temperature") -> obj.optDouble("temperature", Double.NaN).takeIf { !it.isNaN() }
@@ -2894,7 +3931,19 @@ class MoonrakerClient {
             obj.optDouble("humidity", Double.NaN).takeIf { !it.isNaN() }
         } else prev?.humidity
 
-        return AceUnitState(
+        val hasDryer = if (obj.has("has_dryer")) obj.optBoolean("has_dryer", prev?.hasDryer ?: true) else (prev?.hasDryer ?: true)
+        val hasHumidity = if (obj.has("has_humidity")) obj.optBoolean("has_humidity", prev?.hasHumidity ?: (hum != null)) else (prev?.hasHumidity ?: (hum != null))
+        val autoDryObj = obj.optJSONObject("auto_dry")
+        val autoDryEnabled = autoDryObj?.let {
+            if (it.has("enabled")) it.optBoolean("enabled", prev?.autoDryEnabled ?: false) else prev?.autoDryEnabled ?: false
+        } ?: prev?.autoDryEnabled ?: false
+        val autoDryRhStart = autoDryObj?.optInt("rh_start", prev?.autoDryRhStart ?: 45) ?: (prev?.autoDryRhStart ?: 45)
+        val autoDryRhEnd = autoDryObj?.optInt("rh_end", prev?.autoDryRhEnd ?: 35) ?: (prev?.autoDryRhEnd ?: 35)
+        val autoDryTemp = autoDryObj?.optInt("temp", prev?.autoDryTemp ?: 50) ?: (prev?.autoDryTemp ?: 50)
+        val autoDryAddTime = autoDryObj?.optInt("add_time", prev?.autoDryAddTime ?: 60) ?: (prev?.autoDryAddTime ?: 60)
+        val autoDryRunning = if (obj.has("auto_dry_running")) obj.optBoolean("auto_dry_running", prev?.autoDryRunning ?: false) else (prev?.autoDryRunning ?: false)
+
+        val unit = AceUnitState(
             index = idx,
             objectName = objName,
             label = prev?.label?.takeIf { it.isNotBlank() } ?: defaultLabel,
@@ -2914,20 +3963,261 @@ class MoonrakerClient {
             dryerRemainSec = dRem,
             enableRfid = if (obj.has("enable_rfid")) obj.optBoolean("enable_rfid", prev?.enableRfid ?: false) else (prev?.enableRfid ?: false),
             feedAssistCount = if (obj.has("feed_assist_count")) obj.optInt("feed_assist_count", prev?.feedAssistCount ?: 0) else (prev?.feedAssistCount ?: 0),
-            slots = slots
+            slots = slots,
+            hasDryer = hasDryer,
+            hasHumidity = hasHumidity,
+            autoDryEnabled = autoDryEnabled,
+            autoDryRhStart = autoDryRhStart,
+            autoDryRhEnd = autoDryRhEnd,
+            autoDryTemp = autoDryTemp,
+            autoDryAddTime = autoDryAddTime,
+            autoDryRunning = autoDryRunning
         )
+        return unit to sawBlankIncomingSlots
+    }
+
+    private fun extractMultiAceToolheadMeta(payload: JSONObject, units: List<AceUnitState>) {
+        val slotLookup = mutableMapOf<Pair<Int, Int>, AceSlotInfo>()
+        for (u in units) {
+            for (s in u.slots) {
+                slotLookup[u.index to s.index] = s
+            }
+        }
+        val merged = mutableMapOf<Int, MultiAceToolheadMeta>()
+
+        fun parseToolIndex(o: JSONObject, fallback: Int): Int = when {
+            o.has("idx") && !o.isNull("idx") -> o.optInt("idx", fallback)
+            o.has("index") && !o.isNull("index") -> o.optInt("index", fallback)
+            o.has("toolhead") && !o.isNull("toolhead") -> o.optInt("toolhead", fallback)
+            o.has("head") && !o.isNull("head") -> o.optInt("head", fallback)
+            else -> {
+                val nm = o.optString("name", "")
+                Regex("""T(\d+)""", RegexOption.IGNORE_CASE).find(nm)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: fallback
+            }
+        }
+
+        val rootHeadAce = payload.optJSONObject("head_ace")
+        val rootHeadFeeder = payload.optJSONObject("head_feeder")
+
+        payload.optJSONArray("wiring")?.let { wArr ->
+            for (i in 0 until wArr.length()) {
+                val o = wArr.optJSONObject(i) ?: continue
+                val tIdx = parseToolIndex(o, -1).takeIf { it >= 0 } ?: continue
+                val isFeeder = o.optBoolean("feeder", false) ||
+                    (rootHeadFeeder != null && rootHeadFeeder.optBoolean(tIdx.toString(), false))
+                val isManual = o.optBoolean("manual", false)
+                val aceIdx = if (isFeeder || isManual) {
+                    null
+                } else {
+                    when {
+                        o.has("ace") -> if (o.isNull("ace")) null else o.optInt("ace", -1).takeIf { it >= 0 }
+                        o.has("unit") -> if (o.isNull("unit")) null else o.optInt("unit", -1).takeIf { it >= 0 }
+                        rootHeadAce != null && rootHeadAce.has(tIdx.toString()) && !rootHeadAce.isNull(tIdx.toString()) -> rootHeadAce.optInt(tIdx.toString(), -1).takeIf { it >= 0 }
+                        else -> null
+                    }
+                }
+                val slotIdx = if (isFeeder || isManual) null else if (o.has("slot") && !o.isNull("slot")) o.optInt("slot", -1).takeIf { it >= 0 } else null
+                val chState = o.optString("channel_state", o.optString("state", "")).trim()
+                val chError = o.optString("channel_error", o.optString("error", "")).trim()
+                val mappedSlot = if (aceIdx != null && slotIdx != null) slotLookup[aceIdx to slotIdx] else null
+                val mat = o.optString("material", o.optString("type", ""))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.material.orEmpty() }
+                val sub = o.optString("sub_type", o.optString("subtype", ""))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.subType.orEmpty() }
+                val brand = o.optString("brand", o.optString("vendor", ""))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.brand.orEmpty() }
+                val col = parseAceColorHex(o.opt("color") ?: o.opt("color_hex") ?: o.opt("colorCss"))
+                    ?: mappedSlot?.colorHex
+                val loaded = mappedSlot?.let { !it.status.equals("empty", true) }
+                if (aceIdx != null || slotIdx != null || isFeeder || isManual || chState.isNotBlank() || chError.isNotBlank() || mat.isNotBlank() || col != null || loaded != null) {
+                    merged[tIdx] = MultiAceToolheadMeta(
+                        material = mat,
+                        subType = sub,
+                        brand = brand,
+                        colorHex = col,
+                        temp = mappedSlot?.temp ?: mat.takeIf { it.isNotBlank() }?.let { defaultTempForMaterial(it) },
+                        loaded = loaded,
+                        aceIndex = aceIdx,
+                        aceSlot = slotIdx,
+                        feeder = isFeeder,
+                        manual = isManual,
+                        channelState = chState,
+                        channelError = chError
+                    )
+                }
+            }
+        }
+
+        payload.optJSONArray("toolheads")?.let { tArr ->
+            for (i in 0 until tArr.length()) {
+                val o = tArr.optJSONObject(i) ?: continue
+                val tIdx = parseToolIndex(o, i)
+                val prev = merged[tIdx]
+                val isFeeder = if (o.has("feeder")) o.optBoolean("feeder", false) else (prev?.feeder ?: false) || o.optString("source", "").equals("feeder", true) || (rootHeadFeeder != null && rootHeadFeeder.optBoolean(tIdx.toString(), false))
+                val isManual = if (o.has("manual")) o.optBoolean("manual", false) else (prev?.manual ?: false) || o.optString("source", "").equals("manual", true)
+                val aceIdx = if (isFeeder || isManual) {
+                    null
+                } else {
+                    when {
+                        o.has("ace") -> if (o.isNull("ace")) null else o.optInt("ace", -1).takeIf { it >= 0 }
+                        o.has("unit") -> if (o.isNull("unit")) null else o.optInt("unit", -1).takeIf { it >= 0 }
+                        rootHeadAce != null && rootHeadAce.has(tIdx.toString()) && !rootHeadAce.isNull(tIdx.toString()) -> rootHeadAce.optInt(tIdx.toString(), -1).takeIf { it >= 0 }
+                        else -> prev?.aceIndex
+                    }
+                }
+                val slotIdx = if (isFeeder || isManual) {
+                    null
+                } else if (o.has("slot")) {
+                    if (o.isNull("slot")) null else o.optInt("slot", -1).takeIf { it >= 0 }
+                } else {
+                    prev?.aceSlot
+                }
+                val chState = o.optString("channel_state", o.optString("state", "")).trim().ifBlank { prev?.channelState.orEmpty() }
+                val chError = o.optString("channel_error", o.optString("error", "")).trim().ifBlank { prev?.channelError.orEmpty() }
+                val mappedSlot = if (aceIdx != null && slotIdx != null) slotLookup[aceIdx to slotIdx] else null
+                val mat = o.optString("material", o.optString("type", o.optString("filament_type", "")))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.material ?: prev?.material.orEmpty() }
+                val sub = o.optString("sub_type", o.optString("subtype", ""))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.subType ?: prev?.subType.orEmpty() }
+                val brand = o.optString("brand", o.optString("vendor", ""))
+                    .let { if (it.equals("NONE", true)) "" else it.trim() }
+                    .ifBlank { mappedSlot?.brand ?: prev?.brand.orEmpty() }
+                val col = parseAceColorHex(o.opt("color") ?: o.opt("color_hex") ?: o.opt("colorCss") ?: o.opt("color_css"))
+                    ?: mappedSlot?.colorHex
+                    ?: prev?.colorHex
+                val loaded = when {
+                    o.has("filament_detected") && !o.isNull("filament_detected") -> o.optBoolean("filament_detected")
+                    o.has("filament_at_extruder") && !o.isNull("filament_at_extruder") -> o.optBoolean("filament_at_extruder")
+                    o.has("loaded") && !o.isNull("loaded") -> o.optBoolean("loaded")
+                    mappedSlot != null -> !mappedSlot.status.equals("empty", true)
+                    else -> prev?.loaded
+                }
+                val temp = (if (o.has("temp") && !o.isNull("temp")) o.optInt("temp", 0).takeIf { it in 150..350 } else null)
+                    ?: mappedSlot?.temp
+                    ?: prev?.temp
+                    ?: mat.takeIf { it.isNotBlank() }?.let { defaultTempForMaterial(it) }
+                if (aceIdx != null || slotIdx != null || isFeeder || isManual || chState.isNotBlank() || chError.isNotBlank() || mat.isNotBlank() || col != null || loaded != null) {
+                    merged[tIdx] = MultiAceToolheadMeta(
+                        material = mat,
+                        subType = sub,
+                        brand = brand,
+                        colorHex = col,
+                        temp = temp,
+                        loaded = loaded,
+                        aceIndex = aceIdx,
+                        aceSlot = slotIdx,
+                        feeder = isFeeder,
+                        manual = isManual,
+                        channelState = chState,
+                        channelError = chError
+                    )
+                }
+            }
+        }
+
+        if (merged.isNotEmpty()) {
+            multiAceToolheadMeta.clear()
+            multiAceToolheadMeta.putAll(merged)
+        }
+    }
+
+    private fun applyMultiAceMetaToToolheads(tools: List<ToolheadState>): List<ToolheadState> {
+        if (multiAceToolheadMeta.isEmpty()) return tools
+        return tools.map { tool ->
+            val m = multiAceToolheadMeta[tool.index] ?: return@map tool
+            if (tool.filamentOfficial) {
+                return@map tool.copy(
+                    aceIndex = m.aceIndex,
+                    aceSlot = m.aceSlot,
+                    feeder = m.feeder,
+                    manual = m.manual,
+                    channelState = m.channelState,
+                    channelError = m.channelError
+                )
+            }
+            val nextMat = m.material.takeIf { it.isNotBlank() } ?: tool.filamentMaterial
+            val nextSub = m.subType.takeIf { it.isNotBlank() } ?: tool.filamentSubType
+            val nextVendor = m.brand.takeIf { it.isNotBlank() } ?: tool.filamentVendor
+            val nextColor = m.colorHex ?: tool.filamentColorHex
+            val nextLoaded = m.loaded ?: tool.filamentLoaded
+            val nextTemp = m.temp ?: tool.filamentTemp ?: nextMat?.takeIf { it.isNotBlank() }?.let { defaultTempForMaterial(it) }
+            tool.copy(
+                filamentMaterial = nextMat,
+                filamentSubType = nextSub,
+                filamentVendor = nextVendor,
+                filamentColorHex = nextColor,
+                filamentTemp = nextTemp,
+                filamentLoaded = nextLoaded,
+                aceIndex = m.aceIndex,
+                aceSlot = m.aceSlot,
+                feeder = m.feeder,
+                manual = m.manual,
+                channelState = m.channelState,
+                channelError = m.channelError
+            )
+        }
+    }
+
+    private fun formatHeadSourceSummary(obj: JSONObject, fallback: String): String {
+        if (!obj.has("head_source")) return fallback
+        if (obj.isNull("head_source")) return ""
+        val hsObj = obj.optJSONObject("head_source") ?: run {
+            val raw = obj.optString("head_source", "").trim()
+            if (raw.startsWith("{")) {
+                runCatching { JSONObject(raw) }.getOrNull()
+            } else {
+                return raw
+            }
+        } ?: return ""
+        val keysList = mutableListOf<String>()
+        val it = hsObj.keys()
+        while (it.hasNext()) keysList.add(it.next())
+        val parts = keysList
+            .sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+            .mapNotNull { k ->
+                if (hsObj.isNull(k)) return@mapNotNull null
+                val item = hsObj.optJSONObject(k)
+                if (item != null) {
+                    val aceIdx = item.optInt("ace_index", -1)
+                    val slotIdx = item.optInt("slot", -1)
+                    val mat = item.optString("type", "").trim()
+                    val slotPart = if (aceIdx >= 0 && slotIdx >= 0) "ACE #${aceIdx + 1} #${slotIdx + 1}" else ""
+                    val matPart = if (mat.isNotBlank()) " ($mat)" else ""
+                    val dest = (slotPart + matPart).trim().ifEmpty { "loaded" }
+                    "T$k→$dest"
+                } else {
+                    val v = hsObj.optString(k, "").trim()
+                    if (v.isNotEmpty()) "T$k→$v" else null
+                }
+            }
+        return parts.joinToString(", ")
     }
 
     private fun applyAceStatusToState(status: JSONObject, baseState: PrinterState): PrinterState {
         val candidateKeys = (aceObjectNames + listOf("ace", "filament_hub")).distinct()
             .filter { status.has(it) }
-        if (candidateKeys.isEmpty()) return baseState
+        val hasDirectMultiAce = status.has("aces") || status.has("toolheads") || status.has("wiring")
+        if (candidateKeys.isEmpty() && !hasDirectMultiAce) return baseState
 
         var units = baseState.aceUnitStates.toMutableList()
         var ma = baseState.multiAce.copy(detected = true)
+        var shouldTriggerRestRefresh = false
 
-        for (key in candidateKeys) {
-            val obj = status.optJSONObject(key) ?: continue
+        val objectsToProcess = buildList {
+            for (key in candidateKeys) {
+                status.optJSONObject(key)?.let { add(key to it) }
+            }
+            if (hasDirectMultiAce && !status.has("ace")) {
+                add("ace" to status)
+            }
+        }
+
+        for ((key, obj) in objectsToProcess) {
             val acesArr = obj.optJSONArray("aces")
             if (acesArr != null) {
                 val parsed = mutableListOf<AceUnitState>()
@@ -2935,12 +4225,69 @@ class MoonrakerClient {
                     val item = acesArr.optJSONObject(i) ?: continue
                     val uIdx = if (item.has("idx")) item.optInt("idx", i) else item.optInt("index", i)
                     val prev = units.firstOrNull { it.index == uIdx }
-                    parsed.add(mergeAceUnitFromJson(prev, item, uIdx, key, "ACE #${uIdx + 1}"))
+                    val (mergedUnit, sawBlank) = mergeAceUnitFromJson(prev, item, uIdx, key, "ACE #${uIdx + 1}")
+                    if (sawBlank) shouldTriggerRestRefresh = true
+                    parsed.add(mergedUnit)
                 }
                 if (parsed.isNotEmpty()) units = parsed
+                val headAceParsed = obj.optJSONObject("head_ace")?.let { ha ->
+                    buildMap<Int, Int> {
+                        val keys = ha.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            k.toIntOrNull()?.let { hIdx ->
+                                if (!ha.isNull(k)) put(hIdx, ha.optInt(k, 0))
+                            }
+                        }
+                    }
+                } ?: ma.headAceMap
+                val headFeederParsed = obj.optJSONObject("head_feeder")?.let { hf ->
+                    buildMap<Int, Boolean> {
+                        val keys = hf.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            k.toIntOrNull()?.let { hIdx ->
+                                put(hIdx, hf.optBoolean(k, false))
+                            }
+                        }
+                    }
+                } ?: ma.headFeederMap
+                val manualSet = mutableSetOf<Int>()
+                obj.optJSONArray("toolheads")?.let { thArr ->
+                    for (i in 0 until thArr.length()) {
+                        val t = thArr.optJSONObject(i) ?: continue
+                        if (t.optBoolean("manual", false)) {
+                            val hIdx = if (t.has("idx")) t.optInt("idx", i) else t.optInt("index", i)
+                            manualSet.add(hIdx)
+                        }
+                    }
+                }
+                obj.optJSONObject("save_variables")?.optJSONArray("ace__heads_manual_conv")?.let { hmArr ->
+                    for (i in 0 until hmArr.length()) {
+                        val hIdx = hmArr.optInt(i, -1)
+                        if (hIdx >= 0) manualSet.add(hIdx)
+                    }
+                }
+                val headManualParsed = if (obj.has("toolheads") || obj.optJSONObject("save_variables")?.has("ace__heads_manual_conv") == true) {
+                    manualSet.sorted()
+                } else ma.headManualList
+
+                val ejectLockParsed = obj.optJSONArray("eject_lock")?.let { elArr ->
+                    buildList {
+                        for (i in 0 until elArr.length()) {
+                            val item = elArr.opt(i)
+                            when (item) {
+                                is JSONArray -> if (item.length() >= 2) add("${item.optInt(0)}:${item.optInt(1)}")
+                                is JSONObject -> add("${item.optInt("ace", 0)}:${item.optInt("slot", 0)}")
+                                is String -> if (item.contains(":")) add(item.trim())
+                            }
+                        }
+                    }
+                } ?: ma.ejectLockSlots
+
                 ma = ma.copy(
                     mode = if (obj.has("mode") && !obj.isNull("mode")) obj.optString("mode", ma.mode) else ma.mode,
-                    headSource = if (obj.has("head_source") && !obj.isNull("head_source")) obj.optString("head_source", ma.headSource) else ma.headSource,
+                    headSource = formatHeadSourceSummary(obj, ma.headSource),
                     headManual = if (obj.has("head_manual")) (if (obj.isNull("head_manual")) null else obj.optInt("head_manual")) else ma.headManual,
                     currentIndex = when {
                         obj.has("current_index") && !obj.isNull("current_index") -> obj.optInt("current_index", -1).takeIf { it >= 0 }
@@ -2949,13 +4296,56 @@ class MoonrakerClient {
                     swapInProgress = if (obj.has("swap_in_progress")) obj.optBoolean("swap_in_progress", ma.swapInProgress) else ma.swapInProgress,
                     swapPhase = if (obj.has("swap_phase") && !obj.isNull("swap_phase")) obj.optString("swap_phase", ma.swapPhase) else ma.swapPhase,
                     lastSwapResult = if (obj.has("last_swap_result") && !obj.isNull("last_swap_result")) obj.optString("last_swap_result", ma.lastSwapResult) else ma.lastSwapResult,
-                    activeFeedAssistSlot = if (obj.has("active_feed_assist_slot")) (if (obj.isNull("active_feed_assist_slot")) null else obj.optInt("active_feed_assist_slot")) else ma.activeFeedAssistSlot
+                    activeFeedAssistSlot = if (obj.has("active_feed_assist_slot")) (if (obj.isNull("active_feed_assist_slot")) null else obj.optInt("active_feed_assist_slot")) else ma.activeFeedAssistSlot,
+                    headAceMap = headAceParsed,
+                    headFeederMap = headFeederParsed,
+                    headManualList = headManualParsed,
+                    pickupCleaning = if (obj.has("pickup_cleaning")) obj.optBoolean("pickup_cleaning", ma.pickupCleaning) else ma.pickupCleaning,
+                    confirmCommands = if (obj.has("confirm_commands")) obj.optBoolean("confirm_commands", ma.confirmCommands) else ma.confirmCommands,
+                    airprintDetection = if (obj.has("airprint_detection")) obj.optBoolean("airprint_detection", ma.airprintDetection) else ma.airprintDetection,
+                    quadReplenish = if (obj.has("quad_replenish")) obj.optBoolean("quad_replenish", ma.quadReplenish) else ma.quadReplenish,
+                    quadFirst = if (obj.has("quad_first")) obj.optBoolean("quad_first", ma.quadFirst) else ma.quadFirst,
+                    purgeMatrix = if (obj.has("purge_matrix")) obj.optBoolean("purge_matrix", ma.purgeMatrix) else ma.purgeMatrix,
+                    purgeScale = if (obj.has("purge_scale")) obj.optInt("purge_scale", ma.purgeScale) else ma.purgeScale,
+                    purgeFloor = if (obj.has("purge_floor")) obj.optInt("purge_floor", ma.purgeFloor) else ma.purgeFloor,
+                    purgeCap = if (obj.has("purge_cap")) obj.optInt("purge_cap", ma.purgeCap) else ma.purgeCap,
+                    paSync = if (obj.has("pa_sync")) obj.optBoolean("pa_sync", ma.paSync) else ma.paSync,
+                    rememberFilament = if (obj.has("remember_filament")) obj.optBoolean("remember_filament", ma.rememberFilament) else ma.rememberFilament,
+                    preflightMaxCopies = if (obj.has("preflight_max_copies")) obj.optInt("preflight_max_copies", ma.preflightMaxCopies) else ma.preflightMaxCopies,
+                    preflightCopiesStrict = if (obj.has("preflight_copies_strict")) obj.optBoolean("preflight_copies_strict", ma.preflightCopiesStrict) else ma.preflightCopiesStrict,
+                    spoolmanUrl = if (obj.has("spoolman_url") && !obj.isNull("spoolman_url")) obj.optString("spoolman_url", ma.spoolmanUrl) else ma.spoolmanUrl,
+                    spoolmanAuto = if (obj.has("spoolman_auto")) obj.optBoolean("spoolman_auto", ma.spoolmanAuto) else ma.spoolmanAuto,
+                    ejectLockSlots = ejectLockParsed
                 )
+                if (!snapmakerMode && ma.availableMaterials.isEmpty() && lastHostAndPort.isNotBlank()) {
+                    val nowMat = System.currentTimeMillis()
+                    if (nowMat - materialsFetchLastMs > 30_000L) {
+                        materialsFetchLastMs = nowMat
+                        val matEpoch = lastHostAndPort
+                        executeMultiAceHttp("GET", "/api/materials") { ok, body ->
+                            if (ok && !body.isNullOrBlank() && lastHostAndPort == matEpoch) {
+                                val mats = runCatching {
+                                    val arr = JSONObject(body).optJSONArray("materials") ?: return@runCatching emptyList<String>()
+                                    buildList {
+                                        for (k in 0 until arr.length()) {
+                                            val s = arr.optString(k, "").trim()
+                                            if (s.isNotBlank()) add(s)
+                                        }
+                                    }
+                                }.getOrDefault(emptyList())
+                                if (mats.isNotEmpty()) {
+                                    _state.update { cur -> cur.copy(multiAce = cur.multiAce.copy(availableMaterials = mats)) }
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
                 val parsedIdx = Regex("""(\d+)$""").find(key)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                 val prev = units.firstOrNull { it.objectName == key } ?: units.firstOrNull { it.index == parsedIdx }
                 val defaultLabel = if (key == "ace" || key == "filament_hub") "ACE" else "ACE #${parsedIdx + 1}"
-                val merged = mergeAceUnitFromJson(prev, obj, parsedIdx, key, defaultLabel)
+                val (merged, sawBlank) = mergeAceUnitFromJson(prev, obj, parsedIdx, key, defaultLabel)
+                if (sawBlank) shouldTriggerRestRefresh = true
                 val pos = units.indexOfFirst { it.objectName == key || it.index == parsedIdx }
                 if (pos >= 0) units[pos] = merged else units.add(merged)
 
@@ -2971,14 +4361,31 @@ class MoonrakerClient {
                     ma = ma.copy(currentIndex = obj.optInt("current_index", -1).takeIf { it >= 0 })
                 }
             }
+
+            if (obj.has("toolheads") || obj.has("wiring")) {
+                extractMultiAceToolheadMeta(obj, units)
+            }
         }
-        return baseState.copy(aceUnitStates = units.sortedBy { it.index }, multiAce = ma)
+
+        if (shouldTriggerRestRefresh) {
+            maybeScheduleAceRestRefresh(lastHostAndPort, 2500L)
+        }
+        val sortedUnits = units.sortedBy { it.index }
+        val updatedToolheads = applyMultiAceMetaToToolheads(baseState.toolheads)
+        return baseState.copy(aceUnitStates = sortedUnits, multiAce = ma, toolheads = updatedToolheads)
     }
 
     private fun fetchAceRestFallbackAsync(epochHost: String) {
+        if (snapmakerMode) return
         val base = baseHttpUrl()
-        if (base.isBlank()) return
-        val urls = listOf("$base/multiace/api/state", "$base/server/ace/status")
+        val camBase = camBaseUrl()
+        if (base.isBlank() && camBase.isBlank()) return
+        val urls = listOfNotNull(
+            camBase.takeIf { it.isNotBlank() }?.let { "$it/multiace/api/state" },
+            base.takeIf { it.isNotBlank() }?.let { "$it/multiace/api/state" },
+            base.takeIf { it.isNotBlank() }?.let { "$it/server/ace/status" },
+            camBase.takeIf { it.isNotBlank() }?.let { "$it/server/ace/status" }
+        ).distinct()
         fun tryNext(i: Int) {
             if (i >= urls.size || lastHostAndPort != epochHost) return
             val req = Request.Builder().url(urls[i]).get().build()
@@ -2992,7 +4399,7 @@ class MoonrakerClient {
                             runCatching {
                                 val root = JSONObject(bodyStr)
                                 val payload = root.optJSONObject("result") ?: root
-                                val wrapper = if (payload.has("aces") || payload.has("slots") || payload.has("dryer") || payload.has("dryer_status")) {
+                                val wrapper = if (payload.has("aces") || payload.has("slots") || payload.has("dryer") || payload.has("dryer_status") || payload.has("toolheads") || payload.has("wiring")) {
                                     JSONObject().put("ace", payload)
                                 } else {
                                     payload
@@ -3010,6 +4417,20 @@ class MoonrakerClient {
     }
 
     private fun fetchFileMetadata(filename: String) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.files.metadata", JSONObject().put("filename", filename)) { resp, _ ->
+                val result = resp?.optJSONObject("result") ?: return@callSnapmakerRpcAsync
+                val est = result.optDouble("estimated_time", 0.0)
+                val layers = result.optInt("layer_count", 0)
+                _state.update {
+                    it.copy(
+                        estimatedTimeSec = est,
+                        totalLayers = if (it.totalLayers > 0) it.totalLayers else layers
+                    )
+                }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val encoded = URLEncoder.encode(filename, "UTF-8")
@@ -3121,6 +4542,36 @@ class MoonrakerClient {
     }
 
     fun fetchDetailedMetadata(filename: String, onResult: (GcodeFileMetadata?) -> Unit) {
+        fun parseMetaObj(r: JSONObject): GcodeFileMetadata {
+            val types = r.optString("filament_type", "").split(";").map { it.trim() }.filter { it.isNotEmpty() }
+            val weights = r.optJSONArray("filament_weights")?.let { arr ->
+                (0 until arr.length()).map { arr.optDouble(it, 0.0) }
+            } ?: emptyList()
+            val colors = r.optJSONArray("filament_colors")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it, "") }
+            } ?: emptyList()
+            return GcodeFileMetadata(
+                filename = filename,
+                estimatedTimeSec = r.optDouble("estimated_time", 0.0),
+                filamentTotalMm = r.optDouble("filament_total", 0.0),
+                filamentWeightTotalG = r.optDouble("filament_weight_total", 0.0),
+                layerHeight = r.optDouble("layer_height", 0.0),
+                firstLayerHeight = r.optDouble("first_layer_height", 0.0),
+                nozzleTemp = r.optDouble("first_layer_extr_temp", r.optDouble("nozzle_temp", 0.0)),
+                bedTemp = r.optDouble("first_layer_bed_temp", r.optDouble("bed_temp", 0.0)),
+                filamentTypes = types,
+                filamentWeightsG = weights,
+                filamentColors = colors,
+                slicer = r.optString("slicer", "")
+            )
+        }
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.files.metadata", JSONObject().put("filename", filename)) { resp, _ ->
+                val r = resp?.optJSONObject("result")
+                runOnMain { onResult(r?.let(::parseMetaObj)) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null) }
@@ -3142,28 +4593,7 @@ class MoonrakerClient {
                             mainHandler.post { onResult(null) }
                             return
                         }
-                        val types = r.optString("filament_type", "").split(";").map { it.trim() }.filter { it.isNotEmpty() }
-                        val weights = r.optJSONArray("filament_weights")?.let { arr ->
-                            (0 until arr.length()).map { arr.optDouble(it, 0.0) }
-                        } ?: emptyList()
-                        val colors = r.optJSONArray("filament_colors")?.let { arr ->
-                            (0 until arr.length()).map { arr.optString(it, "") }
-                        } ?: emptyList()
-                        val meta = GcodeFileMetadata(
-                            filename = filename,
-                            estimatedTimeSec = r.optDouble("estimated_time", 0.0),
-                            filamentTotalMm = r.optDouble("filament_total", 0.0),
-                            filamentWeightTotalG = r.optDouble("filament_weight_total", 0.0),
-                            layerHeight = r.optDouble("layer_height", 0.0),
-                            firstLayerHeight = r.optDouble("first_layer_height", 0.0),
-                            nozzleTemp = r.optDouble("first_layer_extr_temp", r.optDouble("nozzle_temp", 0.0)),
-                            bedTemp = r.optDouble("first_layer_bed_temp", r.optDouble("bed_temp", 0.0)),
-                            filamentTypes = types,
-                            filamentWeightsG = weights,
-                            filamentColors = colors,
-                            slicer = r.optString("slicer", "")
-                        )
-                        mainHandler.post { onResult(meta) }
+                        mainHandler.post { onResult(parseMetaObj(r)) }
                     } catch (_: Exception) {
                         mainHandler.post { onResult(null) }
                     }
@@ -3173,14 +4603,20 @@ class MoonrakerClient {
     }
 
     fun createDirectory(root: String, path: String, onResult: (Boolean, String?) -> Unit) {
-        val base = baseHttpUrl()
-        if (base.isBlank()) {
-            mainHandler.post { onResult(false, "Neplatná adresa") }
-            return
-        }
         val cleanPath = path.trim().trim('/')
         if (cleanPath.isBlank()) {
             mainHandler.post { onResult(false, "Prázdný název") }
+            return
+        }
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.files.post_directory", JSONObject().put("path", "$root/$cleanPath")) { resp, err ->
+                runOnMain { onResult(resp != null, err) }
+            }
+            return
+        }
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            mainHandler.post { onResult(false, "Neplatná adresa") }
             return
         }
         val bodyJson = JSONObject().put("path", "$root/$cleanPath")
@@ -3202,7 +4638,27 @@ class MoonrakerClient {
         })
     }
 
+    private fun applyDevicePowerResult(result: JSONObject?) {
+        val arr = result?.optJSONArray("devices") ?: return
+        val list = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            MoonrakerPowerDevice(
+                device = o.optString("device", ""),
+                status = o.optString("status", "off"),
+                lockedWhilePrinting = o.optBoolean("locked_while_printing", false),
+                type = o.optString("type", "")
+            )
+        }.filter { it.device.isNotBlank() }
+        _state.update { it.copy(moonrakerPowerDevices = list) }
+    }
+
     fun fetchDevicePower() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("machine.device_power.devices") { resp, _ ->
+                applyDevicePowerResult(resp?.optJSONObject("result"))
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val req = Request.Builder().url("$base/machine/device_power/devices").get().build()
@@ -3211,26 +4667,25 @@ class MoonrakerClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) return
-                    try {
-                        val arr = JSONObject(res.body?.string().orEmpty())
-                            .optJSONObject("result")?.optJSONArray("devices") ?: return
-                        val list = (0 until arr.length()).mapNotNull { i ->
-                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                            MoonrakerPowerDevice(
-                                device = o.optString("device", ""),
-                                status = o.optString("status", "off"),
-                                lockedWhilePrinting = o.optBoolean("locked_while_printing", false),
-                                type = o.optString("type", "")
-                            )
-                        }.filter { it.device.isNotBlank() }
-                        _state.update { it.copy(moonrakerPowerDevices = list) }
-                    } catch (_: Exception) { }
+                    runCatching {
+                        applyDevicePowerResult(JSONObject(res.body?.string().orEmpty()).optJSONObject("result"))
+                    }
                 }
             }
         })
     }
 
     fun setDevicePower(device: String, action: String) {
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                callSnapmakerRpcFallbackSync(
+                    listOf("machine.device_power.post_device", "machine.device_power.device"),
+                    JSONObject().put("device", device).put("action", action)
+                )
+                fetchDevicePower()
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val encDev = URLEncoder.encode(device, "UTF-8")
@@ -3247,7 +4702,31 @@ class MoonrakerClient {
         })
     }
 
+    private fun applyJobQueueResult(result: JSONObject?) {
+        result ?: return
+        val qState = result.optString("queue_state", "ready")
+        val arr = result.optJSONArray("queued_jobs")
+        val items = if (arr != null) {
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                JobQueueItem(
+                    jobId = o.optString("job_id", ""),
+                    filename = o.optString("filename", ""),
+                    timeAdded = o.optLong("time_added", 0L),
+                    timeInQueue = o.optDouble("time_in_queue", 0.0)
+                )
+            }.filter { it.jobId.isNotBlank() }
+        } else emptyList()
+        _state.update { it.copy(jobQueueState = qState, jobQueue = items) }
+    }
+
     fun fetchJobQueue() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.job_queue.status") { resp, _ ->
+                applyJobQueueResult(resp?.optJSONObject("result"))
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val req = Request.Builder().url("$base/server/job_queue/status").get().build()
@@ -3256,31 +4735,30 @@ class MoonrakerClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) return
-                    try {
-                        val result = JSONObject(res.body?.string().orEmpty()).optJSONObject("result") ?: return
-                        val qState = result.optString("queue_state", "ready")
-                        val arr = result.optJSONArray("queued_jobs")
-                        val items = if (arr != null) {
-                            (0 until arr.length()).mapNotNull { i ->
-                                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                                JobQueueItem(
-                                    jobId = o.optString("job_id", ""),
-                                    filename = o.optString("filename", ""),
-                                    timeAdded = o.optLong("time_added", 0L),
-                                    timeInQueue = o.optDouble("time_in_queue", 0.0)
-                                )
-                            }.filter { it.jobId.isNotBlank() }
-                        } else emptyList()
-                        _state.update { it.copy(jobQueueState = qState, jobQueue = items) }
-                    } catch (_: Exception) { }
+                    runCatching {
+                        applyJobQueueResult(JSONObject(res.body?.string().orEmpty()).optJSONObject("result"))
+                    }
                 }
             }
         })
     }
 
     fun enqueueJobs(filenames: List<String>, reset: Boolean = false, onDone: ((Boolean, String?) -> Unit)? = null) {
+        if (filenames.isEmpty()) return
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                val body = JSONObject().put("filenames", JSONArray(filenames)).put("reset", reset)
+                val (resp, err) = callSnapmakerRpcFallbackSync(
+                    listOf("server.job_queue.post_job", "server.job_queue.job"),
+                    body
+                )
+                fetchJobQueue()
+                onDone?.let { cb -> runOnMain { cb(resp != null, err) } }
+            }
+            return
+        }
         val base = baseHttpUrl()
-        if (base.isBlank() || filenames.isEmpty()) return
+        if (base.isBlank()) return
         val body = JSONObject().put("filenames", JSONArray(filenames)).put("reset", reset)
         val req = Request.Builder()
             .url("$base/server/job_queue/job")
@@ -3299,12 +4777,36 @@ class MoonrakerClient {
         })
     }
 
-    fun startJobQueue() = postSimple("/server/job_queue/start") { fetchJobQueue() }
-    fun pauseJobQueue() = postSimple("/server/job_queue/pause") { fetchJobQueue() }
+    fun startJobQueue() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.job_queue.start") { _, _ -> fetchJobQueue() }
+            return
+        }
+        postSimple("/server/job_queue/start") { fetchJobQueue() }
+    }
+
+    fun pauseJobQueue() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.job_queue.pause") { _, _ -> fetchJobQueue() }
+            return
+        }
+        postSimple("/server/job_queue/pause") { fetchJobQueue() }
+    }
 
     fun removeJobQueue(jobIds: List<String>) {
+        if (jobIds.isEmpty()) return
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                callSnapmakerRpcFallbackSync(
+                    listOf("server.job_queue.delete_job", "server.job_queue.job"),
+                    JSONObject().put("job_ids", JSONArray(jobIds))
+                )
+                fetchJobQueue()
+            }
+            return
+        }
         val base = baseHttpUrl()
-        if (base.isBlank() || jobIds.isEmpty()) return
+        if (base.isBlank()) return
         val q = jobIds.joinToString("&") { "job_ids=${URLEncoder.encode(it, "UTF-8")}" }
         val req = Request.Builder().url("$base/server/job_queue/job?$q").delete().build()
         httpClient.newCall(req).enqueue(object : Callback {
@@ -3317,6 +4819,16 @@ class MoonrakerClient {
     }
 
     fun clearJobQueue() {
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                callSnapmakerRpcFallbackSync(
+                    listOf("server.job_queue.delete_job", "server.job_queue.job"),
+                    JSONObject().put("all", true)
+                )
+                fetchJobQueue()
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val req = Request.Builder().url("$base/server/job_queue/job?all=true").delete().build()
@@ -3329,7 +4841,48 @@ class MoonrakerClient {
         })
     }
 
+    private fun applySpoolmanProxyResult(arr: JSONArray?) {
+        arr ?: return
+        val spools = (0 until arr.length()).mapNotNull { i ->
+            val sp = arr.optJSONObject(i) ?: return@mapNotNull null
+            if (sp.optBoolean("archived", false)) return@mapNotNull null
+            val fil = sp.optJSONObject("filament")
+            val vend = fil?.optJSONObject("vendor")?.optString("name", "").orEmpty()
+            SpoolmanSpool(
+                id = sp.optInt("id", 0),
+                name = fil?.optString("name", "Spool #${sp.optInt("id")}").orEmpty(),
+                vendor = vend,
+                material = fil?.optString("material", "").orEmpty(),
+                colorHex = fil?.optString("color_hex", "").orEmpty(),
+                remainingWeightG = sp.optDouble("remaining_weight", 0.0),
+                initialWeightG = sp.optDouble("initial_weight", fil?.optDouble("weight", 1000.0) ?: 1000.0)
+            )
+        }.filter { it.id > 0 }
+        _state.update { it.copy(spoolmanSpools = spools) }
+    }
+
     fun fetchSpoolman() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.spoolman.status") { resp, _ ->
+                val result = resp?.optJSONObject("result")
+                if (result == null) {
+                    _state.update { it.copy(spoolmanConnected = false) }
+                    return@callSnapmakerRpcAsync
+                }
+                val connected = result.optBoolean("spoolman_connected", false)
+                val activeId = if (result.isNull("spool_id")) null else result.optInt("spool_id", -1).takeIf { it > 0 }
+                _state.update { it.copy(spoolmanConnected = connected, spoolmanActiveId = activeId) }
+                if (!connected) return@callSnapmakerRpcAsync
+                val proxyBody = JSONObject()
+                    .put("request_method", "GET")
+                    .put("path", "/v1/spool")
+                    .put("use_v2_response", true)
+                callSnapmakerRpcAsync("server.spoolman.proxy", proxyBody) { pResp, _ ->
+                    applySpoolmanProxyResult(pResp?.optJSONArray("result"))
+                }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val statusReq = Request.Builder().url("$base/server/spoolman/status").get().build()
@@ -3360,25 +4913,9 @@ class MoonrakerClient {
                             override fun onResponse(call: Call, pRes: Response) {
                                 pRes.use { pr ->
                                     if (!pr.isSuccessful) return
-                                    try {
-                                        val arr = JSONObject(pr.body?.string().orEmpty()).optJSONArray("result") ?: return
-                                        val spools = (0 until arr.length()).mapNotNull { i ->
-                                            val sp = arr.optJSONObject(i) ?: return@mapNotNull null
-                                            if (sp.optBoolean("archived", false)) return@mapNotNull null
-                                            val fil = sp.optJSONObject("filament")
-                                            val vend = fil?.optJSONObject("vendor")?.optString("name", "").orEmpty()
-                                            SpoolmanSpool(
-                                                id = sp.optInt("id", 0),
-                                                name = fil?.optString("name", "Spool #${sp.optInt("id")}").orEmpty(),
-                                                vendor = vend,
-                                                material = fil?.optString("material", "").orEmpty(),
-                                                colorHex = fil?.optString("color_hex", "").orEmpty(),
-                                                remainingWeightG = sp.optDouble("remaining_weight", 0.0),
-                                                initialWeightG = sp.optDouble("initial_weight", fil?.optDouble("weight", 1000.0) ?: 1000.0)
-                                            )
-                                        }.filter { it.id > 0 }
-                                        _state.update { it.copy(spoolmanSpools = spools) }
-                                    } catch (_: Exception) { }
+                                    runCatching {
+                                        applySpoolmanProxyResult(JSONObject(pr.body?.string().orEmpty()).optJSONArray("result"))
+                                    }
                                 }
                             }
                         })
@@ -3389,6 +4926,17 @@ class MoonrakerClient {
     }
 
     fun setActiveSpool(spoolId: Int?) {
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                val body = JSONObject().put("spool_id", spoolId ?: JSONObject.NULL)
+                callSnapmakerRpcFallbackSync(
+                    listOf("server.spoolman.post_spool_id", "server.spoolman.spool_id"),
+                    body
+                )
+                fetchSpoolman()
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val body = JSONObject().put("spool_id", spoolId ?: JSONObject.NULL)
@@ -3405,7 +4953,29 @@ class MoonrakerClient {
         })
     }
 
+    private fun applyAnnouncementsResult(result: JSONObject?) {
+        val entries = result?.optJSONArray("entries") ?: return
+        val items = (0 until entries.length()).mapNotNull { i ->
+            val o = entries.optJSONObject(i) ?: return@mapNotNull null
+            AnnouncementItem(
+                entryId = o.optString("entry_id", ""),
+                title = o.optString("title", ""),
+                description = o.optString("description", ""),
+                url = o.optString("url", ""),
+                priority = o.optString("priority", "normal"),
+                dismissed = o.optBoolean("dismissed", false)
+            )
+        }.filter { it.entryId.isNotBlank() && !it.dismissed }
+        _state.update { it.copy(announcements = items) }
+    }
+
     fun fetchAnnouncements() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.announcements.list") { resp, _ ->
+                applyAnnouncementsResult(resp?.optJSONObject("result"))
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val req = Request.Builder().url("$base/server/announcements/list").get().build()
@@ -3414,28 +4984,21 @@ class MoonrakerClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) return
-                    try {
-                        val entries = JSONObject(res.body?.string().orEmpty())
-                            .optJSONObject("result")?.optJSONArray("entries") ?: return
-                        val items = (0 until entries.length()).mapNotNull { i ->
-                            val o = entries.optJSONObject(i) ?: return@mapNotNull null
-                            AnnouncementItem(
-                                entryId = o.optString("entry_id", ""),
-                                title = o.optString("title", ""),
-                                description = o.optString("description", ""),
-                                url = o.optString("url", ""),
-                                priority = o.optString("priority", "normal"),
-                                dismissed = o.optBoolean("dismissed", false)
-                            )
-                        }.filter { it.entryId.isNotBlank() && !it.dismissed }
-                        _state.update { it.copy(announcements = items) }
-                    } catch (_: Exception) { }
+                    runCatching {
+                        applyAnnouncementsResult(JSONObject(res.body?.string().orEmpty()).optJSONObject("result"))
+                    }
                 }
             }
         })
     }
 
     fun dismissAnnouncement(entryId: String) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("server.announcements.dismiss", JSONObject().put("entry_id", entryId)) { _, _ ->
+                fetchAnnouncements()
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val body = JSONObject().put("entry_id", entryId)
@@ -3452,7 +5015,22 @@ class MoonrakerClient {
         })
     }
 
+    private fun applyThrottledResult(procJson: JSONObject?) {
+        val thrObj = procJson?.optJSONObject("throttled_state") ?: return
+        val bits = thrObj.optInt("bits", 0)
+        val flags = thrObj.optJSONArray("flags")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+        } ?: emptyList()
+        _state.update { it.copy(throttledFlags = flags, throttledBits = bits) }
+    }
+
     fun fetchThrottledState() {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("machine.proc_stats") { resp, _ ->
+                applyThrottledResult(resp?.optJSONObject("result"))
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) return
         val req = Request.Builder().url("$base/machine/proc_stats").get().build()
@@ -3462,18 +5040,17 @@ class MoonrakerClient {
                 response.use { res ->
                     if (!res.isSuccessful) return
                     val procJson = runCatching { JSONObject(res.body?.string().orEmpty()).optJSONObject("result") }.getOrNull() ?: return
-                    val thrObj = procJson.optJSONObject("throttled_state") ?: return
-                    val bits = thrObj.optInt("bits", 0)
-                    val flags = thrObj.optJSONArray("flags")?.let { arr ->
-                        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-                    } ?: emptyList()
-                    _state.update { it.copy(throttledFlags = flags, throttledBits = bits) }
+                    applyThrottledResult(procJson)
                 }
             }
         })
     }
 
     fun fetchLogTail(logName: String, onResult: (String?, String?) -> Unit) {
+        if (snapmakerMode) {
+            runOnMain { onResult(null, "Logy klippy.log a moonraker.log vyžadují LAN nebo Cloudflare připojení.") }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null, "Offline") }
@@ -3514,6 +5091,125 @@ class MoonrakerClient {
     }
 
     fun fetchSystemStats(onResult: (SystemStatsInfo?) -> Unit) {
+        fun buildInfo(sysJson: JSONObject?, procJson: JSONObject?, objStatus: JSONObject?): SystemStatsInfo? {
+            if (sysJson == null && procJson == null && objStatus == null) return null
+            val cpuInfo = sysJson?.optJSONObject("cpu_info")
+            val cpuCount = cpuInfo?.optInt("cpu_count", 0) ?: 0
+            val cpuModel = cpuInfo?.optString("cpu_desc", "").orEmpty().ifBlank {
+                cpuInfo?.optString("model", "").orEmpty().ifBlank {
+                    cpuInfo?.optString("processor", "").orEmpty()
+                }
+            }
+            val memUnits = cpuInfo?.optString("memory_units", "kB").orEmpty()
+            val totalMemKb = cpuInfo?.optDouble("total_memory", 0.0) ?: 0.0
+            val totalMemMb = if (memUnits.equals("kB", true)) totalMemKb / 1024.0 else totalMemKb
+            val sysUsage = procJson?.optJSONObject("system_cpu_usage")
+            val cpuPct = sysUsage?.optDouble("cpu", 0.0) ?: 0.0
+            val memPct = procJson?.optJSONObject("system_memory")?.let { sm ->
+                val tot = sm.optDouble("total", 0.0)
+                val avail = sm.optDouble("available", 0.0)
+                if (tot > 0) (tot - avail) / 1024.0 else 0.0
+            } ?: 0.0
+            val memTotFromProc = procJson?.optJSONObject("system_memory")?.optDouble("total", 0.0)?.let { it / 1024.0 } ?: 0.0
+            val finalMemTot = if (memTotFromProc > 0) memTotFromProc else totalMemMb
+            val hostTemp = procJson?.optDouble("cpu_temp")?.takeIf { !it.isNaN() && it > 0 }
+            val sdInfo = sysJson?.optJSONObject("sd_info")
+            val availServices = sysJson?.optJSONObject("available_services")?.let { svcs ->
+                svcs.keys().asSequence().toList().sorted()
+            } ?: (sysJson?.optJSONArray("available_services")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.sorted()
+            } ?: emptyList())
+            val thrObj = procJson?.optJSONObject("throttled_state")
+            val throttledBits = thrObj?.optInt("bits", 0) ?: 0
+            val throttled = thrObj?.optJSONArray("flags")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+            } ?: emptyList()
+            _state.update { it.copy(throttledFlags = throttled, throttledBits = throttledBits) }
+
+            val websocketCount = procJson?.optInt("websocket_connections", 0) ?: 0
+            val distInfo = sysJson?.optJSONObject("distribution")
+            val osName = distInfo?.optString("name", "").orEmpty()
+            val diskFs = sysJson?.optJSONObject("virtualization")
+            val diskTotalGb = (sdInfo?.optDouble("total_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+            val diskFreeGb = (sdInfo?.optDouble("available_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
+
+            val hostLoad = objStatus?.optJSONObject("system_stats")?.optDouble("sysload")
+                ?.takeIf { !it.isNaN() && it >= 0.0 }
+
+            val mcus = buildList {
+                if (objStatus != null) {
+                    val keys = objStatus.keys().asSequence().filter { it == "mcu" || it.startsWith("mcu ") }.sorted().toList()
+                    keys.forEach { mcuKey ->
+                        val mObj = objStatus.optJSONObject(mcuKey) ?: return@forEach
+                        val stats = mObj.optJSONObject("last_stats")
+                        val consts = mObj.optJSONObject("mcu_constants")
+                        val chip = consts?.optString("MCU", "").orEmpty()
+                        val version = mObj.optString("mcu_version", "").orEmpty()
+                        val awakeSec = stats?.optDouble("mcu_awake", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
+                        val loadPct = ((awakeSec / 5.0) * 100.0).coerceIn(0.0, 100.0)
+                        val taskAvgUs = (stats?.optDouble("mcu_task_avg", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1_000_000.0
+                        val srttMs = (stats?.optDouble("srtt", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1000.0
+                        val freqHz = stats?.optDouble("freq", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
+                        add(
+                            McuStatsInfo(
+                                name = mcuKey,
+                                chip = chip,
+                                version = version,
+                                loadPercent = loadPct,
+                                taskAvgUs = taskAvgUs,
+                                srttMs = srttMs,
+                                freqMhz = freqHz / 1_000_000.0,
+                                bytesWrite = stats?.optLong("bytes_write", 0L) ?: 0L,
+                                bytesRead = stats?.optLong("bytes_read", 0L) ?: 0L,
+                                bytesRetransmit = stats?.optLong("bytes_retransmit", 0L) ?: 0L,
+                                bytesInvalid = stats?.optLong("bytes_invalid", 0L) ?: 0L,
+                                stalledBytes = stats?.optLong("stalled_bytes", 0L) ?: 0L
+                            )
+                        )
+                    }
+                }
+            }
+
+            return SystemStatsInfo(
+                cpuPercent = cpuPct,
+                cpuCount = cpuCount,
+                cpuModel = cpuModel,
+                hostLoad1m = hostLoad,
+                memUsedMb = memPct,
+                memTotalMb = finalMemTot,
+                hostTempC = hostTemp,
+                diskFreeGb = diskFreeGb,
+                diskTotalGb = diskTotalGb,
+                throttledFlags = throttled,
+                throttledBits = throttledBits,
+                websocketCount = websocketCount,
+                klipperVersion = sysJson?.optString("python_version", "").orEmpty(),
+                moonrakerVersion = diskFs?.optString("virt_type", "").orEmpty(),
+                osDistro = osName,
+                services = availServices,
+                mcus = mcus
+            )
+        }
+
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                val (sysResp, _) = callSnapmakerRpcSync("machine.system_info")
+                val (procResp, _) = callSnapmakerRpcSync("machine.proc_stats")
+                val mcuSnapshot = mcuObjectNames.ifEmpty { listOf("mcu") }
+                val queryObjs = JSONObject().apply {
+                    put("system_stats", JSONObject.NULL)
+                    mcuSnapshot.forEach { put(it, JSONObject.NULL) }
+                }
+                val (objResp, _) = callSnapmakerRpcSync("printer.objects.query", JSONObject().put("objects", queryObjs))
+                val sysJson = sysResp?.optJSONObject("result")?.optJSONObject("system_info")
+                val procJson = procResp?.optJSONObject("result")
+                val objStatus = objResp?.optJSONObject("result")?.optJSONObject("status")
+                val info = buildInfo(sysJson, procJson, objStatus)
+                runOnMain { onResult(info) }
+            }
+            return
+        }
+
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null) }
@@ -3537,7 +5233,8 @@ class MoonrakerClient {
                         val procJson = procRes.use { if (it.isSuccessful) runCatching { JSONObject(it.body?.string().orEmpty()).optJSONObject("result") }.getOrNull() else null }
                         httpClient.newCall(objReq).enqueue(object : Callback {
                             override fun onFailure(call: Call, e: IOException) {
-                                buildAndPost(sysJson, procJson, null)
+                                val info = buildInfo(sysJson, procJson, null)
+                                mainHandler.post { onResult(info) }
                             }
                             override fun onResponse(call: Call, objRes: Response) {
                                 val objStatus = objRes.use {
@@ -3545,120 +5242,23 @@ class MoonrakerClient {
                                         JSONObject(it.body?.string().orEmpty()).optJSONObject("result")?.optJSONObject("status")
                                     }.getOrNull() else null
                                 }
-                                buildAndPost(sysJson, procJson, objStatus)
+                                val info = buildInfo(sysJson, procJson, objStatus)
+                                mainHandler.post { onResult(info) }
                             }
                         })
                     }
                 })
             }
-
-            private fun buildAndPost(sysJson: JSONObject?, procJson: JSONObject?, objStatus: JSONObject?) {
-                if (sysJson == null && procJson == null && objStatus == null) {
-                    mainHandler.post { onResult(null) }
-                    return
-                }
-                val cpuInfo = sysJson?.optJSONObject("cpu_info")
-                val cpuCount = cpuInfo?.optInt("cpu_count", 0) ?: 0
-                val cpuModel = cpuInfo?.optString("cpu_desc", "").orEmpty().ifBlank {
-                    cpuInfo?.optString("model", "").orEmpty().ifBlank {
-                        cpuInfo?.optString("processor", "").orEmpty()
-                    }
-                }
-                val memUnits = cpuInfo?.optString("memory_units", "kB").orEmpty()
-                val totalMemKb = cpuInfo?.optDouble("total_memory", 0.0) ?: 0.0
-                val totalMemMb = if (memUnits.equals("kB", true)) totalMemKb / 1024.0 else totalMemKb
-                val sysUsage = procJson?.optJSONObject("system_cpu_usage")
-                val cpuPct = sysUsage?.optDouble("cpu", 0.0) ?: 0.0
-                val memPct = procJson?.optJSONObject("system_memory")?.let { sm ->
-                    val tot = sm.optDouble("total", 0.0)
-                    val avail = sm.optDouble("available", 0.0)
-                    if (tot > 0) (tot - avail) / 1024.0 else 0.0
-                } ?: 0.0
-                val memTotFromProc = procJson?.optJSONObject("system_memory")?.optDouble("total", 0.0)?.let { it / 1024.0 } ?: 0.0
-                val finalMemTot = if (memTotFromProc > 0) memTotFromProc else totalMemMb
-                val hostTemp = procJson?.optDouble("cpu_temp")?.takeIf { !it.isNaN() && it > 0 }
-                val sdInfo = sysJson?.optJSONObject("sd_info")
-                val availServices = sysJson?.optJSONObject("available_services")?.let { svcs ->
-                    svcs.keys().asSequence().toList().sorted()
-                } ?: (sysJson?.optJSONArray("available_services")?.let { arr ->
-                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.sorted()
-                } ?: emptyList())
-                val thrObj = procJson?.optJSONObject("throttled_state")
-                val throttledBits = thrObj?.optInt("bits", 0) ?: 0
-                val throttled = thrObj?.optJSONArray("flags")?.let { arr ->
-                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
-                } ?: emptyList()
-                _state.update { it.copy(throttledFlags = throttled, throttledBits = throttledBits) }
-
-                val websocketCount = procJson?.optInt("websocket_connections", 0) ?: 0
-                val distInfo = sysJson?.optJSONObject("distribution")
-                val osName = distInfo?.optString("name", "").orEmpty()
-                val diskFs = sysJson?.optJSONObject("virtualization")
-                val diskTotalGb = (sdInfo?.optDouble("total_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
-                val diskFreeGb = (sdInfo?.optDouble("available_bytes", 0.0) ?: 0.0) / (1024.0 * 1024.0 * 1024.0)
-
-                val hostLoad = objStatus?.optJSONObject("system_stats")?.optDouble("sysload")
-                    ?.takeIf { !it.isNaN() && it >= 0.0 }
-
-                val mcus = buildList {
-                    if (objStatus != null) {
-                        val keys = objStatus.keys().asSequence().filter { it == "mcu" || it.startsWith("mcu ") }.sorted().toList()
-                        keys.forEach { mcuKey ->
-                            val mObj = objStatus.optJSONObject(mcuKey) ?: return@forEach
-                            val stats = mObj.optJSONObject("last_stats")
-                            val consts = mObj.optJSONObject("mcu_constants")
-                            val chip = consts?.optString("MCU", "").orEmpty()
-                            val version = mObj.optString("mcu_version", "").orEmpty()
-                            val awakeSec = stats?.optDouble("mcu_awake", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
-                            val loadPct = ((awakeSec / 5.0) * 100.0).coerceIn(0.0, 100.0)
-                            val taskAvgUs = (stats?.optDouble("mcu_task_avg", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1_000_000.0
-                            val srttMs = (stats?.optDouble("srtt", 0.0)?.takeIf { !it.isNaN() } ?: 0.0) * 1000.0
-                            val freqHz = stats?.optDouble("freq", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
-                            add(
-                                McuStatsInfo(
-                                    name = mcuKey,
-                                    chip = chip,
-                                    version = version,
-                                    loadPercent = loadPct,
-                                    taskAvgUs = taskAvgUs,
-                                    srttMs = srttMs,
-                                    freqMhz = freqHz / 1_000_000.0,
-                                    bytesWrite = stats?.optLong("bytes_write", 0L) ?: 0L,
-                                    bytesRead = stats?.optLong("bytes_read", 0L) ?: 0L,
-                                    bytesRetransmit = stats?.optLong("bytes_retransmit", 0L) ?: 0L,
-                                    bytesInvalid = stats?.optLong("bytes_invalid", 0L) ?: 0L,
-                                    stalledBytes = stats?.optLong("stalled_bytes", 0L) ?: 0L
-                                )
-                            )
-                        }
-                    }
-                }
-
-                val info = SystemStatsInfo(
-                    cpuPercent = cpuPct,
-                    cpuCount = cpuCount,
-                    cpuModel = cpuModel,
-                    hostLoad1m = hostLoad,
-                    memUsedMb = memPct,
-                    memTotalMb = finalMemTot,
-                    hostTempC = hostTemp,
-                    diskFreeGb = diskFreeGb,
-                    diskTotalGb = diskTotalGb,
-                    throttledFlags = throttled,
-                    throttledBits = throttledBits,
-                    websocketCount = websocketCount,
-                    klipperVersion = sysJson?.optString("python_version", "").orEmpty(),
-                    moonrakerVersion = diskFs?.optString("virt_type", "").orEmpty(),
-                    osDistro = osName,
-                    services = availServices,
-                    mcus = mcus
-                )
-                mainHandler.post { onResult(info) }
-            }
         })
     }
 
     fun controlService(service: String, action: String, onDone: (Boolean, String?) -> Unit) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("machine.services.$action", JSONObject().put("service", service)) { resp, err ->
+                runOnMain { onDone(resp != null, err) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onDone(false, "Offline") }
@@ -3682,6 +5282,42 @@ class MoonrakerClient {
     }
 
     fun fetchUpdateStatus(onResult: (List<UpdateRepoInfo>, String?) -> Unit) {
+        fun parseVersionInfo(result: JSONObject?): List<UpdateRepoInfo> {
+            val vInfo = result?.optJSONObject("version_info") ?: return emptyList()
+            val list = mutableListOf<UpdateRepoInfo>()
+            val keys = vInfo.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val o = vInfo.optJSONObject(name) ?: continue
+                val curVer = o.optString("version", o.optString("package_count", ""))
+                val remVer = o.optString("remote_version", curVer)
+                val commitsBehind = o.optInt("commits_behind_count", 0)
+                val pkgs = o.optJSONArray("package_list")?.length() ?: 0
+                val hasUpdate = commitsBehind > 0 || pkgs > 0 || (remVer.isNotBlank() && remVer != curVer)
+                list.add(
+                    UpdateRepoInfo(
+                        name = name,
+                        currentVersion = curVer,
+                        remoteVersion = remVer,
+                        hasUpdate = hasUpdate,
+                        isDirty = o.optBoolean("is_dirty", false)
+                    )
+                )
+            }
+            return list.sortedBy { it.name }
+        }
+
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("machine.update.status") { resp, err ->
+                if (resp == null) {
+                    runOnMain { onResult(emptyList(), err ?: "Chyba Snapmaker Cloud") }
+                } else {
+                    val list = runCatching { parseVersionInfo(resp.optJSONObject("result")) }.getOrDefault(emptyList())
+                    runOnMain { onResult(list, null) }
+                }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(emptyList(), "Offline") }
@@ -3697,33 +5333,8 @@ class MoonrakerClient {
                         return
                     }
                     try {
-                        val vInfo = JSONObject(res.body?.string().orEmpty())
-                            .optJSONObject("result")?.optJSONObject("version_info")
-                        if (vInfo == null) {
-                            mainHandler.post { onResult(emptyList(), null) }
-                            return
-                        }
-                        val list = mutableListOf<UpdateRepoInfo>()
-                        val keys = vInfo.keys()
-                        while (keys.hasNext()) {
-                            val name = keys.next()
-                            val o = vInfo.optJSONObject(name) ?: continue
-                            val curVer = o.optString("version", o.optString("package_count", ""))
-                            val remVer = o.optString("remote_version", curVer)
-                            val commitsBehind = o.optInt("commits_behind_count", 0)
-                            val pkgs = o.optJSONArray("package_list")?.length() ?: 0
-                            val hasUpdate = commitsBehind > 0 || pkgs > 0 || (remVer.isNotBlank() && remVer != curVer)
-                            list.add(
-                                UpdateRepoInfo(
-                                    name = name,
-                                    currentVersion = curVer,
-                                    remoteVersion = remVer,
-                                    hasUpdate = hasUpdate,
-                                    isDirty = o.optBoolean("is_dirty", false)
-                                )
-                            )
-                        }
-                        mainHandler.post { onResult(list.sortedBy { it.name }, null) }
+                        val result = JSONObject(res.body?.string().orEmpty()).optJSONObject("result")
+                        mainHandler.post { onResult(parseVersionInfo(result), null) }
                     } catch (e: Exception) {
                         mainHandler.post { onResult(emptyList(), e.localizedMessage) }
                     }
@@ -3733,6 +5344,14 @@ class MoonrakerClient {
     }
 
     fun upgradeUpdateTarget(nameOrAll: String, onDone: (Boolean, String?) -> Unit) {
+        if (snapmakerMode) {
+            val method = if (nameOrAll == "all") "machine.update.full" else "machine.update.upgrade"
+            val params = if (nameOrAll == "all") JSONObject() else JSONObject().put("name", nameOrAll)
+            callSnapmakerRpcAsync(method, params, timeoutMs = 60_000L) { resp, err ->
+                runOnMain { onDone(resp != null, err) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onDone(false, "Offline") }
@@ -3758,6 +5377,64 @@ class MoonrakerClient {
         val allowedPrefixes = listOf("/printer/", "/server/", "/machine/", "/api/")
         if (!trimmed.startsWith("/") || trimmed.contains("..") || allowedPrefixes.none { trimmed.startsWith(it) }) {
             mainHandler.post { onResult(null, "Invalid Moonraker path") }
+            return
+        }
+        if (snapmakerMode) {
+            val route = trimmed.substringBefore("?")
+            val queryStr = trimmed.substringAfter("?", "")
+            val queryParams = linkedMapOf<String, String>()
+            if (queryStr.isNotBlank()) {
+                queryStr.split("&").forEach { part ->
+                    val k = part.substringBefore("=").trim()
+                    val v = java.net.URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
+                    if (k.isNotBlank()) queryParams[k] = v
+                }
+            }
+            val (rpcMethod, rpcParams) = when (route) {
+                "/printer/info" -> "printer.info" to JSONObject()
+                "/server/info" -> "server.info" to JSONObject()
+                "/printer/objects/list" -> "printer.objects.list" to JSONObject()
+                "/printer/objects/query" -> {
+                    val objs = JSONObject()
+                    if (queryStr.isNotBlank()) {
+                        queryStr.split("&").forEach { part ->
+                            val k = java.net.URLDecoder.decode(part.substringBefore("="), "UTF-8").trim()
+                            val v = java.net.URLDecoder.decode(part.substringAfter("=", ""), "UTF-8").trim()
+                            if (k.isNotBlank()) {
+                                if (v.isBlank()) objs.put(k, JSONObject.NULL)
+                                else objs.put(k, JSONArray(v.split(",").map { it.trim() }.filter { it.isNotBlank() }))
+                            }
+                        }
+                    }
+                    "printer.objects.query" to JSONObject().put("objects", objs)
+                }
+                "/server/files/list" -> "server.files.list" to JSONObject().put("root", queryParams["root"] ?: "gcodes")
+                "/server/files/metadata" -> "server.files.metadata" to JSONObject().put("filename", queryParams["filename"] ?: "")
+                "/server/history/list" -> "server.history.list" to JSONObject().apply {
+                    put("limit", (queryParams["limit"]?.toIntOrNull() ?: 25).coerceIn(1, 25))
+                    queryParams["start"]?.toIntOrNull()?.let { put("start", it) }
+                    put("order", queryParams["order"] ?: "desc")
+                }
+                "/server/history/totals" -> "server.history.totals" to JSONObject()
+                "/server/job_queue/status" -> "server.job_queue.status" to JSONObject()
+                "/machine/system_info" -> "machine.system_info" to JSONObject()
+                "/machine/proc_stats" -> "machine.proc_stats" to JSONObject()
+                "/machine/update/status" -> "machine.update.status" to JSONObject()
+                "/machine/device_power/devices" -> "machine.device_power.devices" to JSONObject()
+                "/server/announcements/list" -> "server.announcements.list" to JSONObject()
+                "/server/spoolman/status" -> "server.spoolman.status" to JSONObject()
+                "/server/temperature_store" -> "server.temperature_store" to JSONObject()
+                "/printer/gcode/help" -> "printer.gcode.help" to JSONObject()
+                else -> {
+                    val fallback = route.trimStart('/').replace('/', '.')
+                    fallback to JSONObject().apply {
+                        queryParams.forEach { (k, v) -> put(k, v) }
+                    }
+                }
+            }
+            callSnapmakerRpcAsync(rpcMethod, rpcParams) { resp, err ->
+                runOnMain { onResult(resp, err) }
+            }
             return
         }
         val base = baseHttpUrl()
@@ -3788,6 +5465,26 @@ class MoonrakerClient {
     }
 
     fun fetchTimelapseSettings(onResult: (TimelapseSettingsInfo?) -> Unit) {
+        fun parseTimelapse(r: JSONObject?): TimelapseSettingsInfo? {
+            if (r == null) return null
+            return TimelapseSettingsInfo(
+                enabled = r.optBoolean("enabled", true),
+                mode = r.optString("mode", "layermacro").ifBlank { "layermacro" },
+                outputFramerate = r.optInt("output_framerate", 30).coerceIn(1, 120),
+                parkhead = r.optBoolean("parkhead", false),
+                autorender = r.optBoolean("autorender", true),
+                constantRateFactor = r.optInt("constant_rate_factor", 23).coerceIn(0, 51)
+            )
+        }
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                val (resp, _) = callSnapmakerRpcFallbackSync(
+                    listOf("machine.timelapse.get_settings", "machine.timelapse.settings")
+                )
+                runOnMain { onResult(parseTimelapse(resp?.optJSONObject("result"))) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onResult(null) }
@@ -3805,15 +5502,7 @@ class MoonrakerClient {
                         return
                     }
                     val parsed = runCatching {
-                        val r = JSONObject(res.body?.string().orEmpty()).optJSONObject("result") ?: return@runCatching null
-                        TimelapseSettingsInfo(
-                            enabled = r.optBoolean("enabled", true),
-                            mode = r.optString("mode", "layermacro").ifBlank { "layermacro" },
-                            outputFramerate = r.optInt("output_framerate", 30).coerceIn(1, 120),
-                            parkhead = r.optBoolean("parkhead", false),
-                            autorender = r.optBoolean("autorender", true),
-                            constantRateFactor = r.optInt("constant_rate_factor", 23).coerceIn(0, 51)
-                        )
+                        parseTimelapse(JSONObject(res.body?.string().orEmpty()).optJSONObject("result"))
                     }.getOrNull()
                     mainHandler.post { onResult(parsed) }
                 }
@@ -3822,11 +5511,6 @@ class MoonrakerClient {
     }
 
     fun updateTimelapseSettings(settings: TimelapseSettingsInfo, onDone: (Boolean, String?) -> Unit) {
-        val base = baseHttpUrl()
-        if (base.isBlank()) {
-            mainHandler.post { onDone(false, "Offline") }
-            return
-        }
         val body = JSONObject().apply {
             put("enabled", settings.enabled)
             put("mode", settings.mode)
@@ -3834,6 +5518,21 @@ class MoonrakerClient {
             put("parkhead", settings.parkhead)
             put("autorender", settings.autorender)
             put("constant_rate_factor", settings.constantRateFactor)
+        }
+        if (snapmakerMode) {
+            snapmakerRpcExecutor.execute {
+                val (resp, err) = callSnapmakerRpcFallbackSync(
+                    listOf("machine.timelapse.post_settings", "machine.timelapse.settings"),
+                    body
+                )
+                runOnMain { onDone(resp != null, err) }
+            }
+            return
+        }
+        val base = baseHttpUrl()
+        if (base.isBlank()) {
+            mainHandler.post { onDone(false, "Offline") }
+            return
         }
         val req = Request.Builder()
             .url("$base/machine/timelapse/settings")
@@ -3854,6 +5553,12 @@ class MoonrakerClient {
     }
 
     fun renderTimelapse(onDone: (Boolean, String?) -> Unit) {
+        if (snapmakerMode) {
+            callSnapmakerRpcAsync("machine.timelapse.render") { resp, err ->
+                runOnMain { onDone(resp != null, err) }
+            }
+            return
+        }
         val base = baseHttpUrl()
         if (base.isBlank()) {
             mainHandler.post { onDone(false, "Offline") }

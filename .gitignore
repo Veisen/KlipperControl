@@ -17,6 +17,8 @@ build/
 .externalNativeBuild
 .cxx
 web/data/
+web/native/*
+!web/native/.gitkeep
 *.hprof
 *.apk
 *.aab

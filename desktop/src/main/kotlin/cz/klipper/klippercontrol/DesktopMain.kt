@@ -52,6 +52,81 @@ private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Bo
     }
 }
 
+fun desktopThemeColorScheme(themeId: String): ColorScheme = when (DesktopThemePreset.fromId(themeId)) {
+    DesktopThemePreset.DARK -> darkColorScheme(
+        primary = Color(0xFF38BDF8),
+        onPrimary = Color(0xFF04131E),
+        primaryContainer = Color(0xFF0C4A6E),
+        onPrimaryContainer = Color(0xFFE0F2FE),
+        secondary = Color(0xFF34D399),
+        background = Color(0xFF0B0F17),
+        surface = Color(0xFF121824),
+        surfaceVariant = Color(0xFF1E2636),
+        onBackground = Color(0xFFE5ECF6),
+        onSurface = Color(0xFFE5ECF6)
+    )
+    DesktopThemePreset.MIDNIGHT -> darkColorScheme(
+        primary = Color(0xFFA78BFA),
+        onPrimary = Color(0xFF140B29),
+        primaryContainer = Color(0xFF3B1F7A),
+        onPrimaryContainer = Color(0xFFEDE9FE),
+        secondary = Color(0xFF38BDF8),
+        background = Color(0xFF0C0A18),
+        surface = Color(0xFF151226),
+        surfaceVariant = Color(0xFF221D3A),
+        onBackground = Color(0xFFECE9FA),
+        onSurface = Color(0xFFECE9FA)
+    )
+    DesktopThemePreset.SLATE -> darkColorScheme(
+        primary = Color(0xFF2DD4BF),
+        onPrimary = Color(0xFF04201C),
+        primaryContainer = Color(0xFF115E59),
+        onPrimaryContainer = Color(0xFFCCFBF1),
+        secondary = Color(0xFF60A5FA),
+        background = Color(0xFF0A1116),
+        surface = Color(0xFF111C24),
+        surfaceVariant = Color(0xFF1D2C38),
+        onBackground = Color(0xFFE4EFF5),
+        onSurface = Color(0xFFE4EFF5)
+    )
+    DesktopThemePreset.AMBER -> darkColorScheme(
+        primary = Color(0xFFF59E0B),
+        onPrimary = Color(0xFF1F1202),
+        primaryContainer = Color(0xFF78350F),
+        onPrimaryContainer = Color(0xFFFEF3C7),
+        secondary = Color(0xFFFB923C),
+        background = Color(0xFF110E0A),
+        surface = Color(0xFF1B1610),
+        surfaceVariant = Color(0xFF292118),
+        onBackground = Color(0xFFF5EFE6),
+        onSurface = Color(0xFFF5EFE6)
+    )
+    DesktopThemePreset.EMERALD -> darkColorScheme(
+        primary = Color(0xFF34D399),
+        onPrimary = Color(0xFF032116),
+        primaryContainer = Color(0xFF065F46),
+        onPrimaryContainer = Color(0xFFD1FAE5),
+        secondary = Color(0xFF22D3EE),
+        background = Color(0xFF08120F),
+        surface = Color(0xFF0F1E19),
+        surfaceVariant = Color(0xFF182E26),
+        onBackground = Color(0xFFE4F4EE),
+        onSurface = Color(0xFFE4F4EE)
+    )
+    DesktopThemePreset.DAYLIGHT -> lightColorScheme(
+        primary = Color(0xFF2563EB),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFDBEAFE),
+        onPrimaryContainer = Color(0xFF1E3A8A),
+        secondary = Color(0xFF059669),
+        background = Color(0xFFF1F5F9),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFE2E8F0),
+        onBackground = Color(0xFF0F172A),
+        onSurface = Color(0xFF0F172A)
+    )
+}
+
 private fun loadDesktopIconImage(): BufferedImage? = runCatching {
     Thread.currentThread().contextClassLoader
         .getResourceAsStream("icon.png")
@@ -90,6 +165,7 @@ fun main() = application {
     var customLanguagePacks by remember { mutableStateOf(DesktopLanguageStore.listPacks()) }
     var plugins by remember { mutableStateOf(DesktopPluginStore.listPlugins()) }
     val moonraker = remember { MoonrakerClient() }
+    val snapmakerAccount = remember { SnapmakerCloudAccount() }
     val powerController = remember { PowerController() }
     val printerState by moonraker.state.collectAsState()
     val powerState by powerController.state.collectAsState()
@@ -106,12 +182,28 @@ fun main() = application {
         autoPowerOff = false
     }
 
-    // Připojení k Moonrakeru a PowerControlleru
-    LaunchedEffect(activeProfile?.id, activeProfile?.effectiveEndpoint(), activeProfile?.remoteToken, config.mqttConfig) {
+    // Připojení k Moonrakeru (LAN/CF nebo Snapmaker Cloud) a PowerControlleru
+    LaunchedEffect(
+        activeProfile?.id,
+        activeProfile?.connectionMode,
+        activeProfile?.snapmakerSn,
+        activeProfile?.snapmakerDeviceId,
+        activeProfile?.effectiveEndpoint(),
+        activeProfile?.remoteToken,
+        config.mqttConfig
+    ) {
         if (activeProfile != null) {
-            moonraker.setRemoteToken(if (activeProfile.useRemote) activeProfile.remoteToken else "")
-            val ep = activeProfile.effectiveEndpoint()
-            if (ep.isNotBlank()) moonraker.connect(ep) else moonraker.disconnect()
+            if (activeProfile.isSnapmakerCloud) {
+                moonraker.connectSnapmakerCloud(
+                    account = snapmakerAccount,
+                    sn = activeProfile.snapmakerSn,
+                    deviceId = activeProfile.snapmakerDeviceId
+                )
+            } else {
+                moonraker.setRemoteToken(if (activeProfile.useRemote) activeProfile.remoteToken else "")
+                val ep = activeProfile.effectiveEndpoint()
+                if (ep.isNotBlank()) moonraker.connect(ep) else moonraker.disconnect()
+            }
             powerController.configure(activeProfile, config.mqttConfig)
         } else {
             moonraker.disconnect()
@@ -119,19 +211,26 @@ fun main() = application {
         }
     }
 
-    // Automatické přepínání LAN / Cloudflare pokud je zapnuté
+    // Automatické přepínání LAN / Cloudflare pokud je zapnuté (Snapmaker Cloud nikdy nepřepíše)
     val currentConfig by rememberUpdatedState(config)
     val currentActive by rememberUpdatedState(activeProfile)
-    LaunchedEffect(activeProfile?.id, config.autoSwitchLanCf) {
-        if (config.autoSwitchLanCf && activeProfile != null && activeProfile.remoteUrl.isNotBlank() && activeProfile.host.isNotBlank()) {
+    LaunchedEffect(activeProfile?.id, activeProfile?.connectionMode, config.autoSwitchLanCf) {
+        if (
+            config.autoSwitchLanCf &&
+            activeProfile != null &&
+            !activeProfile.isSnapmakerCloud &&
+            activeProfile.remoteUrl.isNotBlank() &&
+            activeProfile.host.isNotBlank()
+        ) {
             while (isActive) {
                 val prof = currentActive ?: break
+                if (prof.isSnapmakerCloud) break
                 val lanOk = withContext(Dispatchers.IO) {
                     isLanReachable(prof.host, prof.port)
                 }
-                val desiredRemote = !lanOk
-                if (prof.useRemote != desiredRemote) {
-                    val updated = prof.copy(useRemote = desiredRemote)
+                val desiredMode = if (lanOk) PrinterConnectionMode.LAN else PrinterConnectionMode.CF
+                if (prof.connectionMode != desiredMode || prof.useRemote != !lanOk) {
+                    val updated = prof.withConnectionMode(desiredMode)
                     val latestCfg = currentConfig
                     val newCfg = latestCfg.copy(
                         profiles = latestCfg.profiles.map { if (it.id == updated.id) updated else it }
@@ -284,7 +383,7 @@ fun main() = application {
                 LocalStrings provides strings,
                 LocalExtraStrings provides extraStrings
             ) {
-                MaterialTheme(colorScheme = darkColorScheme()) {
+                MaterialTheme(colorScheme = desktopThemeColorScheme(config.themeId)) {
                     DesktopAppRoot(
                         appIcon = appIconPainter,
                         config = config,
@@ -298,6 +397,7 @@ fun main() = application {
                         autoPowerOff = autoPowerOff,
                         onToggleAutoPowerOff = { autoPowerOff = it },
                         moonraker = moonraker,
+                        snapmakerAccount = snapmakerAccount,
                         powerController = powerController,
                         onUpdateConfig = { newCfg ->
                             config = newCfg
@@ -324,23 +424,22 @@ private fun DesktopAppRoot(
     autoPowerOff: Boolean,
     onToggleAutoPowerOff: (Boolean) -> Unit,
     moonraker: MoonrakerClient,
+    snapmakerAccount: SnapmakerCloudAccount,
     powerController: PowerController,
     onUpdateConfig: (DesktopConfig) -> Unit
 ) {
     val s = LocalStrings.current
     var selectedTab by remember { mutableStateOf(if (config.profiles.isEmpty()) 6 else 0) }
     val cameraState = remember { DesktopCameraState() }
-    val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
-    val slicerWorkspace = remember(activeProfile?.id) {
-        DesktopSlicerWorkspaceState(
-            printerKey = activeProfile?.id.orEmpty(),
-            initialState = state,
-            profileName = activeProfile?.name.orEmpty()
-        )
+    val guiCam = remember(state.webcams) {
+        state.webcams.firstOrNull {
+            it.isRemoteScreen && (it.streamUrl.contains("/screen", true) || it.name.equals("gui", true))
+        } ?: state.webcams.firstOrNull { it.isRemoteScreen }
     }
+    val isSnapmakerCloud = activeProfile?.isSnapmakerCloud == true
 
-    LaunchedEffect(state.hasExtendedFw) {
-        if (!state.hasExtendedFw && selectedTab == 7) {
+    LaunchedEffect(state.hasExtendedFw, isSnapmakerCloud) {
+        if ((!state.hasExtendedFw || isSnapmakerCloud) && selectedTab == 7) {
             selectedTab = 0
         }
     }
@@ -349,11 +448,10 @@ private fun DesktopAppRoot(
     val navItems = buildList {
         add(NavItem(0, Icons.Default.Home, s.tabPrinter))
         add(NavItem(1, Icons.AutoMirrored.Filled.List, s.tabFiles))
-        add(NavItem(8, Icons.Default.Edit, s.tabSlicer))
         add(NavItem(2, Icons.Default.Build, s.tabControl))
         add(NavItem(3, Icons.Default.PlayArrow, s.tabConsole))
         add(NavItem(4, Icons.Default.Menu, s.tabHeads))
-        if (state.hasExtendedFw) {
+        if (state.hasExtendedFw && !isSnapmakerCloud) {
             add(NavItem(7, Icons.Default.Info, s.tabFw))
         }
         add(NavItem(5, Icons.Default.History, s.printHistoryTitle))
@@ -402,25 +500,11 @@ private fun DesktopAppRoot(
                             moonraker = moonraker,
                             connected = state.connected,
                             profileId = activeProfile?.id.orEmpty(),
-                            profileName = activeProfile?.name.orEmpty(),
-                            config = config,
-                            onUpdateConfig = onUpdateConfig,
+                            isSnapmakerCloud = isSnapmakerCloud,
                             onPrintStarted = { selectedTab = 0 },
-                            onOpenSlicerTab = { selectedTab = 8 },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    8 -> DesktopSlicerTab(
-                        workspace = slicerWorkspace,
-                        moonraker = moonraker,
-                        state = state,
-                        profileName = activeProfile?.name.orEmpty(),
-                        profileKey = activeProfile?.id.orEmpty(),
-                        config = config,
-                        onUpdateConfig = onUpdateConfig,
-                        onPrintStarted = { selectedTab = 0 },
-                        modifier = Modifier.fillMaxSize()
-                    )
                     2 -> DesktopControlTab(
                         state = state,
                         moonraker = moonraker,
@@ -449,6 +533,7 @@ private fun DesktopAppRoot(
                         onReloadPlugins = onReloadPlugins,
                         activeProfile = activeProfile,
                         moonraker = moonraker,
+                        snapmakerAccount = snapmakerAccount,
                         connected = state.connected,
                         statusText = state.statusText,
                         onUpdateConfig = onUpdateConfig,
@@ -579,7 +664,7 @@ private fun DesktopPrinterTab(
                         val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
                         Text("${s.excludeBtn}$countText")
                     }
-                    if (state.filename.isNotBlank()) {
+                    if (state.filename.isNotBlank() && activeProfile?.isSnapmakerCloud != true) {
                         OutlinedButton(
                             onClick = { showGcodePreviewDialog = true },
                             modifier = Modifier.weight(1f)
@@ -880,7 +965,15 @@ private fun DesktopPrinterTab(
                                                 p.name,
                                                 fontWeight = if (p.id == activeProfile?.id) FontWeight.Bold else FontWeight.Normal
                                             )
-                                            Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                            Text(
+                                                if (p.isSnapmakerCloud) {
+                                                    "Snapmaker Cloud • ${p.snapmakerDeviceName.ifBlank { p.snapmakerSn }}"
+                                                } else {
+                                                    "${p.host}:${p.port}"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.Gray
+                                            )
                                         }
                                     },
                                     trailingIcon = {
@@ -899,15 +992,25 @@ private fun DesktopPrinterTab(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (activeProfile != null && activeProfile.remoteUrl.isNotBlank()) {
+                    val modes = activeProfile?.availableModes().orEmpty()
+                    if (activeProfile != null && modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
+                        val modeLabel = when (activeProfile.connectionMode) {
+                            PrinterConnectionMode.LAN -> "LAN"
+                            PrinterConnectionMode.CF -> "CF"
+                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+                        }
                         FilterChip(
-                            selected = activeProfile.useRemote,
+                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
                             onClick = {
-                                val updated = activeProfile.copy(useRemote = !activeProfile.useRemote)
-                                val newProfiles = config.profiles.map { if (it.id == updated.id) updated else it }
-                                onUpdateConfig(config.copy(profiles = newProfiles))
+                                if (modes.size > 1) {
+                                    val idx = modes.indexOf(activeProfile.connectionMode).let { if (it < 0) 0 else it }
+                                    val nextMode = modes[(idx + 1) % modes.size]
+                                    val updated = activeProfile.withConnectionMode(nextMode)
+                                    val newProfiles = config.profiles.map { if (it.id == updated.id) updated else it }
+                                    onUpdateConfig(config.copy(profiles = newProfiles))
+                                }
                             },
-                            label = { Text(if (activeProfile.useRemote) "CF" else "LAN") }
+                            label = { Text(modeLabel) }
                         )
                     }
 
@@ -1069,6 +1172,7 @@ private fun DesktopPrinterTab(
         DesktopFleetDialog(
             profiles = config.profiles,
             activeProfileId = config.activeProfileId,
+            activeState = state,
             onSelectProfile = { p -> onUpdateConfig(config.copy(activeProfileId = p.id)) },
             onDismiss = { showFleetDialog = false }
         )

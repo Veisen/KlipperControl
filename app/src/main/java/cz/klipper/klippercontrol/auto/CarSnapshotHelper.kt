@@ -72,6 +72,7 @@ object CarSnapshotHelper {
     }
 
     fun availableCameras(st: PrinterState, profile: PrinterProfile?): List<WebcamInfo> {
+        if (profile?.isSnapmakerCloud == true) return emptyList()
         val list = st.webcams.filter { !it.isRemoteScreen }
         if (list.isNotEmpty()) return list
         val fallback = profile?.fallbackCamUrl?.trim().orEmpty()
@@ -82,7 +83,7 @@ object CarSnapshotHelper {
     }
 
     private fun buildSnapshotUrl(cam: WebcamInfo?, profile: PrinterProfile?): String {
-        if (profile == null) return ""
+        if (profile == null || profile.isSnapmakerCloud) return ""
         val baseUrl = profile.effectiveEndpoint()
         if (baseUrl.isBlank()) return ""
         val cleanHost = profile.host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
@@ -120,6 +121,9 @@ object CarSnapshotHelper {
         maxHeight: Int = 360
     ): SnapshotResult = withContext(Dispatchers.IO) {
         val profile = CarPrinterHelper.activeProfile(context)
+        if (profile?.isSnapmakerCloud == true) {
+            return@withContext SnapshotResult(null, "Kamera", 0, "Snapmaker Cloud video nepřenáší")
+        }
         val st = PrinterSession.moonraker.state.value
         val cams = availableCameras(st, profile)
         val safeIdx = if (cams.isEmpty()) 0 else camIndex.coerceIn(0, cams.lastIndex)

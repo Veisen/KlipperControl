@@ -1,7 +1,9 @@
 package cz.klipper.klippercontrol
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -11,8 +13,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 @Composable
 fun DesktopControlTab(
@@ -20,27 +26,77 @@ fun DesktopControlTab(
     moonraker: MoonrakerClient,
     modifier: Modifier = Modifier
 ) {
+    val s = LocalStrings.current
+    val isCs = s.tabPrinter == "Tiskárna"
     var stepMm by remember { mutableFloatStateOf(10f) }
     var extrudeMm by remember { mutableFloatStateOf(10f) }
 
     val motionAndExtruder: @Composable () -> Unit = {
-        // Pohyb D-Pad
+        // Pohyb D-Pad + Live X/Y/Z + Home X/Y/Z/All + Motors Off
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val s = LocalStrings.current
                     Text(s.axisMovement, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     AssistChip(
                         onClick = { moonraker.home() },
-                        label = {
-                            val s2 = LocalStrings.current
-                            Text("${s2.homed}: ${state.homedAxes.ifBlank { s2.none }.uppercase()}")
-                        }
+                        label = { Text("${s.homed}: ${state.homedAxes.ifBlank { s.none }.uppercase()}") }
                     )
+                }
+
+                // Live X / Y / Z readout
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("X" to state.toolheadX, "Y" to state.toolheadY, "Z" to state.toolheadZ).forEach { (axis, v) ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(axis, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (v != null) String.format(Locale.US, "%.2f mm", v) else "—",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Home All, Home X, Home Y, Home Z, Motors Off
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { moonraker.home() },
+                        modifier = Modifier.weight(1.2f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                    ) { Text("Home All", maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { moonraker.home("X") },
+                        modifier = Modifier.weight(0.8f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("X", maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { moonraker.home("Y") },
+                        modifier = Modifier.weight(0.8f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("Y", maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { moonraker.home("Z") },
+                        modifier = Modifier.weight(0.8f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("Z", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { moonraker.sendGcode("M84") },
+                        modifier = Modifier.weight(1.2f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                    ) { Text("Motors Off", maxLines = 1) }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -121,10 +177,58 @@ fun DesktopControlTab(
             }
         }
 
-        // Extruder
+        // Nástrojové hlavy + Extruder + Předehřev
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Extruder (${state.activeExtruder})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+                if (state.toolheads.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.toolheads.forEach { th ->
+                            val isActive = state.activeExtruder == th.objectName
+                            FilterChip(
+                                selected = isActive,
+                                onClick = { moonraker.selectToolhead(th.index) },
+                                label = { Text("T${th.index} (${th.temp.toInt()}°)") }
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = { moonraker.detachToolhead() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) { Text(if (isCs) "Zaparkovat" else "Park") }
+                    }
+                }
+
+                // Quick Preheat & Cooldown
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = { moonraker.preheat(210, 60) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("PLA 210/60", maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { moonraker.preheat(240, 75) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("PETG 240/75", maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { moonraker.preheat(255, 100) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("ABS 255/100", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { moonraker.cooldownAll() },
+                        modifier = Modifier.weight(0.9f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text(if (isCs) "Vypnout" else "Cooldown", maxLines = 1) }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(5f, 10f, 25f, 50f).forEach { amt ->
                         FilterChip(
@@ -158,6 +262,7 @@ fun DesktopControlTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             motionAndExtruder()
+            DesktopPrintStatsAndTuningCard(state, moonraker)
             DesktopBedMeshCard(state, moonraker)
         }
         Column(

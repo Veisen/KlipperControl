@@ -105,6 +105,7 @@ fun FleetDashboardDialog(
     profiles: List<PrinterProfile>,
     activeProfileId: String,
     isWide: Boolean,
+    activeState: PrinterState = PrinterState(),
     onSelectProfile: (PrinterProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -115,11 +116,42 @@ fun FleetDashboardDialog(
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(true) }
 
-    LaunchedEffect(profiles, refreshTrigger) {
+    LaunchedEffect(
+        profiles,
+        refreshTrigger,
+        activeProfileId,
+        activeState.connected,
+        activeState.printState,
+        activeState.progress,
+        activeState.bedTemp
+    ) {
         while (true) {
             isRefreshing = true
             snapshots = coroutineScope {
-                profiles.map { p -> async { fetchProfileSnapshot(p) } }.awaitAll()
+                profiles.map { p ->
+                    async {
+                        if (p.isSnapmakerCloud) {
+                            if (p.id == activeProfileId && activeState.connected) {
+                                val ext0 = activeState.toolheads.firstOrNull()
+                                FleetPrinterSnapshot(
+                                    profile = p,
+                                    online = true,
+                                    printState = activeState.printState,
+                                    filename = activeState.filename,
+                                    progress = activeState.progress.coerceIn(0f, 1f),
+                                    extruderTemp = ext0?.temp ?: 0.0,
+                                    extruderTarget = ext0?.target ?: 0.0,
+                                    bedTemp = activeState.bedTemp,
+                                    bedTarget = activeState.bedTarget
+                                )
+                            } else {
+                                FleetPrinterSnapshot(profile = p, online = false, printState = "offline")
+                            }
+                        } else {
+                            fetchProfileSnapshot(p)
+                        }
+                    }
+                }.awaitAll()
             }
             isRefreshing = false
             delay(4.seconds)
@@ -251,7 +283,11 @@ private fun FleetPrinterCard(
                         maxLines = 1
                     )
                     Text(
-                        text = "${snapshot.profile.host}:${snapshot.profile.port}",
+                        text = if (snapshot.profile.isSnapmakerCloud) {
+                            "Snapmaker Cloud • ${snapshot.profile.snapmakerDeviceName.ifBlank { snapshot.profile.snapmakerSn }}"
+                        } else {
+                            "${snapshot.profile.host}:${snapshot.profile.port}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

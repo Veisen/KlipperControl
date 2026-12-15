@@ -19,15 +19,24 @@ class CarPrinterListScreen(carContext: CarContext) : Screen(carContext) {
         val activeProfile = profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
 
         val rows = buildList {
-            if (activeProfile != null && activeProfile.remoteUrl.isNotBlank()) {
-                val curMode = if (activeProfile.useRemote) "Cloudflare (Remote)" else "LAN (${activeProfile.host})"
+            val modes = activeProfile?.availableModes().orEmpty()
+            if (activeProfile != null && modes.size > 1) {
+                val curMode = when (activeProfile.connectionMode) {
+                    cz.klipper.klippercontrol.PrinterConnectionMode.SNAPMAKER_CLOUD -> "Snapmaker Cloud"
+                    cz.klipper.klippercontrol.PrinterConnectionMode.CF -> "Cloudflare (Remote)"
+                    cz.klipper.klippercontrol.PrinterConnectionMode.LAN -> "LAN (${activeProfile.host})"
+                }
                 add(
                     Row.Builder()
-                        .setTitle("Přepnout režim LAN ↔ Cloudflare")
+                        .setTitle("Přepnout režim připojení")
                         .addText("Aktuální pro ${activeProfile.name}: $curMode")
                         .setOnClickListener {
                             val updated = CarPrinterHelper.toggleRemoteMode(carContext, activeProfile.id)
-                            val label = if (updated?.useRemote == true) "Cloudflare" else "LAN"
+                            val label = when (updated?.connectionMode) {
+                                cz.klipper.klippercontrol.PrinterConnectionMode.SNAPMAKER_CLOUD -> "Snapmaker Cloud"
+                                cz.klipper.klippercontrol.PrinterConnectionMode.CF -> "Cloudflare"
+                                else -> "LAN"
+                            }
                             CarToast.makeText(carContext, "Režim: $label", CarToast.LENGTH_SHORT).show()
                             invalidate()
                         }
@@ -37,10 +46,11 @@ class CarPrinterListScreen(carContext: CarContext) : Screen(carContext) {
 
             profiles.forEach { profile ->
                 val isActive = profile.id == activeId
-                val modeLabel = if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
-                    "Cloudflare (${profile.remoteUrl.removePrefix("https://").removePrefix("http://")})"
-                } else {
-                    "LAN (${profile.host}:${profile.port})"
+                val modeLabel = when {
+                    profile.isSnapmakerCloud -> "Snapmaker Cloud (${profile.snapmakerDeviceName.ifBlank { profile.snapmakerSn }})"
+                    profile.useRemote && profile.remoteUrl.isNotBlank() ->
+                        "Cloudflare (${profile.remoteUrl.removePrefix("https://").removePrefix("http://")})"
+                    else -> "LAN (${profile.host}:${profile.port})"
                 }
                 add(
                     Row.Builder()

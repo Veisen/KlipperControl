@@ -14,6 +14,24 @@ enum class WebRtcMode { CAMERA_STREAMER, WHEP, GO2RTC_WS, JANUS, UV4L }
 
 enum class PowerMode { NONE, SHELLY_HTTP, MQTT }
 
+enum class PrinterConnectionMode(val wire: String) {
+    LAN("lan"),
+    CF("cf"),
+    SNAPMAKER_CLOUD("snapmaker");
+
+    companion object {
+        fun fromWire(raw: String?, fallbackUseRemote: Boolean = false): PrinterConnectionMode {
+            val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when (clean) {
+                "lan" -> LAN
+                "cf", "remote", "cloudflare" -> CF
+                "snapmaker", "snapmaker_cloud", "cloud" -> SNAPMAKER_CLOUD
+                else -> if (fallbackUseRemote) CF else LAN
+            }
+        }
+    }
+}
+
 enum class AppLanguage(val code: String, val label: String) {
     AUTO("auto", "Auto (Systém)"),
     CS("cs", "Čeština"),
@@ -39,7 +57,11 @@ data class PrinterProfile(
     val port: String = "7125",
     val remoteUrl: String = "",
     val useRemote: Boolean = false,
+    val connectionMode: PrinterConnectionMode = if (useRemote) PrinterConnectionMode.CF else PrinterConnectionMode.LAN,
     val remoteToken: String = "",
+    val snapmakerSn: String = "",
+    val snapmakerDeviceId: String = "",
+    val snapmakerDeviceName: String = "",
     val fallbackCamUrl: String = "",
     val fallbackCamMode: WebRtcMode = WebRtcMode.CAMERA_STREAMER,
     val powerMode: PowerMode = PowerMode.NONE,
@@ -47,8 +69,23 @@ data class PrinterProfile(
     val shellyRemoteUrl: String = "",
     val mqttPrefix: String = ""
 ) {
+    val isSnapmakerCloud: Boolean
+        get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
+
+    fun withConnectionMode(mode: PrinterConnectionMode): PrinterProfile = copy(
+        useRemote = (mode == PrinterConnectionMode.CF),
+        connectionMode = mode
+    )
+
+    fun availableModes(): List<PrinterConnectionMode> = buildList {
+        if (host.isNotBlank() || connectionMode == PrinterConnectionMode.LAN) add(PrinterConnectionMode.LAN)
+        if (remoteUrl.isNotBlank() || connectionMode == PrinterConnectionMode.CF) add(PrinterConnectionMode.CF)
+        if (snapmakerSn.isNotBlank() || connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD) add(PrinterConnectionMode.SNAPMAKER_CLOUD)
+    }.distinct()
+
     fun effectiveEndpoint(): String {
-        if (useRemote && remoteUrl.isNotBlank()) {
+        if (isSnapmakerCloud) return ""
+        if ((connectionMode == PrinterConnectionMode.CF || useRemote) && remoteUrl.isNotBlank()) {
             val trimmed = remoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -64,7 +101,7 @@ data class PrinterProfile(
     }
 
     fun effectiveShellyUrl(): String {
-        if (useRemote && shellyRemoteUrl.isNotBlank()) {
+        if ((useRemote || isSnapmakerCloud) && shellyRemoteUrl.isNotBlank()) {
             val trimmed = shellyRemoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -87,8 +124,12 @@ data class PrinterProfile(
         put("host", host)
         put("port", port)
         put("remote_url", remoteUrl)
-        put("use_remote", useRemote)
+        put("use_remote", connectionMode == PrinterConnectionMode.CF || useRemote)
+        put("connection_mode", connectionMode.wire)
         put("remote_token", remoteToken)
+        put("snapmaker_sn", snapmakerSn)
+        put("snapmaker_device_id", snapmakerDeviceId)
+        put("snapmaker_device_name", snapmakerDeviceName)
         put("cam_url", fallbackCamUrl)
         put("cam_mode", fallbackCamMode.name)
         put("power_mode", powerMode.name)
@@ -155,7 +196,10 @@ data class WebConfig(
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
     val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
-    val orcaSlicerPath: String = ""
+    val multiacePreflight: Boolean = false,
+    val multiaceSelect: String = "auto",
+    val multiaceTolerance: String = "exact",
+    val slicerMode: String = "quick"
 ) {
     val language: AppLanguage
         get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
@@ -574,6 +618,25 @@ object WebPluginStore {
             })
         }
     }
+
+    fun toBackupJsonArray(): JSONArray = JSONArray().apply {
+        listPlugins().forEach { p ->
+            val js = readPluginAsset(p.id, "index.js").orEmpty()
+            val css = readPluginAsset(p.id, "style.css").orEmpty()
+            if (js.isNotBlank() || css.isNotBlank()) {
+                put(JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("version", p.version)
+                    if (p.author.isNotBlank()) put("author", p.author)
+                    if (p.description.isNotBlank()) put("description", p.description)
+                    put("enabled", p.enabled)
+                    if (js.isNotBlank()) put("js", js)
+                    if (css.isNotBlank()) put("css", css)
+                })
+            }
+        }
+    }
 }
 
 object WebFilamentStore {
@@ -880,7 +943,27 @@ object WebConfigStore {
         configFile().writeText(toJson(cfg))
     }
 
-    fun toJson(cfg: WebConfig): String {
+    fun exportBackupJson(cfg: WebConfig): String = toJson(cfg, includeExternalStores = true)
+
+    private fun mapWebPresetToMobileThemeId(presetId: String): String {
+        val clean = presetId.trim().lowercase()
+        return when (clean) {
+            "", "default" -> "dark"
+            "dark", "midnight", "slate", "amber", "emerald", "daylight" -> clean
+            else -> "dark"
+        }
+    }
+
+    private fun mapMobileThemeIdToWebPreset(themeId: String): String {
+        val clean = themeId.trim().lowercase()
+        return when (clean) {
+            "", "dark", "default" -> "default"
+            "midnight", "slate", "amber", "emerald", "daylight" -> clean
+            else -> "default"
+        }
+    }
+
+    fun toJson(cfg: WebConfig, includeExternalStores: Boolean = false): String {
         val arr = JSONArray()
         cfg.profiles.forEach { p -> arr.put(p.toJsonObject()) }
         val filamentsArr = JSONArray()
@@ -916,6 +999,10 @@ object WebConfigStore {
             put("lang", cfg.languageCode)
             put("snapshot_interval_ms", cfg.snapshotIntervalMs)
             put("auto_switch_lan_cf", cfg.autoSwitchLanCf)
+            put("multiace_preflight", cfg.multiacePreflight)
+            put("multiace_select", cfg.multiaceSelect)
+            put("multiace_tolerance", cfg.multiaceTolerance)
+            put("slicer_mode", cfg.slicerMode)
             put("filaments", filamentsArr)
             put("energy_settings", JSONObject().apply {
                 put("price_per_kwh", energySettings.pricePerKwh)
@@ -925,7 +1012,24 @@ object WebConfigStore {
             })
             put("energy_records", energyRecordsArr)
             put("dashboard_cards", dashboardCardsToJsonArray(cfg.dashboardCards))
-            if (cfg.orcaSlicerPath.isNotBlank()) put("orca_slicer_path", cfg.orcaSlicerPath)
+            if (includeExternalStores) {
+                val webTheme = WebThemeStore.load()
+                val mappedThemeId = mapWebPresetToMobileThemeId(webTheme.presetId)
+                put("theme", WebThemeStore.toJsonObject(webTheme))
+                put("theme_id", mappedThemeId)
+                put("app_theme", mappedThemeId)
+                val langs = WebLanguageStore.toJsonArray()
+                if (langs.length() > 0) put("custom_languages", langs)
+                val webPlugins = WebPluginStore.toBackupJsonArray()
+                if (webPlugins.length() > 0) put("web_plugins", webPlugins)
+                val downloaded = WebEnergyTracker.loadDownloadedKeys()
+                if (downloaded.isNotEmpty()) {
+                    put("downloaded_files", JSONArray().apply { downloaded.forEach { put(it) } })
+                }
+                SnapmakerCloudAccount(File(WebDataPaths.dataDir(), "snapmaker_cloud.json"))
+                    .exportSessionJson()
+                    ?.let { put("snapmaker_cloud", it) }
+            }
         }
         return root.toString(2)
     }
@@ -939,6 +1043,8 @@ object WebConfigStore {
         val profiles = buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val legacyUseRemote = o.optBoolean("use_remote", false)
+                val connMode = PrinterConnectionMode.fromWire(o.optString("connection_mode", ""), legacyUseRemote)
                 add(
                     PrinterProfile(
                         id = o.optString("id", "p_$i"),
@@ -946,8 +1052,12 @@ object WebConfigStore {
                         host = o.optString("host", ""),
                         port = o.optString("port", "7125").ifBlank { "7125" },
                         remoteUrl = o.optString("remote_url", ""),
-                        useRemote = o.optBoolean("use_remote", false),
+                        useRemote = (connMode == PrinterConnectionMode.CF),
+                        connectionMode = connMode,
                         remoteToken = o.optString("remote_token", ""),
+                        snapmakerSn = o.optString("snapmaker_sn", ""),
+                        snapmakerDeviceId = o.optString("snapmaker_device_id", ""),
+                        snapmakerDeviceName = o.optString("snapmaker_device_name", ""),
                         fallbackCamUrl = o.optString("cam_url", ""),
                         fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
@@ -1021,6 +1131,49 @@ object WebConfigStore {
                 }
                 WebEnergyTracker.replaceRecords(records)
             }
+
+            root.optJSONObject("theme")?.let { tObj ->
+                WebThemeStore.save(WebThemeStore.fromJsonObject(tObj))
+            } ?: run {
+                val rawThemeId = root.optString("theme_id", root.optString("app_theme", "")).trim()
+                if (rawThemeId.isNotBlank()) {
+                    val curTheme = WebThemeStore.load()
+                    WebThemeStore.save(curTheme.copy(presetId = mapMobileThemeIdToWebPreset(rawThemeId)))
+                }
+            }
+
+            root.optJSONArray("custom_languages")?.let { lArr ->
+                for (i in 0 until lArr.length()) {
+                    val lObj = lArr.optJSONObject(i) ?: continue
+                    val hint = lObj.optString("code", lObj.optJSONObject("_meta")?.optString("code", "") ?: "custom_$i")
+                    WebLanguageStore.savePack(lObj.toString(), fileNameHint = hint)
+                }
+            }
+
+            root.optJSONArray("web_plugins")?.let { pArr ->
+                for (i in 0 until pArr.length()) {
+                    val pObj = pArr.optJSONObject(i) ?: continue
+                    val hint = pObj.optString("id", "plugin_$i")
+                    WebPluginStore.installPluginBundleJson(pObj.toString(), fileNameHint = hint)
+                }
+            }
+
+            root.optJSONArray("downloaded_files")?.let { dArr ->
+                val keys = buildSet {
+                    for (i in 0 until dArr.length()) {
+                        val k = dArr.optString(i, "").trim()
+                        if (k.isNotBlank()) add(k)
+                    }
+                }
+                if (keys.isNotEmpty()) {
+                    WebEnergyTracker.saveDownloadedKeys(WebEnergyTracker.loadDownloadedKeys() + keys)
+                }
+            }
+
+            root.optJSONObject("snapmaker_cloud")?.let { smObj ->
+                SnapmakerCloudAccount(File(WebDataPaths.dataDir(), "snapmaker_cloud.json"))
+                    .importSessionJson(smObj)
+            }
         }
 
         val dashboardCards = if (root.has("dashboard_cards")) {
@@ -1028,7 +1181,13 @@ object WebConfigStore {
         } else {
             defaultDashboardCards()
         }
-        val orcaPath = root.optString("orca_slicer_path", "").trim()
+        val multiacePreflight = root.optBoolean("multiace_preflight", root.optBoolean("multiacePreflight", false))
+        val rawSelect = root.optString("multiace_select", root.optString("multiaceSelect", "auto")).trim().lowercase()
+        val multiaceSelect = if (rawSelect in setOf("auto", "on_mismatch", "manual")) rawSelect else "auto"
+        val rawTol = root.optString("multiace_tolerance", root.optString("multiaceTolerance", "exact")).trim().lowercase()
+        val multiaceTolerance = if (rawTol in setOf("exact", "near", "material")) rawTol else "exact"
+        val rawSlicerMode = root.optString("slicer_mode", root.optString("slicerMode", "quick")).trim().lowercase()
+        val slicerMode = if (rawSlicerMode == "full") "full" else "quick"
 
         WebConfig(
             profiles = profiles,
@@ -1038,7 +1197,10 @@ object WebConfigStore {
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
             dashboardCards = dashboardCards,
-            orcaSlicerPath = orcaPath
+            multiacePreflight = multiacePreflight,
+            multiaceSelect = multiaceSelect,
+            multiaceTolerance = multiaceTolerance,
+            slicerMode = slicerMode
         )
     }
 }

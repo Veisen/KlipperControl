@@ -46,13 +46,19 @@ fun resolveExtendedFwUrl(activeProfile: PrinterProfile?, page: String): String {
         }
         "$base/$page/"
     } else {
-        val cleanHost = activeProfile.host
+        val rawHost = activeProfile.host
             .removePrefix("http://")
             .removePrefix("https://")
             .trim()
             .trimEnd('/')
-            .substringBefore(":")
-        if (cleanHost.isBlank()) "" else "http://$cleanHost/$page/"
+        val cleanHost = rawHost.substringBefore(":")
+        val hostPort = rawHost.substringAfter(":", "").ifBlank { activeProfile.port.trim() }
+        if (cleanHost.isBlank()) ""
+        else if (hostPort.isNotBlank() && hostPort != "7125" && hostPort != "7126") {
+            "http://$cleanHost:$hostPort/$page/"
+        } else {
+            "http://$cleanHost/$page/"
+        }
     }
 }
 
@@ -97,13 +103,23 @@ fun DesktopWebViewPanel(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedUrl by remember { mutableStateOf("") }
     var initError by remember { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var loadProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(effectiveUrl, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (effectiveUrl.isNotBlank() && lastLoadedUrl != effectiveUrl) {
             lastLoadedUrl = effectiveUrl
-            Platform.runLater {
-                wv.engine.load(effectiveUrl)
+            loadError = null
+            isLoading = true
+            runCatching {
+                Platform.runLater {
+                    wv.engine.load(effectiveUrl)
+                }
+            }.onFailure { err ->
+                loadError = err.message ?: "WebView load error"
+                isLoading = false
             }
         }
     }
@@ -111,8 +127,15 @@ fun DesktopWebViewPanel(
     LaunchedEffect(reloadTrigger) {
         if (reloadTrigger > 0) {
             val wv = webViewRef ?: return@LaunchedEffect
-            Platform.runLater {
-                wv.engine.reload()
+            loadError = null
+            isLoading = true
+            runCatching {
+                Platform.runLater {
+                    wv.engine.reload()
+                }
+            }.onFailure { err ->
+                loadError = err.message ?: "WebView reload error"
+                isLoading = false
             }
         }
     }
@@ -124,13 +147,14 @@ fun DesktopWebViewPanel(
             if (wv != null) {
                 runCatching {
                     Platform.runLater {
-                        wv.engine.load(null)
+                        runCatching { wv.engine.load(null) }
                     }
                 }
             }
         }
     }
 
+    val activeErr = initError ?: loadError
     if (initError != null || effectiveUrl.isBlank()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(
@@ -152,37 +176,124 @@ fun DesktopWebViewPanel(
             }
         }
     } else {
-        SwingPanel(
-            background = Color.Black,
-            modifier = modifier,
-            factory = {
-                runCatching {
-                    JavaFxInit.ensureStarted()
-                    JFXPanel().apply {
-                        background = java.awt.Color.BLACK
-                        val initialUrl = effectiveUrl
-                        Platform.runLater {
-                            val wv = WebView().apply {
-                                engine.isJavaScriptEnabled = true
+        Box(modifier = modifier) {
+            SwingPanel(
+                background = Color.Black,
+                modifier = Modifier.fillMaxSize(),
+                factory = {
+                    runCatching {
+                        JavaFxInit.ensureStarted()
+                        JFXPanel().apply {
+                            background = java.awt.Color.BLACK
+                            val initialUrl = effectiveUrl
+                            Platform.runLater {
+                                try {
+                                    val wv = WebView().apply {
+                                        engine.isJavaScriptEnabled = true
+                                    }
+                                    val worker = wv.engine.loadWorker
+                                    worker.progressProperty().addListener { _, _, newVal ->
+                                        val p = (newVal?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                                        javax.swing.SwingUtilities.invokeLater { loadProgress = p }
+                                    }
+                                    worker.stateProperty().addListener { _, _, state ->
+                                        javax.swing.SwingUtilities.invokeLater {
+                                            when (state) {
+                                                javafx.concurrent.Worker.State.RUNNING,
+                                                javafx.concurrent.Worker.State.SCHEDULED -> {
+                                                    isLoading = true
+                                                    loadError = null
+                                                }
+                                                javafx.concurrent.Worker.State.SUCCEEDED -> {
+                                                    isLoading = false
+                                                    loadError = null
+                                                }
+                                                javafx.concurrent.Worker.State.FAILED -> {
+                                                    isLoading = false
+                                                    val exMsg = worker.exception?.message
+                                                    loadError = exMsg?.takeIf { it.isNotBlank() }
+                                                        ?: "Stránku $initialUrl se nepodařilo načíst"
+                                                }
+                                                javafx.concurrent.Worker.State.CANCELLED -> {
+                                                    isLoading = false
+                                                }
+                                                else -> Unit
+                                            }
+                                        }
+                                    }
+                                    worker.exceptionProperty().addListener { _, _, ex ->
+                                        if (ex != null) {
+                                            javax.swing.SwingUtilities.invokeLater {
+                                                loadError = ex.message ?: "Chyba WebView"
+                                                isLoading = false
+                                            }
+                                        }
+                                    }
+                                    scene = Scene(wv)
+                                    if (initialUrl.isNotBlank()) {
+                                        wv.engine.load(initialUrl)
+                                    }
+                                    javax.swing.SwingUtilities.invokeLater {
+                                        lastLoadedUrl = initialUrl
+                                        webViewRef = wv
+                                    }
+                                } catch (t: Throwable) {
+                                    javax.swing.SwingUtilities.invokeLater {
+                                        initError = t.message ?: "JavaFX WebView selhal"
+                                        isLoading = false
+                                    }
+                                }
                             }
-                            scene = Scene(wv)
-                            if (initialUrl.isNotBlank()) {
-                                wv.engine.load(initialUrl)
-                            }
-                            javax.swing.SwingUtilities.invokeLater {
-                                lastLoadedUrl = initialUrl
-                                webViewRef = wv
+                        }
+                    }.getOrElse { err ->
+                        initError = err.message ?: "WebView nelze inicializovat"
+                        javax.swing.JPanel().apply {
+                            background = java.awt.Color.BLACK
+                        }
+                    }
+                }
+            )
+            if (isLoading) {
+                LinearProgressIndicator(
+                    progress = { if (loadProgress > 0.01f) loadProgress else 0.3f },
+                    modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                )
+            }
+            if (activeErr != null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    tonalElevation = 4.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(activeErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = {
+                                loadError = null
+                                isLoading = true
+                                val wv = webViewRef
+                                if (wv != null) {
+                                    runCatching { Platform.runLater { wv.engine.load(effectiveUrl) } }
+                                }
+                            }) { Text(s.refresh) }
+                            if (url.isNotBlank()) {
+                                Button(onClick = {
+                                    runCatching {
+                                        if (Desktop.isDesktopSupported()) {
+                                            Desktop.getDesktop().browse(URI(url))
+                                        }
+                                    }
+                                }) { Text("Browser") }
                             }
                         }
                     }
-                }.getOrElse { err ->
-                    initError = err.message ?: "WebView nelze inicializovat"
-                    javax.swing.JPanel().apply {
-                        background = java.awt.Color.BLACK
-                    }
                 }
             }
-        )
+        }
     }
 }
 

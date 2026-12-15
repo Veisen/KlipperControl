@@ -3,8 +3,15 @@ plugins {
     application
 }
 
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
 kotlin {
-    jvmToolchain(17)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 application {
@@ -12,7 +19,6 @@ application {
 }
 
 dependencies {
-    implementation(project(":slicer-profiles"))
     val ktorVersion = "3.0.3"
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")
@@ -25,4 +31,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.json:json:20240303")
     implementation("org.slf4j:slf4j-simple:2.0.16")
+    testImplementation("junit:junit:4.13.2")
 }

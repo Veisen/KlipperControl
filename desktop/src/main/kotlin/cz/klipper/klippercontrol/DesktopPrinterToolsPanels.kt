@@ -13,7 +13,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -137,7 +139,59 @@ internal data class DesktopPrinterToolsStrings(
     val aceReadySlot: String,
     val aceLoadedSlot: String,
     val aceActiveHeadLabel: String,
-    val aceSwapInProgress: String
+    val aceSwapInProgress: String,
+    val aceSourceLabel: String,
+    val feederSourceLabel: String,
+    val manualSourceLabel: String,
+    val unloadDoingHint: String,
+    val channelStateLoadFinish: String,
+    val channelStatePreloadFinish: String,
+    val channelStateWaitInsert: String,
+    val channelStateUnloadDoing: String,
+    val aceAutoDryTitle: String,
+    val aceAutoDryEnable: String,
+    val aceAutoDryRhStart: String,
+    val aceAutoDryRhEnd: String,
+    val aceAutoDryTemp: String,
+    val aceAutoDryAddTime: String,
+    val aceAutoDryApply: String,
+    val aceAutoDryRunning: String,
+    val aceSettingsTitle: String,
+    val aceModeLabel: String,
+    val aceModeNormal: String,
+    val aceModeSingle: String,
+    val aceModeHead: String,
+    val aceModeMulti: String,
+    val aceModeRebootHint: String,
+    val aceModeLoadedWarn: String,
+    val aceHeadWiringTitle: String,
+    val aceManualHead: String,
+    val aceTogglesTitle: String,
+    val aceToggleAirprint: String,
+    val aceToggleQuadReplenish: String,
+    val aceToggleQuadFirst: String,
+    val aceTogglePaSync: String,
+    val aceTogglePickupCleaning: String,
+    val aceToggleRememberFilament: String,
+    val aceToggleConfirmCommands: String,
+    val acePurgeTitle: String,
+    val acePurgeMatrix: String,
+    val acePurgeScale: String,
+    val acePurgeFloor: String,
+    val acePurgeCap: String,
+    val acePurgeApply: String,
+    val acePurgeDefaults: String,
+    val acePreflightCopiesTitle: String,
+    val acePreflightMaxCopies: String,
+    val acePreflightStrict: String,
+    val aceEditSlotTitle: String,
+    val aceSlotOverrideHint: String,
+    val aceClearOverride: String,
+    val aceEjectLock: String,
+    val aceBrandLabel: String,
+    val aceSubTypeLabel: String,
+    val aceCustomMaterialLabel: String,
+    val aceHexColorLabel: String
 )
 
 private fun detectDesktopPrinterToolsLang(tabPrinter: String): String = when (tabPrinter) {
@@ -262,7 +316,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Připraven",
         aceLoadedSlot = "V hlavě",
         aceActiveHeadLabel = "Aktivní v hlavě",
-        aceSwapInProgress = "Probíhá výměna"
+        aceSwapInProgress = "Probíhá výměna",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Ručně",
+        unloadDoingHint = "Vysuňte filament ručně z tiskové hlavy!",
+        channelStateLoadFinish = "Zavedeno",
+        channelStatePreloadFinish = "Přednabito",
+        channelStateWaitInsert = "Čeká na vložení",
+        channelStateUnloadDoing = "Vysouvání — vytáhněte ručně",
+        aceAutoDryTitle = "Auto-sušení (RH)",
+        aceAutoDryEnable = "Automatické sušení",
+        aceAutoDryRhStart = "Start RH%",
+        aceAutoDryRhEnd = "Cíl RH%",
+        aceAutoDryTemp = "Teplota",
+        aceAutoDryAddTime = "Navíc (m)",
+        aceAutoDryApply = "Uložit",
+        aceAutoDryRunning = "Auto-sušení aktivní",
+        aceSettingsTitle = "Nastavení multiACE",
+        aceModeLabel = "Režim provozu",
+        aceModeNormal = "Normal (bez ACE)",
+        aceModeSingle = "Single (sdílený)",
+        aceModeHead = "Head (1 cívka / hlava)",
+        aceModeMulti = "Multi (více barev)",
+        aceModeRebootHint = "Přepnutí do/z režimu Normal vyžaduje restart tiskárny. Ostatní režimy se mění za běhu.",
+        aceModeLoadedWarn = "V hlavě je zavedený filament! Opravdu přepnout režim?",
+        aceHeadWiringTitle = "Zapojení hlav (T0–T3)",
+        aceManualHead = "Ručně",
+        aceTogglesTitle = "Funkce a chování",
+        aceToggleAirprint = "Detekce Airprint (došlý filament)",
+        aceToggleQuadReplenish = "Auto-doplnění cívky (Quad Replenish)",
+        aceToggleQuadFirst = "Upřednostnit 1. slot při doplnění",
+        aceTogglePaSync = "Synchronizace Pressure Advance",
+        aceTogglePickupCleaning = "Čištění trysky po nabrání hlavy",
+        aceToggleRememberFilament = "Pamatovat filament po restartu",
+        aceToggleConfirmCommands = "Potvrzování příkazů",
+        acePurgeTitle = "Čištění při výměně (Purge)",
+        acePurgeMatrix = "Purge matice (podle barev)",
+        acePurgeScale = "Měřítko (%)",
+        acePurgeFloor = "Min (mm)",
+        acePurgeCap = "Max (mm)",
+        acePurgeApply = "Uložit Purge",
+        acePurgeDefaults = "Výchozí",
+        acePreflightCopiesTitle = "Preflight kopie",
+        acePreflightMaxCopies = "Max. kopií",
+        acePreflightStrict = "Striktní kontrola",
+        aceEditSlotTitle = "Upravit slot ACE",
+        aceSlotOverrideHint = "Nastaví materiál, značku, podtyp a barvu přes multiACE API.",
+        aceClearOverride = "Zrušit přepis",
+        aceEjectLock = "Zámek vysunutí (Eject Lock)",
+        aceBrandLabel = "Výrobce / značka",
+        aceSubTypeLabel = "Podtyp (Basic, Matte...)",
+        aceCustomMaterialLabel = "Vlastní materiál",
+        aceHexColorLabel = "Hex barva"
     )
     "de" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -372,7 +478,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Bereit",
         aceLoadedSlot = "Geladen",
         aceActiveHeadLabel = "Aktiv im Kopf",
-        aceSwapInProgress = "Wechsel läuft"
+        aceSwapInProgress = "Wechsel läuft",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Manuell",
+        unloadDoingHint = "Filament manuell aus dem Druckkopf ziehen!",
+        channelStateLoadFinish = "Geladen",
+        channelStatePreloadFinish = "Vorgeladen",
+        channelStateWaitInsert = "Warten auf Einzug",
+        channelStateUnloadDoing = "Entladen — manuell ziehen",
+        aceAutoDryTitle = "Auto-Trocknung (RH)",
+        aceAutoDryEnable = "Auto-Trocknung aktiv",
+        aceAutoDryRhStart = "Start RH%",
+        aceAutoDryRhEnd = "Ziel RH%",
+        aceAutoDryTemp = "Temp °C",
+        aceAutoDryAddTime = "Zusatz (m)",
+        aceAutoDryApply = "Speichern",
+        aceAutoDryRunning = "Auto-Trocknung aktiv",
+        aceSettingsTitle = "multiACE-Einstellungen",
+        aceModeLabel = "Betriebsmodus",
+        aceModeNormal = "Normal (ACE aus)",
+        aceModeSingle = "Single (geteilt)",
+        aceModeHead = "Head (1 Spule / Kopf)",
+        aceModeMulti = "Multi (Mehrfarben)",
+        aceModeRebootHint = "Wechsel zu/von Normal erfordert einen Neustart des Druckers.",
+        aceModeLoadedWarn = "Filament ist im Druckkopf geladen! Modus trotzdem wechseln?",
+        aceHeadWiringTitle = "Kopf-Zuordnung (T0–T3)",
+        aceManualHead = "Manuell",
+        aceTogglesTitle = "Optionen & Verhalten",
+        aceToggleAirprint = "Airprint-Erkennung",
+        aceToggleQuadReplenish = "Auto-Nachschub (Quad Replenish)",
+        aceToggleQuadFirst = "Ersten Slot beim Nachschub bevorzugen",
+        aceTogglePaSync = "Pressure-Advance-Sync",
+        aceTogglePickupCleaning = "Düsenreinigung nach Werkzeugaufnahme",
+        aceToggleRememberFilament = "Filament nach Neustart merken",
+        aceToggleConfirmCommands = "Befehlsbestätigung",
+        acePurgeTitle = "Spül-Einstellungen (Purge)",
+        acePurgeMatrix = "Purge-Matrix (nach Farbe)",
+        acePurgeScale = "Skalierung (%)",
+        acePurgeFloor = "Min (mm)",
+        acePurgeCap = "Max (mm)",
+        acePurgeApply = "Purge speichern",
+        acePurgeDefaults = "Standard",
+        acePreflightCopiesTitle = "Preflight-Kopien",
+        acePreflightMaxCopies = "Max. Kopien",
+        acePreflightStrict = "Strikte Prüfung",
+        aceEditSlotTitle = "ACE-Slot bearbeiten",
+        aceSlotOverrideHint = "Setzt Material, Marke, Subtyp und Farbe über multiACE API.",
+        aceClearOverride = "Override löschen",
+        aceEjectLock = "Auswurfsperre (Eject Lock)",
+        aceBrandLabel = "Hersteller / Marke",
+        aceSubTypeLabel = "Subtyp (Basic, Matte...)",
+        aceCustomMaterialLabel = "Eigenes Material",
+        aceHexColorLabel = "Hex-Farbe"
     )
     "pl" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Mapa stołu)",
@@ -482,7 +640,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Gotowy",
         aceLoadedSlot = "Załadowany",
         aceActiveHeadLabel = "Aktywny w głowicy",
-        aceSwapInProgress = "Trwa zmiana"
+        aceSwapInProgress = "Trwa zmiana",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Ręcznie",
+        unloadDoingHint = "Wyciągnij filament ręcznie z głowicy!",
+        channelStateLoadFinish = "Załadowany",
+        channelStatePreloadFinish = "Wstępnie załadowany",
+        channelStateWaitInsert = "Oczekuje na filament",
+        channelStateUnloadDoing = "Rozładowanie — wyciągnij ręcznie",
+        aceAutoDryTitle = "Auto-suszenie (RH)",
+        aceAutoDryEnable = "Włącz auto-suszenie",
+        aceAutoDryRhStart = "Start RH%",
+        aceAutoDryRhEnd = "Stop RH%",
+        aceAutoDryTemp = "Temp °C",
+        aceAutoDryAddTime = "Dod. (m)",
+        aceAutoDryApply = "Zapisz",
+        aceAutoDryRunning = "Auto-suszenie aktywne",
+        aceSettingsTitle = "Ustawienia multiACE",
+        aceModeLabel = "Tryb pracy",
+        aceModeNormal = "Normal (bez ACE)",
+        aceModeSingle = "Single (wspólny)",
+        aceModeHead = "Head (1 szpula / głowica)",
+        aceModeMulti = "Multi (wielokolorowy)",
+        aceModeRebootHint = "Przełączenie do/z Normal wymaga restartu drukarki.",
+        aceModeLoadedWarn = "Filament jest załadowany w głowicy! Mimo to zmienić tryb?",
+        aceHeadWiringTitle = "Przypisanie głowic (T0–T3)",
+        aceManualHead = "Ręcznie",
+        aceTogglesTitle = "Funkcje i zachowanie",
+        aceToggleAirprint = "Wykrywanie Airprint",
+        aceToggleQuadReplenish = "Auto-uzupełnianie (Quad Replenish)",
+        aceToggleQuadFirst = "Preferuj 1. slot przy uzupełnianiu",
+        aceTogglePaSync = "Synchronizacja Pressure Advance",
+        aceTogglePickupCleaning = "Czyszczenie po pobraniu głowicy",
+        aceToggleRememberFilament = "Zapamiętaj filament po restarcie",
+        aceToggleConfirmCommands = "Potwierdzanie poleceń",
+        acePurgeTitle = "Czyszczenie przy zmianie (Purge)",
+        acePurgeMatrix = "Macierz Purge (wg koloru)",
+        acePurgeScale = "Skala (%)",
+        acePurgeFloor = "Min (mm)",
+        acePurgeCap = "Maks (mm)",
+        acePurgeApply = "Zapisz Purge",
+        acePurgeDefaults = "Domyślne",
+        acePreflightCopiesTitle = "Kopie Preflight",
+        acePreflightMaxCopies = "Maks. kopii",
+        acePreflightStrict = "Ścisłe dopasowanie",
+        aceEditSlotTitle = "Edytuj slot ACE",
+        aceSlotOverrideHint = "Ustawia materiał, markę, podtyp i kolor przez multiACE API.",
+        aceClearOverride = "Usuń nadpisanie",
+        aceEjectLock = "Blokada wysunięcia (Eject Lock)",
+        aceBrandLabel = "Producent / marka",
+        aceSubTypeLabel = "Podtyp (Basic, Matte...)",
+        aceCustomMaterialLabel = "Własny materiał",
+        aceHexColorLabel = "Kolor Hex"
     )
     "es" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Malla de cama)",
@@ -592,7 +802,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Listo",
         aceLoadedSlot = "Cargado",
         aceActiveHeadLabel = "Activo en cabezal",
-        aceSwapInProgress = "Cambio en curso"
+        aceSwapInProgress = "Cambio en curso",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Manual",
+        unloadDoingHint = "¡Retira el filamento manualmente del cabezal!",
+        channelStateLoadFinish = "Cargado",
+        channelStatePreloadFinish = "Precargado",
+        channelStateWaitInsert = "Esperando filamento",
+        channelStateUnloadDoing = "Descargando — tirar manualmente",
+        aceAutoDryTitle = "Auto-secado (RH)",
+        aceAutoDryEnable = "Activar auto-secado",
+        aceAutoDryRhStart = "Inicio RH%",
+        aceAutoDryRhEnd = "Fin RH%",
+        aceAutoDryTemp = "Temp °C",
+        aceAutoDryAddTime = "Extra (m)",
+        aceAutoDryApply = "Aplicar",
+        aceAutoDryRunning = "Auto-secado activo",
+        aceSettingsTitle = "Ajustes de multiACE",
+        aceModeLabel = "Modo de trabajo",
+        aceModeNormal = "Normal (ACE desactivado)",
+        aceModeSingle = "Single (compartido)",
+        aceModeHead = "Head (1 bobina / cabezal)",
+        aceModeMulti = "Multi (multicolor)",
+        aceModeRebootHint = "Cambiar desde/hacia Normal requiere reiniciar la impresora.",
+        aceModeLoadedWarn = "¡Hay filamento cargado en un cabezal! ¿Cambiar de modo igualmente?",
+        aceHeadWiringTitle = "Asignación de cabezales (T0–T3)",
+        aceManualHead = "Manual",
+        aceTogglesTitle = "Comportamiento y opciones",
+        aceToggleAirprint = "Detección Airprint",
+        aceToggleQuadReplenish = "Auto-reposición (Quad Replenish)",
+        aceToggleQuadFirst = "Preferir 1.ª ranura al reponer",
+        aceTogglePaSync = "Sincronizar Pressure Advance",
+        aceTogglePickupCleaning = "Limpieza al recoger cabezal",
+        aceToggleRememberFilament = "Recordar filamento tras reinicio",
+        aceToggleConfirmCommands = "Confirmar comandos",
+        acePurgeTitle = "Ajustes de purga (Purge)",
+        acePurgeMatrix = "Matriz de purga (según color)",
+        acePurgeScale = "Escala (%)",
+        acePurgeFloor = "Mín (mm)",
+        acePurgeCap = "Máx (mm)",
+        acePurgeApply = "Guardar Purge",
+        acePurgeDefaults = "Por defecto",
+        acePreflightCopiesTitle = "Copias Preflight",
+        acePreflightMaxCopies = "Máx. copias",
+        acePreflightStrict = "Coincidencia estricta",
+        aceEditSlotTitle = "Editar ranura ACE",
+        aceSlotOverrideHint = "Configura material, marca, subtipo y color mediante multiACE API.",
+        aceClearOverride = "Borrar override",
+        aceEjectLock = "Bloqueo de expulsión (Eject Lock)",
+        aceBrandLabel = "Marca / fabricante",
+        aceSubTypeLabel = "Subtipo (Basic, Matte...)",
+        aceCustomMaterialLabel = "Material personalizado",
+        aceHexColorLabel = "Color Hex"
     )
     "fr" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh (Maillage plateau)",
@@ -702,7 +964,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Prêt",
         aceLoadedSlot = "Chargé",
         aceActiveHeadLabel = "Actif dans tête",
-        aceSwapInProgress = "Changement en cours"
+        aceSwapInProgress = "Changement en cours",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Manuel",
+        unloadDoingHint = "Retirez le filament manuellement de la tête !",
+        channelStateLoadFinish = "Chargé",
+        channelStatePreloadFinish = "Préchargé",
+        channelStateWaitInsert = "En attente d'insertion",
+        channelStateUnloadDoing = "Déchargement — tirer manuellement",
+        aceAutoDryTitle = "Séchage auto (RH)",
+        aceAutoDryEnable = "Activer séchage auto",
+        aceAutoDryRhStart = "Début RH%",
+        aceAutoDryRhEnd = "Fin RH%",
+        aceAutoDryTemp = "Temp °C",
+        aceAutoDryAddTime = "Ajout (m)",
+        aceAutoDryApply = "Appliquer",
+        aceAutoDryRunning = "Séchage auto actif",
+        aceSettingsTitle = "Paramètres multiACE",
+        aceModeLabel = "Mode de fonctionnement",
+        aceModeNormal = "Normal (ACE désactivé)",
+        aceModeSingle = "Single (partagé)",
+        aceModeHead = "Head (1 bobine / tête)",
+        aceModeMulti = "Multi (multicolore)",
+        aceModeRebootHint = "Passer vers/depuis Normal nécessite un redémarrage de l'imprimante.",
+        aceModeLoadedWarn = "Un filament est chargé dans une tête ! Changer de mode quand même ?",
+        aceHeadWiringTitle = "Affectation des têtes (T0–T3)",
+        aceManualHead = "Manuel",
+        aceTogglesTitle = "Options et comportement",
+        aceToggleAirprint = "Détection Airprint",
+        aceToggleQuadReplenish = "Réapprovisionnement auto (Quad Replenish)",
+        aceToggleQuadFirst = "Préférer le 1er slot au réapprovisionnement",
+        aceTogglePaSync = "Sync Pressure Advance",
+        aceTogglePickupCleaning = "Nettoyage à la prise de tête",
+        aceToggleRememberFilament = "Mémoriser le filament",
+        aceToggleConfirmCommands = "Confirmer les commandes",
+        acePurgeTitle = "Paramètres de purge",
+        acePurgeMatrix = "Matrice de purge (couleur)",
+        acePurgeScale = "Échelle (%)",
+        acePurgeFloor = "Min (mm)",
+        acePurgeCap = "Max (mm)",
+        acePurgeApply = "Enregistrer Purge",
+        acePurgeDefaults = "Par défaut",
+        acePreflightCopiesTitle = "Copies Preflight",
+        acePreflightMaxCopies = "Copies max",
+        acePreflightStrict = "Correspondance stricte",
+        aceEditSlotTitle = "Modifier le slot ACE",
+        aceSlotOverrideHint = "Définit matériau, marque, sous-type et couleur via l'API multiACE.",
+        aceClearOverride = "Effacer override",
+        aceEjectLock = "Verrou d'éjection (Eject Lock)",
+        aceBrandLabel = "Marque / fabricant",
+        aceSubTypeLabel = "Sous-type (Basic, Matte...)",
+        aceCustomMaterialLabel = "Matériau personnalisé",
+        aceHexColorLabel = "Couleur Hex"
     )
     "zh" -> DesktopPrinterToolsStrings(
         bedMeshTitle = "热床网格 (Bed Mesh)",
@@ -812,7 +1126,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "就绪",
         aceLoadedSlot = "已加载",
         aceActiveHeadLabel = "当前喷头",
-        aceSwapInProgress = "换料进行中"
+        aceSwapInProgress = "换料进行中",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "送料器",
+        manualSourceLabel = "手动",
+        unloadDoingHint = "请手动将耗材从打印头中拔出！",
+        channelStateLoadFinish = "已加载",
+        channelStatePreloadFinish = "已预载",
+        channelStateWaitInsert = "等待插入",
+        channelStateUnloadDoing = "退料中 — 请手动拔出",
+        aceAutoDryTitle = "自动烘干 (RH)",
+        aceAutoDryEnable = "启用自动烘干",
+        aceAutoDryRhStart = "启动湿度%",
+        aceAutoDryRhEnd = "停止湿度%",
+        aceAutoDryTemp = "温度 °C",
+        aceAutoDryAddTime = "延时(分)",
+        aceAutoDryApply = "应用",
+        aceAutoDryRunning = "自动烘干运行中",
+        aceSettingsTitle = "multiACE 设置",
+        aceModeLabel = "运行模式",
+        aceModeNormal = "Normal（关闭 ACE）",
+        aceModeSingle = "Single（共享通道）",
+        aceModeHead = "Head（每喷头1卷）",
+        aceModeMulti = "Multi（多色切换）",
+        aceModeRebootHint = "切入或切出 Normal 模式需要重启打印机；其余模式可实时切换。",
+        aceModeLoadedWarn = "当前喷头内已加载耗材，仍要切换模式吗？",
+        aceHeadWiringTitle = "喷头连接 (T0–T3)",
+        aceManualHead = "手动",
+        aceTogglesTitle = "功能与行为",
+        aceToggleAirprint = "空打检测 (Airprint)",
+        aceToggleQuadReplenish = "自动续料 (Quad Replenish)",
+        aceToggleQuadFirst = "续料优先使用第1槽位",
+        aceTogglePaSync = "同步 Pressure Advance",
+        aceTogglePickupCleaning = "取头后清理喷嘴",
+        aceToggleRememberFilament = "重启后记住耗材",
+        aceToggleConfirmCommands = "指令确认",
+        acePurgeTitle = "换色冲刷设置 (Purge)",
+        acePurgeMatrix = "冲刷矩阵（按色差）",
+        acePurgeScale = "比例 (%)",
+        acePurgeFloor = "下限 (mm)",
+        acePurgeCap = "上限 (mm)",
+        acePurgeApply = "保存冲刷",
+        acePurgeDefaults = "恢复默认",
+        acePreflightCopiesTitle = "预检复制限制",
+        acePreflightMaxCopies = "最大复制数",
+        acePreflightStrict = "严格匹配",
+        aceEditSlotTitle = "编辑 ACE 槽位",
+        aceSlotOverrideHint = "通过 multiACE 接口覆盖材质、品牌、子类型和颜色。",
+        aceClearOverride = "清除覆盖",
+        aceEjectLock = "退料锁定 (Eject Lock)",
+        aceBrandLabel = "品牌 / 厂商",
+        aceSubTypeLabel = "子类型 (Basic, Matte...)",
+        aceCustomMaterialLabel = "自定义材质",
+        aceHexColorLabel = "十六进制颜色"
     )
     else -> DesktopPrinterToolsStrings(
         bedMeshTitle = "Bed Mesh",
@@ -922,7 +1288,59 @@ internal fun desktopPrinterToolsDefaultStringsForLang(langCode: String): Desktop
         aceReadySlot = "Ready",
         aceLoadedSlot = "Loaded",
         aceActiveHeadLabel = "Active in head",
-        aceSwapInProgress = "Swap in progress"
+        aceSwapInProgress = "Swap in progress",
+        aceSourceLabel = "ACE #{unit} #{slot}",
+        feederSourceLabel = "Feeder",
+        manualSourceLabel = "Manual",
+        unloadDoingHint = "Pull the filament out of the toolhead manually!",
+        channelStateLoadFinish = "Loaded",
+        channelStatePreloadFinish = "Preloaded",
+        channelStateWaitInsert = "Wait insert",
+        channelStateUnloadDoing = "Unloading — pull manually",
+        aceAutoDryTitle = "Auto-Dry (RH)",
+        aceAutoDryEnable = "Enable auto-dry",
+        aceAutoDryRhStart = "Start RH%",
+        aceAutoDryRhEnd = "Stop RH%",
+        aceAutoDryTemp = "Temp °C",
+        aceAutoDryAddTime = "Add (m)",
+        aceAutoDryApply = "Apply",
+        aceAutoDryRunning = "Auto-dry active",
+        aceSettingsTitle = "multiACE Settings",
+        aceModeLabel = "Run mode",
+        aceModeNormal = "Normal (ACE off)",
+        aceModeSingle = "Single (shared)",
+        aceModeHead = "Head (1 spool / head)",
+        aceModeMulti = "Multi (multicolor)",
+        aceModeRebootHint = "Switching to/from Normal requires a printer reboot. Head/Multi/Single switch live.",
+        aceModeLoadedWarn = "Filament is currently loaded in a toolhead! Switch mode anyway?",
+        aceHeadWiringTitle = "Head wiring (T0–T3)",
+        aceManualHead = "Manual",
+        aceTogglesTitle = "Behavior & options",
+        aceToggleAirprint = "Airprint detection",
+        aceToggleQuadReplenish = "Auto replenish (Quad Replenish)",
+        aceToggleQuadFirst = "Prefer first slot on replenish",
+        aceTogglePaSync = "Pressure Advance sync",
+        aceTogglePickupCleaning = "Pickup cleaning",
+        aceToggleRememberFilament = "Remember head filament",
+        aceToggleConfirmCommands = "Confirm commands",
+        acePurgeTitle = "Purge settings",
+        acePurgeMatrix = "Purge matrix (color delta)",
+        acePurgeScale = "Scale (%)",
+        acePurgeFloor = "Floor (mm)",
+        acePurgeCap = "Cap (mm)",
+        acePurgeApply = "Save Purge",
+        acePurgeDefaults = "Defaults",
+        acePreflightCopiesTitle = "Preflight copies",
+        acePreflightMaxCopies = "Max copies",
+        acePreflightStrict = "Strict matching",
+        aceEditSlotTitle = "Edit ACE slot",
+        aceSlotOverrideHint = "Sets material, brand, subtype, and color via multiACE slot-override API.",
+        aceClearOverride = "Clear override",
+        aceEjectLock = "Eject Lock",
+        aceBrandLabel = "Brand / vendor",
+        aceSubTypeLabel = "Subtype (Basic, Matte...)",
+        aceCustomMaterialLabel = "Custom material",
+        aceHexColorLabel = "Hex color"
     )
 }
 
@@ -1036,7 +1454,59 @@ internal fun desktopPrinterToolsDefaultStringsMap(isCzech: Boolean): Map<String,
         "aceReadySlot" to d.aceReadySlot,
         "aceLoadedSlot" to d.aceLoadedSlot,
         "aceActiveHeadLabel" to d.aceActiveHeadLabel,
-        "aceSwapInProgress" to d.aceSwapInProgress
+        "aceSwapInProgress" to d.aceSwapInProgress,
+        "aceSourceLabel" to d.aceSourceLabel,
+        "feederSourceLabel" to d.feederSourceLabel,
+        "manualSourceLabel" to d.manualSourceLabel,
+        "unloadDoingHint" to d.unloadDoingHint,
+        "channelStateLoadFinish" to d.channelStateLoadFinish,
+        "channelStatePreloadFinish" to d.channelStatePreloadFinish,
+        "channelStateWaitInsert" to d.channelStateWaitInsert,
+        "channelStateUnloadDoing" to d.channelStateUnloadDoing,
+        "aceAutoDryTitle" to d.aceAutoDryTitle,
+        "aceAutoDryEnable" to d.aceAutoDryEnable,
+        "aceAutoDryRhStart" to d.aceAutoDryRhStart,
+        "aceAutoDryRhEnd" to d.aceAutoDryRhEnd,
+        "aceAutoDryTemp" to d.aceAutoDryTemp,
+        "aceAutoDryAddTime" to d.aceAutoDryAddTime,
+        "aceAutoDryApply" to d.aceAutoDryApply,
+        "aceAutoDryRunning" to d.aceAutoDryRunning,
+        "aceSettingsTitle" to d.aceSettingsTitle,
+        "aceModeLabel" to d.aceModeLabel,
+        "aceModeNormal" to d.aceModeNormal,
+        "aceModeSingle" to d.aceModeSingle,
+        "aceModeHead" to d.aceModeHead,
+        "aceModeMulti" to d.aceModeMulti,
+        "aceModeRebootHint" to d.aceModeRebootHint,
+        "aceModeLoadedWarn" to d.aceModeLoadedWarn,
+        "aceHeadWiringTitle" to d.aceHeadWiringTitle,
+        "aceManualHead" to d.aceManualHead,
+        "aceTogglesTitle" to d.aceTogglesTitle,
+        "aceToggleAirprint" to d.aceToggleAirprint,
+        "aceToggleQuadReplenish" to d.aceToggleQuadReplenish,
+        "aceToggleQuadFirst" to d.aceToggleQuadFirst,
+        "aceTogglePaSync" to d.aceTogglePaSync,
+        "aceTogglePickupCleaning" to d.aceTogglePickupCleaning,
+        "aceToggleRememberFilament" to d.aceToggleRememberFilament,
+        "aceToggleConfirmCommands" to d.aceToggleConfirmCommands,
+        "acePurgeTitle" to d.acePurgeTitle,
+        "acePurgeMatrix" to d.acePurgeMatrix,
+        "acePurgeScale" to d.acePurgeScale,
+        "acePurgeFloor" to d.acePurgeFloor,
+        "acePurgeCap" to d.acePurgeCap,
+        "acePurgeApply" to d.acePurgeApply,
+        "acePurgeDefaults" to d.acePurgeDefaults,
+        "acePreflightCopiesTitle" to d.acePreflightCopiesTitle,
+        "acePreflightMaxCopies" to d.acePreflightMaxCopies,
+        "acePreflightStrict" to d.acePreflightStrict,
+        "aceEditSlotTitle" to d.aceEditSlotTitle,
+        "aceSlotOverrideHint" to d.aceSlotOverrideHint,
+        "aceClearOverride" to d.aceClearOverride,
+        "aceEjectLock" to d.aceEjectLock,
+        "aceBrandLabel" to d.aceBrandLabel,
+        "aceSubTypeLabel" to d.aceSubTypeLabel,
+        "aceCustomMaterialLabel" to d.aceCustomMaterialLabel,
+        "aceHexColorLabel" to d.aceHexColorLabel
     )
 }
 
@@ -1156,7 +1626,59 @@ internal fun rememberDesktopPrinterToolsStrings(): DesktopPrinterToolsStrings {
             aceReadySlot = g("aceReadySlot", base.aceReadySlot),
             aceLoadedSlot = g("aceLoadedSlot", base.aceLoadedSlot),
             aceActiveHeadLabel = g("aceActiveHeadLabel", base.aceActiveHeadLabel),
-            aceSwapInProgress = g("aceSwapInProgress", base.aceSwapInProgress)
+            aceSwapInProgress = g("aceSwapInProgress", base.aceSwapInProgress),
+            aceSourceLabel = g("aceSourceLabel", base.aceSourceLabel),
+            feederSourceLabel = g("feederSourceLabel", base.feederSourceLabel),
+            manualSourceLabel = g("manualSourceLabel", base.manualSourceLabel),
+            unloadDoingHint = g("unloadDoingHint", base.unloadDoingHint),
+            channelStateLoadFinish = g("channelStateLoadFinish", base.channelStateLoadFinish),
+            channelStatePreloadFinish = g("channelStatePreloadFinish", base.channelStatePreloadFinish),
+            channelStateWaitInsert = g("channelStateWaitInsert", base.channelStateWaitInsert),
+            channelStateUnloadDoing = g("channelStateUnloadDoing", base.channelStateUnloadDoing),
+            aceAutoDryTitle = g("aceAutoDryTitle", base.aceAutoDryTitle),
+            aceAutoDryEnable = g("aceAutoDryEnable", base.aceAutoDryEnable),
+            aceAutoDryRhStart = g("aceAutoDryRhStart", base.aceAutoDryRhStart),
+            aceAutoDryRhEnd = g("aceAutoDryRhEnd", base.aceAutoDryRhEnd),
+            aceAutoDryTemp = g("aceAutoDryTemp", base.aceAutoDryTemp),
+            aceAutoDryAddTime = g("aceAutoDryAddTime", base.aceAutoDryAddTime),
+            aceAutoDryApply = g("aceAutoDryApply", base.aceAutoDryApply),
+            aceAutoDryRunning = g("aceAutoDryRunning", base.aceAutoDryRunning),
+            aceSettingsTitle = g("aceSettingsTitle", base.aceSettingsTitle),
+            aceModeLabel = g("aceModeLabel", base.aceModeLabel),
+            aceModeNormal = g("aceModeNormal", base.aceModeNormal),
+            aceModeSingle = g("aceModeSingle", base.aceModeSingle),
+            aceModeHead = g("aceModeHead", base.aceModeHead),
+            aceModeMulti = g("aceModeMulti", base.aceModeMulti),
+            aceModeRebootHint = g("aceModeRebootHint", base.aceModeRebootHint),
+            aceModeLoadedWarn = g("aceModeLoadedWarn", base.aceModeLoadedWarn),
+            aceHeadWiringTitle = g("aceHeadWiringTitle", base.aceHeadWiringTitle),
+            aceManualHead = g("aceManualHead", base.aceManualHead),
+            aceTogglesTitle = g("aceTogglesTitle", base.aceTogglesTitle),
+            aceToggleAirprint = g("aceToggleAirprint", base.aceToggleAirprint),
+            aceToggleQuadReplenish = g("aceToggleQuadReplenish", base.aceToggleQuadReplenish),
+            aceToggleQuadFirst = g("aceToggleQuadFirst", base.aceToggleQuadFirst),
+            aceTogglePaSync = g("aceTogglePaSync", base.aceTogglePaSync),
+            aceTogglePickupCleaning = g("aceTogglePickupCleaning", base.aceTogglePickupCleaning),
+            aceToggleRememberFilament = g("aceToggleRememberFilament", base.aceToggleRememberFilament),
+            aceToggleConfirmCommands = g("aceToggleConfirmCommands", base.aceToggleConfirmCommands),
+            acePurgeTitle = g("acePurgeTitle", base.acePurgeTitle),
+            acePurgeMatrix = g("acePurgeMatrix", base.acePurgeMatrix),
+            acePurgeScale = g("acePurgeScale", base.acePurgeScale),
+            acePurgeFloor = g("acePurgeFloor", base.acePurgeFloor),
+            acePurgeCap = g("acePurgeCap", base.acePurgeCap),
+            acePurgeApply = g("acePurgeApply", base.acePurgeApply),
+            acePurgeDefaults = g("acePurgeDefaults", base.acePurgeDefaults),
+            acePreflightCopiesTitle = g("acePreflightCopiesTitle", base.acePreflightCopiesTitle),
+            acePreflightMaxCopies = g("acePreflightMaxCopies", base.acePreflightMaxCopies),
+            acePreflightStrict = g("acePreflightStrict", base.acePreflightStrict),
+            aceEditSlotTitle = g("aceEditSlotTitle", base.aceEditSlotTitle),
+            aceSlotOverrideHint = g("aceSlotOverrideHint", base.aceSlotOverrideHint),
+            aceClearOverride = g("aceClearOverride", base.aceClearOverride),
+            aceEjectLock = g("aceEjectLock", base.aceEjectLock),
+            aceBrandLabel = g("aceBrandLabel", base.aceBrandLabel),
+            aceSubTypeLabel = g("aceSubTypeLabel", base.aceSubTypeLabel),
+            aceCustomMaterialLabel = g("aceCustomMaterialLabel", base.aceCustomMaterialLabel),
+            aceHexColorLabel = g("aceHexColorLabel", base.aceHexColorLabel)
         )
     }
 }
@@ -1665,6 +2187,7 @@ fun DesktopThrottleWarningBanner(state: PrinterState) {
 @Composable
 fun DesktopSystemHealthAndUpdatesDialog(
     moonraker: MoonrakerClient,
+    isSnapmakerCloud: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val f = rememberDesktopPrinterToolsStrings()
@@ -1819,12 +2342,20 @@ fun DesktopSystemHealthAndUpdatesDialog(
 
                     HorizontalDivider()
                     Text(f.logsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { openLog("klippy.log") }, modifier = Modifier.weight(1f)) {
-                            Text("klippy.log", style = MaterialTheme.typography.labelSmall)
-                        }
-                        OutlinedButton(onClick = { openLog("moonraker.log") }, modifier = Modifier.weight(1f)) {
-                            Text("moonraker.log", style = MaterialTheme.typography.labelSmall)
+                    if (isSnapmakerCloud) {
+                        Text(
+                            s.snapmakerLogsUnavailableHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { openLog("klippy.log") }, modifier = Modifier.weight(1f)) {
+                                Text("klippy.log", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { openLog("moonraker.log") }, modifier = Modifier.weight(1f)) {
+                                Text("moonraker.log", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
 
@@ -2362,359 +2893,991 @@ fun DesktopMultiAceCard(
     val ma = state.multiAce
     if (units.isEmpty() && state.aceUnits.isEmpty() && !ma.detected) return
     val f = rememberDesktopPrinterToolsStrings()
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var editingSlot by remember { mutableStateOf<Pair<Int, AceSlotInfo>?>(null) }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(f.multiAceTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (ma.currentIndex != null) {
-                    val cur = ma.currentIndex
-                    val unitNum = cur / 4 + 1
-                    val slotNum = cur % 4 + 1
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp)
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(f.multiAceTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            "${f.aceActiveHeadLabel}: T$cur (ACE #$unitNum #$slotNum)",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        if (ma.currentIndex != null) {
+                            val cur = ma.currentIndex
+                            val unitNum = cur / 4 + 1
+                            val slotNum = cur % 4 + 1
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    "${f.aceActiveHeadLabel}: T$cur (ACE #$unitNum #$slotNum)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { moonraker.refreshAceState() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh ACE", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { showSettingsDialog = true },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = f.aceSettingsTitle, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
-            }
 
-            if (ma.mode.isNotBlank() || ma.headSource.isNotBlank() || ma.swapInProgress || ma.lastSwapResult.isNotBlank()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (ma.mode.isNotBlank()) {
-                        AssistChip(onClick = {}, label = { Text("Mode: ${ma.mode}", style = MaterialTheme.typography.labelSmall) })
+                if (ma.mode.isNotBlank() || ma.headSource.isNotBlank() || ma.swapInProgress || ma.lastSwapResult.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (ma.mode.isNotBlank()) {
+                            AssistChip(onClick = {}, label = { Text("Mode: ${ma.mode}", style = MaterialTheme.typography.labelSmall) })
+                        }
+                        if (ma.headSource.isNotBlank()) {
+                            val manualPart = if (!ma.headSource.contains("→")) ma.headManual?.let { " (#$it)" } ?: "" else ""
+                            AssistChip(onClick = {}, label = { Text("Head: ${ma.headSource}$manualPart", style = MaterialTheme.typography.labelSmall) })
+                        }
+                        if (ma.swapInProgress) {
+                            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(8.dp)) {
+                                Text(
+                                    buildString {
+                                        append(f.aceSwapInProgress)
+                                        if (ma.swapPhase.isNotBlank()) append(": ${ma.swapPhase}")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        } else if (ma.lastSwapResult.isNotBlank()) {
+                            AssistChip(onClick = {}, label = { Text(ma.lastSwapResult, style = MaterialTheme.typography.labelSmall) })
+                        }
                     }
-                    if (ma.headSource.isNotBlank()) {
-                        val manualPart = ma.headManual?.let { " (#$it)" } ?: ""
-                        AssistChip(onClick = {}, label = { Text("Head: ${ma.headSource}$manualPart", style = MaterialTheme.typography.labelSmall) })
-                    }
-                    if (ma.swapInProgress) {
-                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(8.dp)) {
-                            Text(
-                                buildString {
-                                    append(f.aceSwapInProgress)
-                                    if (ma.swapPhase.isNotBlank()) append(": ${ma.swapPhase}")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                }
+
+                if (ma.hasChangeToolMacro) {
+                    val maxTools = (units.size.coerceAtLeast(1) * 4).coerceAtMost(16)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (tIdx in 0 until maxTools) {
+                            FilterChip(
+                                selected = ma.currentIndex == tIdx,
+                                onClick = { moonraker.aceChangeTool(tIdx) },
+                                label = { Text("T$tIdx", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
-                    } else if (ma.lastSwapResult.isNotBlank()) {
-                        AssistChip(onClick = {}, label = { Text(ma.lastSwapResult, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+
+                if (units.isEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.aceUnits.forEach { u ->
+                            AssistChip(onClick = {}, label = { Text(u, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                    if (ma.hasDryerMacro) {
+                        var dryerTempText by remember { mutableStateOf("50") }
+                        var dryerDurText by remember { mutableStateOf("240") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = dryerTempText,
+                                onValueChange = { dryerTempText = it.filter { c -> c.isDigit() } },
+                                label = { Text(f.aceDryerTemp, style = MaterialTheme.typography.labelSmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = dryerDurText,
+                                onValueChange = { dryerDurText = it.filter { c -> c.isDigit() } },
+                                label = { Text(f.aceDryerDuration, style = MaterialTheme.typography.labelSmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = {
+                                moonraker.aceStartDryer(0, dryerTempText.toIntOrNull() ?: 50, dryerDurText.toIntOrNull() ?: 240)
+                            }) { Text(f.aceDryerStart, style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(onClick = { moonraker.aceStopDryer(0) }) {
+                                Text(f.aceDryerStop, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
+        }
 
-            if (ma.hasChangeToolMacro) {
-                val maxTools = (units.size.coerceAtLeast(1) * 4).coerceAtMost(16)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (tIdx in 0 until maxTools) {
-                        FilterChip(
-                            selected = ma.currentIndex == tIdx,
-                            onClick = { moonraker.aceChangeTool(tIdx) },
-                            label = { Text("T$tIdx", style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
+        units.forEach { unit ->
+            val slots = unit.slots.ifEmpty { List(4) { AceSlotInfo(index = it) } }
+            val actionLow = unit.action.trim().lowercase()
+            val actionBusy = actionLow.isNotBlank() && actionLow !in setOf("idle", "stop", "none", "ready")
+            val dryerRunning = unit.dryerRemainSec > 0 ||
+                (unit.dryerStatus.isNotBlank() && unit.dryerStatus.lowercase() !in setOf("stop", "stopped", "off", "idle", "none"))
+
+            var dryerTempText by remember(unit.index, unit.dryerTargetTemp) {
+                mutableStateOf((if (unit.dryerTargetTemp > 0) unit.dryerTargetTemp else 50).toString())
+            }
+            var dryerDurText by remember(unit.index, unit.dryerDurationMin) {
+                mutableStateOf((if (unit.dryerDurationMin > 0) unit.dryerDurationMin else 240).toString())
+            }
+            var dryerExpanded by remember(unit.index) {
+                mutableStateOf(dryerRunning || unit.autoDryRunning)
+            }
+            LaunchedEffect(dryerRunning, unit.autoDryRunning) {
+                if (dryerRunning || unit.autoDryRunning) dryerExpanded = true
             }
 
-            if (units.isNotEmpty()) {
-                units.forEach { unit ->
-                    val slots = unit.slots.ifEmpty { List(4) { AceSlotInfo(index = it) } }
-                    val actionLow = unit.action.trim().lowercase()
-                    val actionBusy = actionLow.isNotBlank() && actionLow !in setOf("idle", "stop", "none", "ready")
-                    val dryerRunning = unit.dryerRemainSec > 0 ||
-                        (unit.dryerStatus.isNotBlank() && unit.dryerStatus.lowercase() !in setOf("stop", "stopped", "off", "idle", "none"))
-
-                    var dryerTempText by remember(unit.index, unit.dryerTargetTemp) {
-                        mutableStateOf((if (unit.dryerTargetTemp > 0) unit.dryerTargetTemp else 50).toString())
-                    }
-                    var dryerDurText by remember(unit.index, unit.dryerDurationMin) {
-                        mutableStateOf((if (unit.dryerDurationMin > 0) unit.dryerDurationMin else 240).toString())
-                    }
-
-                    Surface(
-                        tonalElevation = 2.dp,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FlowRow(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(unit.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    if (unit.protocol.isNotBlank()) {
-                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                            Text(unit.protocol, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                        }
-                                    }
-                                    if (unit.status.isNotBlank()) {
-                                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
-                                            Text(unit.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                        }
-                                    }
-                                    if (actionBusy) {
-                                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                            Text(unit.action, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                        }
-                                    }
-                                    if (unit.enableRfid) {
-                                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                            Text("RFID", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                        }
-                                    }
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(unit.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (unit.protocol.isNotBlank()) {
+                                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text(unit.protocol, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                 }
+                            }
+                            if (unit.status.isNotBlank()) {
+                                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                                    Text(unit.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                            }
+                            if (actionBusy) {
+                                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text(unit.action, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                            }
+                            if (unit.enableRfid) {
+                                Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text("RFID", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
+                            }
+                        }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    unit.temp?.let { t ->
-                                        Text(String.format(Locale.US, "%.1f°C", t), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    unit.humidity?.let { h ->
-                                        Text(String.format(Locale.US, "%.0f%%", h), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                    if (actionBusy) {
-                                        Button(
-                                            onClick = { moonraker.aceStop(unit.index, 0) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) { Text(f.aceStopBtn, style = MaterialTheme.typography.labelSmall) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            unit.temp?.let { t ->
+                                Text(String.format(Locale.US, "%.1f°C", t), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (unit.hasHumidity) {
+                                unit.humidity?.let { h ->
+                                    Text(String.format(Locale.US, "%.0f%% RH", h), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            if (actionBusy) {
+                                Button(
+                                    onClick = { moonraker.aceStop(unit.index, 0) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text(f.aceStopBtn, style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+
+                    slots.chunked(2).forEach { rowSlots ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowSlots.forEach { slot ->
+                                val globalSlotIdx = unit.index * 4 + slot.index
+                                val isLoaded = slot.status.equals("loaded", true) || ma.currentIndex == globalSlotIdx
+                                val isReady = slot.status.equals("ready", true)
+                                val isAssistActive = ma.activeFeedAssistSlot == globalSlotIdx
+                                val isLocked = "${unit.index}:${slot.index}" in ma.ejectLockSlots
+                                val statusLabel = when {
+                                    isLoaded -> f.aceLoadedSlot
+                                    isReady -> f.aceReadySlot
+                                    slot.status.isBlank() || slot.status.equals("empty", true) -> f.aceEmptySlot
+                                    else -> slot.status
+                                }
+                                val dotColor = slot.colorHex?.let { Color(0xFF000000L or (it and 0xFFFFFFL)) } ?: Color(0xFF64748B)
+                                val details = listOf(slot.subType, slot.brand, slot.source).filter { it.isNotBlank() }.joinToString(" • ")
+                                val subLine = buildString {
+                                    append("ACE #${unit.index + 1} #${slot.index + 1}")
+                                    if (details.isNotBlank()) append(" • $details")
+                                }
+                                val showPark = ma.hasParkMacro || ma.hasChangeToolMacro || unit.slots.isNotEmpty()
+
+                                Surface(
+                                    tonalElevation = if (isLoaded) 4.dp else 1.dp,
+                                    border = if (isLoaded) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { editingSlot = unit.index to slot }
+                                                    .padding(4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "${if (isLocked) "🔒 " else ""}#${slot.index + 1} • ${slot.material.ifBlank { f.aceEmptySlot }}",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        subLine,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.Gray,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Surface(
+                                                    color = when {
+                                                        isLoaded -> MaterialTheme.colorScheme.primaryContainer
+                                                        isReady -> MaterialTheme.colorScheme.secondaryContainer
+                                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        statusLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { editingSlot = unit.index to slot },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = f.aceEditSlotTitle,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { moonraker.aceFeed(unit.index, slot.index) },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 4.dp)
+                                            ) { Text(f.aceFeedBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            OutlinedButton(
+                                                onClick = { moonraker.aceRetract(unit.index, slot.index) },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 4.dp)
+                                            ) { Text(f.aceRetractBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            if (showPark) {
+                                                OutlinedButton(
+                                                    onClick = { moonraker.aceParkToToolhead(unit.index, slot.index) },
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                                ) { Text(f.aceParkBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            }
+                                            if (isAssistActive) {
+                                                Button(
+                                                    onClick = { moonraker.aceSetFeedAssist(unit.index, slot.index, false) },
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                                ) { Text(f.aceFeedAssistStopBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { moonraker.aceSetFeedAssist(unit.index, slot.index, true) },
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                                ) { Text(f.aceFeedAssistBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            if (rowSlots.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
 
-                            slots.chunked(2).forEach { rowSlots ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    rowSlots.forEach { slot ->
-                                        val globalSlotIdx = unit.index * 4 + slot.index
-                                        val isLoaded = slot.status.equals("loaded", true) || ma.currentIndex == globalSlotIdx
-                                        val isReady = slot.status.equals("ready", true)
-                                        val isAssistActive = ma.activeFeedAssistSlot == globalSlotIdx
-                                        val statusLabel = when {
-                                            isLoaded -> f.aceLoadedSlot
-                                            isReady -> f.aceReadySlot
-                                            slot.status.isBlank() || slot.status.equals("empty", true) -> f.aceEmptySlot
-                                            else -> slot.status
+                    if (unit.hasDryer) {
+                        val dryerSummary = when {
+                            dryerRunning -> "${f.dryingLabel}: ${unit.dryerTargetTemp}°C • ${f.aceDryerRemaining} ${formatDesktopAceRemainSec(unit.dryerRemainSec)}"
+                            unit.autoDryRunning -> f.aceAutoDryRunning
+                            unit.autoDryEnabled -> "Auto-RH ${unit.autoDryRhStart}%→${unit.autoDryRhEnd}%"
+                            unit.dryerStatus.isNotBlank() -> unit.dryerStatus
+                            else -> ""
+                        }
+                        Surface(
+                            tonalElevation = 1.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { dryerExpanded = !dryerExpanded }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(f.aceDryerTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                        if (dryerSummary.isNotBlank()) {
+                                            Surface(
+                                                color = if (dryerRunning || unit.autoDryRunning) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    dryerSummary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (dryerRunning || unit.autoDryRunning) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
-                                        val dotColor = slot.colorHex?.let { Color(0xFF000000L or (it and 0xFFFFFFL)) } ?: Color(0xFF64748B)
-                                        val details = listOf(slot.subType, slot.brand, slot.source).filter { it.isNotBlank() }.joinToString(" • ")
+                                    }
+                                    Text(
+                                        if (dryerExpanded) "▾" else "▸",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
 
-                                        Surface(
-                                            tonalElevation = if (isLoaded) 4.dp else 1.dp,
-                                            border = if (isLoaded) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (dryerExpanded) {
+                                    Column(
+                                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            listOf(
+                                                Triple("PLA 45°C / 240m", 45, 240),
+                                                Triple("PETG 55°C / 240m", 55, 240),
+                                                Triple("ABS 65°C / 360m", 65, 360)
+                                            ).forEach { (label, t, d) ->
+                                                AssistChip(
+                                                    onClick = {
+                                                        dryerTempText = t.toString()
+                                                        dryerDurText = d.toString()
+                                                        moonraker.aceStartDryer(unit.index, t, d)
+                                                    },
+                                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            OutlinedTextField(
+                                                value = dryerTempText,
+                                                onValueChange = { dryerTempText = it.filter { c -> c.isDigit() } },
+                                                label = { Text(f.aceDryerTemp, style = MaterialTheme.typography.labelSmall) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedTextField(
+                                                value = dryerDurText,
+                                                onValueChange = { dryerDurText = it.filter { c -> c.isDigit() } },
+                                                label = { Text(f.aceDryerDuration, style = MaterialTheme.typography.labelSmall) },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    val t = dryerTempText.toIntOrNull() ?: 50
+                                                    val d = dryerDurText.toIntOrNull() ?: 240
+                                                    moonraker.aceStartDryer(unit.index, t, d)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                            ) { Text(f.aceDryerStart, style = MaterialTheme.typography.labelSmall) }
+                                            OutlinedButton(
+                                                onClick = { moonraker.aceStopDryer(unit.index) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                            ) { Text(f.aceDryerStop, style = MaterialTheme.typography.labelSmall) }
+                                        }
+
+                                        if (unit.hasHumidity || unit.autoDryEnabled || ma.detected) {
+                                            var autoDryEn by remember(unit.index, unit.autoDryEnabled) { mutableStateOf(unit.autoDryEnabled) }
+                                            var rhStartTxt by remember(unit.index, unit.autoDryRhStart) { mutableStateOf(unit.autoDryRhStart.toString()) }
+                                            var rhEndTxt by remember(unit.index, unit.autoDryRhEnd) { mutableStateOf(unit.autoDryRhEnd.toString()) }
+                                            var adTempTxt by remember(unit.index, unit.autoDryTemp) { mutableStateOf(unit.autoDryTemp.toString()) }
+                                            var adAddTxt by remember(unit.index, unit.autoDryAddTime) { mutableStateOf(unit.autoDryAddTime.toString()) }
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
                                                 Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.weight(1f),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(20.dp)
-                                                                .clip(CircleShape)
-                                                                .background(dotColor)
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                "#${slot.index + 1} • ${slot.material.ifBlank { f.aceEmptySlot }}",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                fontWeight = FontWeight.Bold,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
+                                                    Switch(
+                                                        checked = autoDryEn,
+                                                        onCheckedChange = { checked ->
+                                                            autoDryEn = checked
+                                                            moonraker.aceSetAutoDry(
+                                                                unitIdx = unit.index,
+                                                                enable = checked,
+                                                                rhStart = rhStartTxt.toIntOrNull() ?: unit.autoDryRhStart,
+                                                                rhEnd = rhEndTxt.toIntOrNull() ?: unit.autoDryRhEnd,
+                                                                temp = adTempTxt.toIntOrNull() ?: unit.autoDryTemp,
+                                                                addTime = adAddTxt.toIntOrNull() ?: unit.autoDryAddTime
                                                             )
-                                                            if (details.isNotBlank()) {
-                                                                Text(
-                                                                    details,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
                                                         }
-                                                    }
-                                                    Surface(
-                                                        color = when {
-                                                            isLoaded -> MaterialTheme.colorScheme.primaryContainer
-                                                            isReady -> MaterialTheme.colorScheme.secondaryContainer
-                                                            else -> MaterialTheme.colorScheme.surfaceVariant
-                                                        },
-                                                        shape = RoundedCornerShape(6.dp)
-                                                    ) {
+                                                    )
+                                                    Text(f.aceAutoDryTitle, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                if (unit.autoDryRunning) {
+                                                    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
                                                         Text(
-                                                            statusLabel,
+                                                            f.aceAutoDryRunning,
                                                             style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                         )
                                                     }
                                                 }
-
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    OutlinedButton(
-                                                        onClick = { moonraker.aceFeed(unit.index, slot.index) },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                    ) { Text(f.aceFeedBtn, style = MaterialTheme.typography.labelSmall) }
-                                                    OutlinedButton(
-                                                        onClick = { moonraker.aceRetract(unit.index, slot.index) },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                    ) { Text(f.aceRetractBtn, style = MaterialTheme.typography.labelSmall) }
-                                                    if (ma.hasParkMacro || ma.hasChangeToolMacro || unit.slots.isNotEmpty()) {
-                                                        OutlinedButton(
-                                                            onClick = { moonraker.aceParkToToolhead(unit.index, slot.index) },
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                        ) { Text(f.aceParkBtn, style = MaterialTheme.typography.labelSmall) }
-                                                    }
-                                                    if (isAssistActive) {
-                                                        Button(
-                                                            onClick = { moonraker.aceSetFeedAssist(unit.index, slot.index, false) },
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                        ) { Text(f.aceFeedAssistStopBtn, style = MaterialTheme.typography.labelSmall) }
-                                                    } else {
-                                                        OutlinedButton(
-                                                            onClick = { moonraker.aceSetFeedAssist(unit.index, slot.index, true) },
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                        ) { Text(f.aceFeedAssistBtn, style = MaterialTheme.typography.labelSmall) }
-                                                    }
-                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                OutlinedTextField(
+                                                    value = rhStartTxt,
+                                                    onValueChange = { rhStartTxt = it.filter { c -> c.isDigit() } },
+                                                    label = { Text(f.aceAutoDryRhStart, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = rhEndTxt,
+                                                    onValueChange = { rhEndTxt = it.filter { c -> c.isDigit() } },
+                                                    label = { Text(f.aceAutoDryRhEnd, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = adTempTxt,
+                                                    onValueChange = { adTempTxt = it.filter { c -> c.isDigit() } },
+                                                    label = { Text(f.aceAutoDryTemp, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = adAddTxt,
+                                                    onValueChange = { adAddTxt = it.filter { c -> c.isDigit() } },
+                                                    label = { Text(f.aceAutoDryAddTime, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        moonraker.aceSetAutoDry(
+                                                            unitIdx = unit.index,
+                                                            enable = autoDryEn,
+                                                            rhStart = rhStartTxt.toIntOrNull() ?: unit.autoDryRhStart,
+                                                            rhEnd = rhEndTxt.toIntOrNull() ?: unit.autoDryRhEnd,
+                                                            temp = adTempTxt.toIntOrNull() ?: unit.autoDryTemp,
+                                                            addTime = adAddTxt.toIntOrNull() ?: unit.autoDryAddTime
+                                                        )
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                ) { Text(f.aceAutoDryApply, style = MaterialTheme.typography.labelSmall) }
                                             }
                                         }
                                     }
-                                    if (rowSlots.size == 1) Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(f.aceDryerTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                if (dryerRunning) {
-                                    Text(
-                                        "${f.dryingLabel}: ${unit.dryerTargetTemp}°C • ${f.aceDryerRemaining} ${formatDesktopAceRemainSec(unit.dryerRemainSec)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else if (unit.dryerStatus.isNotBlank()) {
-                                    Text(unit.dryerStatus, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf(
-                                    Triple("PLA 45°C / 240m", 45, 240),
-                                    Triple("PETG 55°C / 240m", 55, 240),
-                                    Triple("ABS 65°C / 360m", 65, 360)
-                                ).forEach { (label, t, d) ->
-                                    AssistChip(
-                                        onClick = {
-                                            dryerTempText = t.toString()
-                                            dryerDurText = d.toString()
-                                            moonraker.aceStartDryer(unit.index, t, d)
-                                        },
-                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
-                                    value = dryerTempText,
-                                    onValueChange = { dryerTempText = it.filter { c -> c.isDigit() } },
-                                    label = { Text(f.aceDryerTemp, style = MaterialTheme.typography.labelSmall) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = dryerDurText,
-                                    onValueChange = { dryerDurText = it.filter { c -> c.isDigit() } },
-                                    label = { Text(f.aceDryerDuration, style = MaterialTheme.typography.labelSmall) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = {
-                                        val t = dryerTempText.toIntOrNull() ?: 50
-                                        val d = dryerDurText.toIntOrNull() ?: 240
-                                        moonraker.aceStartDryer(unit.index, t, d)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) { Text(f.aceDryerStart, style = MaterialTheme.typography.labelSmall) }
-                                OutlinedButton(
-                                    onClick = { moonraker.aceStopDryer(unit.index) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) { Text(f.aceDryerStop, style = MaterialTheme.typography.labelSmall) }
-                            }
-                        }
-                    }
-                }
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    state.aceUnits.forEach { u ->
-                        AssistChip(onClick = {}, label = { Text(u, style = MaterialTheme.typography.labelSmall) })
-                    }
-                }
-                if (ma.hasDryerMacro) {
-                    var dryerTempText by remember { mutableStateOf("50") }
-                    var dryerDurText by remember { mutableStateOf("240") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = dryerTempText,
-                            onValueChange = { dryerTempText = it.filter { c -> c.isDigit() } },
-                            label = { Text(f.aceDryerTemp, style = MaterialTheme.typography.labelSmall) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = dryerDurText,
-                            onValueChange = { dryerDurText = it.filter { c -> c.isDigit() } },
-                            label = { Text(f.aceDryerDuration, style = MaterialTheme.typography.labelSmall) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = {
-                            moonraker.aceStartDryer(0, dryerTempText.toIntOrNull() ?: 50, dryerDurText.toIntOrNull() ?: 240)
-                        }) { Text(f.aceDryerStart, style = MaterialTheme.typography.labelSmall) }
-                        OutlinedButton(onClick = { moonraker.aceStopDryer(0) }) {
-                            Text(f.aceDryerStop, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
             }
         }
     }
+
+    editingSlot?.let { (unitIdx, slot) ->
+        DesktopAceSlotEditDialog(
+            unitIdx = unitIdx,
+            slot = slot,
+            ma = ma,
+            f = f,
+            moonraker = moonraker,
+            isSnapmakerCloud = moonraker.isSnapmakerCloudConnected,
+            onDismiss = { editingSlot = null }
+        )
+    }
+
+    if (showSettingsDialog) {
+        DesktopMultiAceSettingsDialog(
+            state = state,
+            f = f,
+            moonraker = moonraker,
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DesktopAceSlotEditDialog(
+    unitIdx: Int,
+    slot: AceSlotInfo,
+    ma: MultiAceOrchestrationState,
+    f: DesktopPrinterToolsStrings,
+    moonraker: MoonrakerClient,
+    isSnapmakerCloud: Boolean = false,
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    var material by remember(unitIdx, slot.index, slot.material) { mutableStateOf(slot.material.ifBlank { "PLA" }) }
+    var brand by remember(unitIdx, slot.index, slot.brand) { mutableStateOf(slot.brand) }
+    var subType by remember(unitIdx, slot.index, slot.subType) { mutableStateOf(slot.subType) }
+    val initColor = slot.colorHex?.let { 0xFF000000L or (it and 0xFFFFFFL) } ?: FilamentPalette[slot.index % FilamentPalette.size]
+    var selectedColor by remember(unitIdx, slot.index, initColor) { mutableLongStateOf(initColor) }
+    var hexText by remember(unitIdx, slot.index, initColor) {
+        mutableStateOf(String.format(Locale.US, "#%06X", initColor and 0xFFFFFFL))
+    }
+    var isLocked by remember(unitIdx, slot.index, ma.ejectLockSlots) {
+        mutableStateOf("${unitIdx}:${slot.index}" in ma.ejectLockSlots)
+    }
+
+    val materialsList = remember(ma.availableMaterials, material) {
+        buildList {
+            val seen = HashSet<String>()
+            (MaterialPresets.map { it.first } + ma.availableMaterials + listOf(material)).forEach { m ->
+                val clean = m.trim()
+                if (clean.isNotEmpty() && seen.add(clean.uppercase(Locale.US))) add(clean)
+            }
+        }
+    }
+    val paletteWithCurrent = remember(selectedColor) {
+        if (FilamentPalette.any { (it and 0xFFFFFFL) == (selectedColor and 0xFFFFFFL) }) {
+            FilamentPalette
+        } else {
+            listOf(selectedColor) + FilamentPalette
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${f.aceEditSlotTitle} • ACE #${unitIdx + 1} #${slot.index + 1}") },
+        text = {
+            Column(
+                modifier = Modifier.widthIn(min = 380.dp, max = 520.dp).heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(f.aceSlotOverrideHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (isSnapmakerCloud) {
+                    Text(
+                        s.snapmakerOverrideUnavailableHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    materialsList.forEach { mat ->
+                        FilterChip(
+                            selected = material.equals(mat, ignoreCase = true),
+                            enabled = !isSnapmakerCloud,
+                            onClick = { material = mat },
+                            label = { Text(mat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = material,
+                    onValueChange = { material = it },
+                    enabled = !isSnapmakerCloud,
+                    label = { Text(f.aceCustomMaterialLabel, style = MaterialTheme.typography.labelSmall) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        enabled = !isSnapmakerCloud,
+                        label = { Text(f.aceBrandLabel, style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = subType,
+                        onValueChange = { subType = it },
+                        enabled = !isSnapmakerCloud,
+                        label = { Text(f.aceSubTypeLabel, style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(s.color, style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    paletteWithCurrent.forEach { hex ->
+                        val isSel = (selectedColor and 0xFFFFFFL) == (hex and 0xFFFFFFL)
+                        val r = (hex shr 16) and 0xFF
+                        val g = (hex shr 8) and 0xFF
+                        val b = hex and 0xFF
+                        val isLight = (r * 299 + g * 587 + b * 114) / 1000 > 160
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .clickable(enabled = !isSnapmakerCloud) {
+                                    selectedColor = hex
+                                    hexText = String.format(Locale.US, "#%06X", hex and 0xFFFFFFL)
+                                }
+                        ) {
+                            if (isSel) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = if (isLight) Color.Black else Color.White,
+                                    modifier = Modifier.align(Alignment.Center).size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(selectedColor))
+                    )
+                    OutlinedTextField(
+                        value = hexText,
+                        onValueChange = { raw ->
+                            hexText = raw.take(7)
+                            val clean = raw.trim().removePrefix("#")
+                            if (clean.length == 6) {
+                                clean.toLongOrNull(16)?.let { selectedColor = 0xFF000000L or it }
+                            }
+                        },
+                        enabled = !isSnapmakerCloud,
+                        label = { Text(f.aceHexColorLabel, style = MaterialTheme.typography.labelSmall) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🔒 ${f.aceEjectLock}", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = isLocked,
+                        onCheckedChange = { locked ->
+                            isLocked = locked
+                            moonraker.multiAceSetEjectLock(unitIdx, slot.index, locked)
+                        }
+                    )
+                }
+
+                OutlinedButton(
+                    enabled = !isSnapmakerCloud,
+                    onClick = {
+                        moonraker.aceClearSlotOverride(unitIdx, slot.index)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(f.aceClearOverride)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSnapmakerCloud,
+                onClick = {
+                val parsedColor = hexText.trim().removePrefix("#")
+                    .takeIf { it.length == 6 }
+                    ?.toLongOrNull(16)
+                    ?.let { 0xFF000000L or it }
+                    ?: selectedColor
+                moonraker.aceSetSlotOverride(
+                    unitIdx = unitIdx,
+                    slotIdx = slot.index,
+                    material = material.trim().ifBlank { "PLA" },
+                    colorHex = parsedColor,
+                    brand = brand.trim().ifBlank { "Generic" },
+                    subType = subType.trim().ifBlank { "Basic" }
+                )
+                onDismiss()
+            }) { Text(s.save) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DesktopMultiAceSettingsDialog(
+    state: PrinterState,
+    f: DesktopPrinterToolsStrings,
+    moonraker: MoonrakerClient,
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    val ma = state.multiAce
+    val unitCount = if (state.aceUnitStates.isNotEmpty()) state.aceUnitStates.size else state.aceUnits.size.coerceAtLeast(1)
+    val toolheads = state.toolheads.ifEmpty { List(4) { ToolheadState(index = it, objectName = "extruder${if (it == 0) "" else it}", label = "T$it") } }
+
+    var pendingMode by remember { mutableStateOf<String?>(null) }
+    var purgeMatrix by remember(ma.purgeMatrix) { mutableStateOf(ma.purgeMatrix) }
+    var purgeScaleText by remember(ma.purgeScale) { mutableStateOf(ma.purgeScale.toString()) }
+    var purgeFloorText by remember(ma.purgeFloor) { mutableStateOf(ma.purgeFloor.toString()) }
+    var purgeCapText by remember(ma.purgeCap) { mutableStateOf(ma.purgeCap.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("⚙ ${f.aceSettingsTitle}") },
+        text = {
+            Column(
+                modifier = Modifier.widthIn(min = 420.dp, max = 560.dp).heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(f.aceModeLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "normal" to f.aceModeNormal,
+                        "single" to f.aceModeSingle,
+                        "head" to f.aceModeHead,
+                        "multi" to f.aceModeMulti
+                    ).forEach { (mKey, mLabel) ->
+                        FilterChip(
+                            selected = ma.mode.equals(mKey, ignoreCase = true),
+                            onClick = {
+                                if (state.toolheads.any { it.filamentLoaded == true }) {
+                                    pendingMode = mKey
+                                } else {
+                                    moonraker.multiAceSetMode(mKey)
+                                }
+                            },
+                            label = { Text(mLabel, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text(f.aceModeRebootHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                HorizontalDivider()
+                Text(f.aceHeadWiringTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                toolheads.forEach { th ->
+                    val hIdx = th.index
+                    val isManual = hIdx in ma.headManualList || th.manual
+                    val isFeeder = !isManual && (ma.headFeederMap[hIdx] == true || th.feeder)
+                    val mappedAce = if (!isManual && !isFeeder) (ma.headAceMap[hIdx] ?: th.aceIndex ?: -1) else -1
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(th.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            for (u in 0 until unitCount) {
+                                FilterChip(
+                                    selected = mappedAce == u,
+                                    onClick = { moonraker.multiAceSetHeadAce(hIdx, u) },
+                                    label = { Text("ACE #${u + 1}", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                            FilterChip(
+                                selected = isFeeder,
+                                onClick = { moonraker.multiAceSetHeadFeeder(hIdx, !isFeeder) },
+                                label = { Text(f.feederSourceLabel, style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = isManual,
+                                onClick = { moonraker.multiAceSetHeadManual(hIdx, !isManual) },
+                                label = { Text(f.aceManualHead, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text(f.aceTogglesTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                listOf(
+                    Triple("airprint_detection", ma.airprintDetection, f.aceToggleAirprint),
+                    Triple("quad_replenish", ma.quadReplenish, f.aceToggleQuadReplenish),
+                    Triple("quad_first", ma.quadFirst, f.aceToggleQuadFirst),
+                    Triple("pa_sync", ma.paSync, f.aceTogglePaSync),
+                    Triple("pickup_cleaning", ma.pickupCleaning, f.aceTogglePickupCleaning),
+                    Triple("remember_filament", ma.rememberFilament, f.aceToggleRememberFilament),
+                    Triple("confirm_commands", ma.confirmCommands, f.aceToggleConfirmCommands)
+                ).forEach { (key, checked, label) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = { en -> moonraker.multiAceSetToggle(key, en) }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+                Text(f.acePurgeTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(f.acePurgeMatrix, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = purgeMatrix,
+                        onCheckedChange = { en ->
+                            purgeMatrix = en
+                            moonraker.multiAceSetToggle("purge_matrix", en)
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = purgeScaleText,
+                        onValueChange = { purgeScaleText = it.filter { c -> c.isDigit() } },
+                        label = { Text(f.acePurgeScale, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = purgeFloorText,
+                        onValueChange = { purgeFloorText = it.filter { c -> c.isDigit() } },
+                        label = { Text(f.acePurgeFloor, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = purgeCapText,
+                        onValueChange = { purgeCapText = it.filter { c -> c.isDigit() } },
+                        label = { Text(f.acePurgeCap, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            moonraker.multiAceSetPurge(
+                                scale = purgeScaleText.toIntOrNull(),
+                                floor = purgeFloorText.toIntOrNull(),
+                                cap = purgeCapText.toIntOrNull(),
+                                matrix = purgeMatrix
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(f.acePurgeApply, style = MaterialTheme.typography.labelSmall) }
+                    OutlinedButton(
+                        onClick = { moonraker.multiAceSetPurge(defaults = true) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(f.acePurgeDefaults, style = MaterialTheme.typography.labelSmall) }
+                }
+
+                HorizontalDivider()
+                Text(f.acePreflightCopiesTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(f.acePreflightMaxCopies, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        (1..4).forEach { n ->
+                            FilterChip(
+                                selected = ma.preflightMaxCopies == n,
+                                onClick = { moonraker.multiAceSetPreflightCopies(n, ma.preflightCopiesStrict) },
+                                label = { Text("$n", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(f.acePreflightStrict, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = ma.preflightCopiesStrict,
+                        onCheckedChange = { en -> moonraker.multiAceSetPreflightCopies(ma.preflightMaxCopies, en) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        }
+    )
+
+    pendingMode?.let { targetMode ->
+        AlertDialog(
+            onDismissRequest = { pendingMode = null },
+            title = { Text(f.aceModeLabel) },
+            text = { Text(f.aceModeLoadedWarn) },
+            confirmButton = {
+                Button(onClick = {
+                    moonraker.multiAceSetMode(targetMode)
+                    pendingMode = null
+                }) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMode = null }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
 
 

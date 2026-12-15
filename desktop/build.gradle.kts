@@ -11,7 +11,6 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":slicer-profiles"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
@@ -72,7 +71,7 @@ compose.desktop {
                 TargetFormat.Deb
             )
             packageName = "KlipperControl"
-            packageVersion = "1.0.0"
+            packageVersion = "1.3.0"
             description = "Klipper 3D Printer Control"
             vendor = "KlipperControl"
 
@@ -83,14 +82,17 @@ compose.desktop {
                 "java.logging",
                 "java.management",
                 "java.naming",
+                "java.net.http",
                 "java.prefs",
                 "java.scripting",
                 "java.sql",
                 "java.xml",
+                "jdk.charsets",
                 "jdk.crypto.ec",
                 "jdk.jsobject",
                 "jdk.localedata",
                 "jdk.unsupported",
+                "jdk.unsupported.desktop",
                 "jdk.xml.dom"
             )
 

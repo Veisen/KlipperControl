@@ -6,8 +6,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 enum class WebRtcMode { CAMERA_STREAMER, WHEP, GO2RTC_WS, JANUS, UV4L }
+
+enum class PrinterConnectionMode(val wire: String) {
+    LAN("lan"),
+    CF("cf"),
+    SNAPMAKER_CLOUD("snapmaker");
+
+    companion object {
+        fun fromWire(raw: String?, fallbackUseRemote: Boolean = false): PrinterConnectionMode {
+            val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when (clean) {
+                "lan" -> LAN
+                "cf", "remote", "cloudflare" -> CF
+                "snapmaker", "snapmaker_cloud", "cloud" -> SNAPMAKER_CLOUD
+                else -> if (fallbackUseRemote) CF else LAN
+            }
+        }
+    }
+}
 
 data class PrinterProfile(
     val id: String,
@@ -16,7 +35,11 @@ data class PrinterProfile(
     val port: String = "7125",
     val remoteUrl: String = "",
     val useRemote: Boolean = false,
+    val connectionMode: PrinterConnectionMode = if (useRemote) PrinterConnectionMode.CF else PrinterConnectionMode.LAN,
     val remoteToken: String = "",
+    val snapmakerSn: String = "",
+    val snapmakerDeviceId: String = "",
+    val snapmakerDeviceName: String = "",
     val fallbackCamUrl: String = "",
     val fallbackCamMode: WebRtcMode = WebRtcMode.CAMERA_STREAMER,
     val powerMode: PowerMode = PowerMode.NONE,
@@ -24,8 +47,23 @@ data class PrinterProfile(
     val shellyRemoteUrl: String = "",
     val mqttPrefix: String = ""
 ) {
+    val isSnapmakerCloud: Boolean
+        get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
+
+    fun withConnectionMode(mode: PrinterConnectionMode): PrinterProfile = copy(
+        useRemote = (mode == PrinterConnectionMode.CF),
+        connectionMode = mode
+    )
+
+    fun availableModes(): List<PrinterConnectionMode> = buildList {
+        if (host.isNotBlank() || connectionMode == PrinterConnectionMode.LAN) add(PrinterConnectionMode.LAN)
+        if (remoteUrl.isNotBlank() || connectionMode == PrinterConnectionMode.CF) add(PrinterConnectionMode.CF)
+        if (snapmakerSn.isNotBlank() || connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD) add(PrinterConnectionMode.SNAPMAKER_CLOUD)
+    }.distinct()
+
     fun effectiveEndpoint(): String {
-        if (useRemote && remoteUrl.isNotBlank()) {
+        if (isSnapmakerCloud) return ""
+        if ((connectionMode == PrinterConnectionMode.CF || useRemote) && remoteUrl.isNotBlank()) {
             val trimmed = remoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -41,7 +79,7 @@ data class PrinterProfile(
     }
 
     fun effectiveShellyUrl(): String {
-        if (useRemote && shellyRemoteUrl.isNotBlank()) {
+        if ((useRemote || isSnapmakerCloud) && shellyRemoteUrl.isNotBlank()) {
             val trimmed = shellyRemoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -149,6 +187,26 @@ fun splitDesktopDashboardCardsIntoColumns(
     return left to right
 }
 
+enum class DesktopThemePreset(
+    val id: String,
+    val labelCs: String,
+    val labelEn: String,
+    val isDark: Boolean,
+    val swatchHex: Long
+) {
+    DARK("dark", "Tmavý (Klipper)", "Dark (Klipper)", true, 0xFF38BDF8L),
+    MIDNIGHT("midnight", "Půlnoční fialový", "Midnight Purple", true, 0xFFA78BFAL),
+    SLATE("slate", "Břidlicový tyrkys", "Slate Teal", true, 0xFF2DD4BFL),
+    AMBER("amber", "Jantarový", "Amber Gold", true, 0xFFF59E0BL),
+    EMERALD("emerald", "Smaragdový", "Emerald", true, 0xFF34D399L),
+    DAYLIGHT("daylight", "Světlý (Daylight)", "Light (Daylight)", false, 0xFF2563EBL);
+
+    companion object {
+        fun fromId(id: String?): DesktopThemePreset =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: DARK
+    }
+}
+
 data class DesktopConfig(
     val profiles: List<PrinterProfile> = emptyList(),
     val activeProfileId: String = "",
@@ -157,7 +215,7 @@ data class DesktopConfig(
     val snapshotIntervalMs: Long = 600L,
     val autoSwitchLanCf: Boolean = true,
     val dashboardCards: List<DashboardCardConfig> = defaultDashboardCards(),
-    val orcaSlicerPath: String = ""
+    val themeId: String = "dark"
 ) {
     val language: AppLanguage
         get() = AppLanguage.entries.firstOrNull { it.code == languageCode } ?: AppLanguage.AUTO
@@ -285,7 +343,9 @@ object DesktopConfigStore {
         configFile().writeText(toJson(cfg))
     }
 
-    fun toJson(cfg: DesktopConfig): String {
+    fun exportBackupJson(cfg: DesktopConfig): String = toJson(cfg, includeExternalStores = true)
+
+    fun toJson(cfg: DesktopConfig, includeExternalStores: Boolean = false): String {
         val arr = JSONArray()
         cfg.profiles.forEach { p ->
             arr.put(JSONObject().apply {
@@ -294,8 +354,12 @@ object DesktopConfigStore {
                 put("host", p.host)
                 put("port", p.port)
                 put("remote_url", p.remoteUrl)
-                put("use_remote", p.useRemote)
+                put("use_remote", p.connectionMode == PrinterConnectionMode.CF || p.useRemote)
+                put("connection_mode", p.connectionMode.wire)
                 put("remote_token", p.remoteToken)
+                put("snapmaker_sn", p.snapmakerSn)
+                put("snapmaker_device_id", p.snapmakerDeviceId)
+                put("snapmaker_device_name", p.snapmakerDeviceName)
                 put("cam_url", p.fallbackCamUrl)
                 put("cam_mode", p.fallbackCamMode.name)
                 put("power_mode", p.powerMode.name)
@@ -346,7 +410,39 @@ object DesktopConfigStore {
             })
             put("energy_records", energyRecordsArr)
             put("dashboard_cards", dashboardCardsToJsonArray(cfg.dashboardCards))
-            if (cfg.orcaSlicerPath.isNotBlank()) put("orca_slicer_path", cfg.orcaSlicerPath)
+            put("theme_id", cfg.themeId)
+            put("app_theme", cfg.themeId)
+            if (includeExternalStores) {
+                val langsArr = JSONArray().apply {
+                    DesktopLanguageStore.listPacks().forEach { pack ->
+                        put(JSONObject().apply {
+                            put("code", pack.code)
+                            put("name", pack.name)
+                            put("author", pack.author)
+                            put("strings", JSONObject().apply {
+                                pack.strings.forEach { (k, v) -> put(k, v) }
+                            })
+                        })
+                    }
+                }
+                if (langsArr.length() > 0) put("custom_languages", langsArr)
+
+                val pluginsArr = JSONArray().apply {
+                    DesktopPluginStore.listPlugins().forEach { plugin ->
+                        put(PluginJsonHelper.toJsonObject(plugin))
+                    }
+                }
+                if (pluginsArr.length() > 0) put("plugins", pluginsArr)
+
+                val downloaded = DesktopEnergyTracker.loadDownloadedKeys()
+                if (downloaded.isNotEmpty()) {
+                    put("downloaded_files", JSONArray().apply { downloaded.forEach { put(it) } })
+                }
+
+                SnapmakerCloudAccount(File(DesktopDataPaths.dataDir(), "snapmaker_cloud.json"))
+                    .exportSessionJson()
+                    ?.let { put("snapmaker_cloud", it) }
+            }
         }
         return root.toString(2)
     }
@@ -360,6 +456,8 @@ object DesktopConfigStore {
         val profiles = buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val legacyUseRemote = o.optBoolean("use_remote", false)
+                val connMode = PrinterConnectionMode.fromWire(o.optString("connection_mode", ""), legacyUseRemote)
                 add(
                     PrinterProfile(
                         id = o.optString("id", "p_$i"),
@@ -367,8 +465,12 @@ object DesktopConfigStore {
                         host = o.optString("host", ""),
                         port = o.optString("port", "7125").ifBlank { "7125" },
                         remoteUrl = o.optString("remote_url", ""),
-                        useRemote = o.optBoolean("use_remote", false),
+                        useRemote = (connMode == PrinterConnectionMode.CF),
+                        connectionMode = connMode,
                         remoteToken = o.optString("remote_token", ""),
+                        snapmakerSn = o.optString("snapmaker_sn", ""),
+                        snapmakerDeviceId = o.optString("snapmaker_device_id", ""),
+                        snapmakerDeviceName = o.optString("snapmaker_device_name", ""),
                         fallbackCamUrl = o.optString("cam_url", ""),
                         fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
@@ -442,6 +544,39 @@ object DesktopConfigStore {
                 }
                 DesktopEnergyTracker.replaceRecords(records)
             }
+
+            root.optJSONArray("custom_languages")?.let { lArr ->
+                for (i in 0 until lArr.length()) {
+                    val lObj = lArr.optJSONObject(i) ?: continue
+                    val hint = lObj.optString("code", lObj.optJSONObject("_meta")?.optString("code", "") ?: "custom_$i")
+                    DesktopLanguageStore.savePack(lObj.toString(), fileNameHint = hint)
+                }
+            }
+
+            root.optJSONArray("plugins")?.let { pArr ->
+                for (i in 0 until pArr.length()) {
+                    val pObj = pArr.optJSONObject(i) ?: continue
+                    val hint = pObj.optString("id", "plugin_$i")
+                    DesktopPluginStore.savePlugin(pObj.toString(), fileNameHint = hint)
+                }
+            }
+
+            root.optJSONArray("downloaded_files")?.let { dArr ->
+                val keys = buildSet {
+                    for (i in 0 until dArr.length()) {
+                        val k = dArr.optString(i, "").trim()
+                        if (k.isNotBlank()) add(k)
+                    }
+                }
+                if (keys.isNotEmpty()) {
+                    DesktopEnergyTracker.saveDownloadedKeys(DesktopEnergyTracker.loadDownloadedKeys() + keys)
+                }
+            }
+
+            root.optJSONObject("snapmaker_cloud")?.let { smObj ->
+                SnapmakerCloudAccount(File(DesktopDataPaths.dataDir(), "snapmaker_cloud.json"))
+                    .importSessionJson(smObj)
+            }
         }
 
         val dashboardCards = if (root.has("dashboard_cards")) {
@@ -449,7 +584,11 @@ object DesktopConfigStore {
         } else {
             defaultDashboardCards()
         }
-        val orcaPath = root.optString("orca_slicer_path", "").trim()
+        val rawTheme = root.optString(
+            "theme_id",
+            root.optString("app_theme", root.optJSONObject("theme")?.optString("presetId", "dark").orEmpty())
+        ).let { if (it.equals("default", true)) "dark" else it }
+        val themeId = DesktopThemePreset.fromId(rawTheme).id
 
         DesktopConfig(
             profiles = profiles,
@@ -459,7 +598,7 @@ object DesktopConfigStore {
             snapshotIntervalMs = snapMs,
             autoSwitchLanCf = autoLanCf,
             dashboardCards = dashboardCards,
-            orcaSlicerPath = orcaPath
+            themeId = themeId
         )
     }
 }

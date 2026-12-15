@@ -15,12 +15,25 @@ android {
 
     defaultConfig {
         applicationId = "cz.klipper.klippercontrol"
-        minSdk = 26
+        minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 10300
+        versionName = "1.3.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    androidResources {
+        noCompress += listOf("zip")
     }
 
     buildTypes {

@@ -93,7 +93,7 @@ internal fun resolveRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProfile?):
         !lower.contains("webrtc") &&
         !lower.contains("action=stream") &&
         !lower.contains("action=snapshot") &&
-        (rawUrl.startsWith("/") || lower.contains("/screen") || lower.contains("/gui") || cam?.service?.contains("web", true) == true || cam?.service?.contains("iframe", true) == true)
+        (rawUrl.startsWith("/") || lower.contains("/screen") || lower.contains("/gui") || lower.contains("/multiace") || cam?.service?.contains("web", true) == true || cam?.service?.contains("iframe", true) == true)
 
     if (profile?.useRemote == true && profile.remoteUrl.isNotBlank()) {
         val trimmedRemote = profile.remoteUrl.trim().trimEnd('/')
@@ -117,6 +117,14 @@ internal fun resolveRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProfile?):
 
     if (isAlreadyWebPage && rawUrl.startsWith("http", true)) return rawUrl
     val fwScreenUrl = resolveExtendedFwUrl(profile, "screen")
+    if (rawUrl.startsWith("/") && fwScreenUrl.isNotBlank()) {
+        val origin = runCatching {
+            val u = URI(fwScreenUrl)
+            val authority = u.rawAuthority?.takeIf { it.isNotBlank() } ?: u.host.orEmpty()
+            if (u.scheme != null && authority.isNotBlank()) "${u.scheme}://$authority" else ""
+        }.getOrDefault("")
+        if (origin.isNotBlank()) return "$origin$rawUrl"
+    }
     if (fwScreenUrl.isNotBlank()) return fwScreenUrl
     return rawUrl
 }
@@ -276,8 +284,11 @@ fun DesktopCameraPanel(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val effectiveCams = remember(webcams, activeProfile?.fallbackCamUrl, activeProfile?.fallbackCamMode) {
-        if (webcams.isNotEmpty()) {
+    val isSnapmakerCloud = activeProfile?.isSnapmakerCloud == true
+    val effectiveCams = remember(isSnapmakerCloud, webcams, activeProfile?.fallbackCamUrl, activeProfile?.fallbackCamMode) {
+        if (isSnapmakerCloud) {
+            emptyList()
+        } else if (webcams.isNotEmpty()) {
             webcams
         } else if (!activeProfile?.fallbackCamUrl.isNullOrBlank()) {
             val url = activeProfile.fallbackCamUrl.trim()
@@ -439,6 +450,7 @@ fun DesktopCameraPanel(
     }
 
     LaunchedEffect(
+        isSnapmakerCloud,
         cameraState.isRunning,
         currentCam,
         activeMode,
@@ -449,6 +461,10 @@ fun DesktopCameraPanel(
         effectiveSnapIntervalMs
     ) {
         frame = null
+        if (isSnapmakerCloud) {
+            statusMsg = s.snapmakerNoCamHint
+            return@LaunchedEffect
+        }
         if (!cameraState.isRunning || currentCam == null) {
             statusMsg = null
             return@LaunchedEffect
@@ -740,7 +756,14 @@ fun DesktopCameraPanel(
                     }
                 } else {
                     val bmp = frame
-                    if (bmp != null) {
+                    if (isSnapmakerCloud) {
+                        Text(
+                            text = s.snapmakerNoCamHint,
+                            color = Color.LightGray,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    } else if (bmp != null) {
                         Image(
                             bitmap = bmp,
                             contentDescription = currentCam?.name,
@@ -759,6 +782,7 @@ fun DesktopCameraPanel(
                 }
             }
 
+            if (!isSnapmakerCloud) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -826,7 +850,8 @@ fun DesktopCameraPanel(
                 ) {
                     if (effectiveCams.size > 1) {
                         effectiveCams.forEachIndexed { idx, cam ->
-                            val chipLabel = if (cam.isRemoteScreen) "${cam.name} (GUI)" else cam.name
+                            val isMultiAceWeb = cam.streamUrl.contains("/multiace", true) || cam.name.contains("multiace", true)
+                            val chipLabel = if (cam.isRemoteScreen && !isMultiAceWeb) "${cam.name} (GUI)" else cam.name
                             FilterChip(
                                 selected = idx == safeIndex,
                                 onClick = {
@@ -859,6 +884,7 @@ fun DesktopCameraPanel(
                         )
                     }
                 }
+            }
             }
         }
     }

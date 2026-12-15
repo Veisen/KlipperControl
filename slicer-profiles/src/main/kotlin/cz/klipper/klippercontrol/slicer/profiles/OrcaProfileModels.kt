@@ -68,7 +68,12 @@ data class OrcaMachineProfileSummary(
     val retractSpeed: Float?,
     val startGcode: String,
     val endGcode: String,
-    val changeFilamentGcode: String
+    val changeFilamentGcode: String,
+    val gcodeFlavor: String = "klipper",
+    val extruderCount: Int = 1,
+    val layerChangeGcode: String = "",
+    val zHop: Float? = null,
+    val originCenter: Boolean = false
 )
 
 data class OrcaProcessProfileSummary(
@@ -202,6 +207,7 @@ data class ResolvedOrcaProfile(
         val maxY = areaPoints.maxOfOrNull { it.second } ?: 250f
         val width = max(50f, maxX - minX)
         val depth = max(50f, maxY - minY)
+        val nozzleCount = max(getStringList("nozzle_diameter").size, getInt("extruder_count") ?: 1).coerceAtLeast(1)
 
         return OrcaMachineProfileSummary(
             name = name,
@@ -216,7 +222,12 @@ data class ResolvedOrcaProfile(
             retractSpeed = getFloat("retraction_speed"),
             startGcode = firstString("machine_start_gcode").orEmpty(),
             endGcode = firstString("machine_end_gcode").orEmpty(),
-            changeFilamentGcode = firstString("change_filament_gcode").orEmpty()
+            changeFilamentGcode = firstString("change_filament_gcode").orEmpty(),
+            gcodeFlavor = firstString("gcode_flavor") ?: "klipper",
+            extruderCount = nozzleCount,
+            layerChangeGcode = firstString("layer_change_gcode", "before_layer_change_gcode").orEmpty(),
+            zHop = getFloat("z_hop"),
+            originCenter = minX < -10f && minY < -10f
         )
     }
 

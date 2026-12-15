@@ -362,8 +362,11 @@ class PowerController {
         when (profile.powerMode) {
             PowerMode.SHELLY_HTTP -> {
                 collectJob = scope.launch { shelly.state.collect { _state.value = it } }
-                val token = if (profile.useRemote) profile.remoteToken else ""
-                shelly.start(profile.effectiveShellyUrl(), token)
+                val shellyUrl = profile.effectiveShellyUrl()
+                val token = if (shellyUrl.startsWith("https://", ignoreCase = true) &&
+                    (profile.useRemote || profile.isSnapmakerCloud)
+                ) profile.remoteToken else ""
+                shelly.start(shellyUrl, token)
             }
             PowerMode.MQTT -> {
                 collectJob = scope.launch { mqtt.state.collect { _state.value = it } }

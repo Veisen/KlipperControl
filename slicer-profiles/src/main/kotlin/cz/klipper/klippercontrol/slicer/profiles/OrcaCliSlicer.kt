@@ -32,6 +32,9 @@ data class OrcaCliSliceRequest(
     val resolvedMachine: ResolvedOrcaProfile? = null,
     val resolvedProcess: ResolvedOrcaProfile? = null,
     val resolvedFilaments: Map<Int, ResolvedOrcaProfile> = emptyMap(),
+    val gcodeFlavor: String = "klipper",
+    val extruderCountOverride: Int? = null,
+    val layerChangeGcode: String = "",
     val timeoutSec: Long = 300L
 )
 
@@ -62,10 +65,11 @@ data class ExportedCliConfigs(
 
 object OrcaCliSlicer {
 
-    fun detectOrcaSlicerBinary(customPath: String? = null): File? {
+    fun detectOrcaSlicerBinary(customPath: String? = null, extraDataDir: File? = null): File? {
         val candidates = ArrayList<String>()
         customPath?.trim()?.takeIf { it.isNotEmpty() }?.let { candidates.add(it) }
         System.getenv("KLIPPER_ORCA_SLICER_BIN")?.trim()?.takeIf { it.isNotEmpty() }?.let { candidates.add(it) }
+        OrcaCliInstaller.findInstalledBinary(extraDataDir)?.let { candidates.add(it.absolutePath) }
 
         val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
         when {
@@ -89,9 +93,9 @@ object OrcaCliSlicer {
                 candidates.add("/opt/homebrew/bin/orca-slicer")
             }
             else -> {
-                candidates.add("/usr/bin/orca-slicer")
-                candidates.add("/usr/local/bin/orca-slicer")
                 candidates.add("/opt/orca-slicer/orca-slicer")
+                candidates.add("/usr/local/bin/orca-slicer")
+                candidates.add("/usr/bin/orca-slicer")
                 candidates.add("/app/bin/orca-slicer")
                 candidates.add("/usr/bin/OrcaSlicer")
             }
@@ -122,8 +126,8 @@ object OrcaCliSlicer {
         return null
     }
 
-    fun inspectStatus(customPath: String? = null): OrcaCliStatus {
-        val bin = detectOrcaSlicerBinary(customPath) ?: return OrcaCliStatus(available = false)
+    fun inspectStatus(customPath: String? = null, extraDataDir: File? = null): OrcaCliStatus {
+        val bin = detectOrcaSlicerBinary(customPath, extraDataDir) ?: return OrcaCliStatus(available = false)
         val ver = readBinaryVersion(bin)
         return OrcaCliStatus(
             available = true,
@@ -134,16 +138,45 @@ object OrcaCliSlicer {
 
     fun readBinaryVersion(binary: File): String? {
         return runCatching {
-            val proc = ProcessBuilder(binary.absolutePath, "--help")
+            val pb = buildHeadlessAwareProcess(listOf(binary.absolutePath, "--help"))
                 .redirectErrorStream(true)
-                .start()
+            val proc = pb.start()
             val output = proc.inputStream.bufferedReader().readText()
-            val finished = proc.waitFor(5, TimeUnit.SECONDS)
+            val finished = proc.waitFor(10, TimeUnit.SECONDS)
             if (!finished) proc.destroyForcibly()
             output.lineSequence()
                 .map { it.trim().trimEnd(':') }
                 .firstOrNull { it.contains("OrcaSlicer", ignoreCase = true) }
+                ?: if (proc.exitValue() == 0) binary.name else null
         }.getOrNull()
+    }
+
+    private fun buildHeadlessAwareProcess(cmd: List<String>): ProcessBuilder {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        if (!os.contains("win") && !os.contains("mac")) {
+            val hasDisplay = !System.getenv("DISPLAY").isNullOrBlank() || !System.getenv("WAYLAND_DISPLAY").isNullOrBlank()
+            if (!hasDisplay) {
+                val xvfb = findInPath("xvfb-run")
+                if (xvfb != null && !cmd.firstOrNull().orEmpty().endsWith("orca-slicer")) {
+                    return ProcessBuilder(listOf(xvfb.absolutePath, "-a") + cmd)
+                }
+                return ProcessBuilder(cmd).apply {
+                    environment().putIfAbsent("QT_QPA_PLATFORM", "offscreen")
+                }
+            }
+        }
+        return ProcessBuilder(cmd)
+    }
+
+    private fun findInPath(exeName: String): File? {
+        val pathEnv = System.getenv("PATH").orEmpty()
+        for (dir in pathEnv.split(File.pathSeparator)) {
+            val trimmed = dir.trim()
+            if (trimmed.isEmpty()) continue
+            val f = File(trimmed, exeName)
+            if (f.exists() && f.isFile && f.canExecute()) return f
+        }
+        return null
     }
 
     fun exportCliConfigs(
@@ -154,13 +187,22 @@ object OrcaCliSlicer {
         multiExtruderActive: Boolean,
         resolvedMachine: ResolvedOrcaProfile? = null,
         resolvedProcess: ResolvedOrcaProfile? = null,
-        resolvedFilaments: Map<Int, ResolvedOrcaProfile> = emptyMap()
+        resolvedFilaments: Map<Int, ResolvedOrcaProfile> = emptyMap(),
+        gcodeFlavor: String = "klipper",
+        extruderCountOverride: Int? = null,
+        layerChangeGcode: String = ""
     ): ExportedCliConfigs {
         configDir.mkdirs()
         val effectiveSlots = if (slots.isEmpty()) OrcaPrinterSync.resolveSlots(snapshot) else slots
         val primary = effectiveSlots.getOrNull(settings.primarySlotIndex) ?: effectiveSlots.first()
-        val extruderCount = if (multiExtruderActive) effectiveSlots.size.coerceAtLeast(1) else 1
-        val activeSlots = if (extruderCount == 1) listOf(primary) else effectiveSlots.take(extruderCount)
+        val extruderCount = (extruderCountOverride ?: if (multiExtruderActive) effectiveSlots.size else 1).coerceAtLeast(1)
+        val activeSlots = if (extruderCount == 1) listOf(primary) else {
+            val list = ArrayList<OrcaFilamentSlot>(extruderCount)
+            for (i in 0 until extruderCount) {
+                list.add(effectiveSlots.getOrNull(i) ?: primary.copy(slotIndex = i))
+            }
+            list
+        }
 
         val bedMinX = snapshot.bedMinX
         val bedMinY = snapshot.bedMinY
@@ -200,7 +242,7 @@ object OrcaCliSlicer {
         machineJson.put("name", machineName)
         machineJson.put("printer_settings_id", machineName)
         machineJson.put("instantiation", "true")
-        machineJson.put("gcode_flavor", "klipper")
+        machineJson.put("gcode_flavor", gcodeFlavor.ifBlank { "klipper" })
         machineJson.put(
             "printable_area",
             JSONArray(
@@ -219,6 +261,9 @@ object OrcaCliSlicer {
         machineJson.put("z_hop", JSONArray(List(extruderCount) { fmtFloat(settings.zHop.coerceIn(0f, 3f)) }))
         machineJson.put("machine_start_gcode", settings.startGcodeTemplate.ifBlank { defaultStart })
         machineJson.put("machine_end_gcode", settings.endGcodeTemplate.ifBlank { defaultEnd })
+        if (layerChangeGcode.isNotBlank()) {
+            machineJson.put("layer_change_gcode", layerChangeGcode)
+        }
         if (extruderCount > 1) {
             machineJson.put("change_filament_gcode", changeGcode)
             machineJson.put("single_extruder_multi_material", if (snapshot.feedMode == OrcaFeedMode.MULTI_ACE) "1" else "0")
@@ -364,7 +409,10 @@ object OrcaCliSlicer {
             multiExtruderActive = request.multiExtruderActive,
             resolvedMachine = request.resolvedMachine,
             resolvedProcess = request.resolvedProcess,
-            resolvedFilaments = request.resolvedFilaments
+            resolvedFilaments = request.resolvedFilaments,
+            gcodeFlavor = request.gcodeFlavor,
+            extruderCountOverride = request.extruderCountOverride,
+            layerChangeGcode = request.layerChangeGcode
         )
 
         val needsArrangedPlate = request.mirrorX ||
@@ -433,7 +481,7 @@ object OrcaCliSlicer {
 
         val logBuf = StringBuilder()
         val proc = try {
-            ProcessBuilder(cmd)
+            buildHeadlessAwareProcess(cmd)
                 .redirectErrorStream(true)
                 .start()
         } catch (e: Exception) {

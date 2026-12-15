@@ -132,114 +132,9 @@
     }
   }
 
-  function defaultSlicerSettings() {
-    return {
-      layerHeight: 0.2,
-      firstLayerHeight: 0.25,
-      lineWidth: 0.42,
-      outerWallLineWidth: 0.42,
-      wallGenerator: 'classic',
-      seamPosition: 'aligned',
-      ironingType: 'no ironing',
-      elephantFootComp: 0.15,
-      perimeters: 2,
-      topSolidLayers: 4,
-      bottomSolidLayers: 4,
-      wallSequence: 'inner wall/outer wall',
-      fillDensity: 0.15,
-      fillPattern: 'gyroid',
-      printSpeed: 180,
-      outerWallSpeedRatio: 0.78,
-      travelSpeed: 350,
-      firstLayerSpeed: 50,
-      retractLength: 0.8,
-      retractSpeed: 45,
-      zHop: 0.4,
-      supportEnabled: false,
-      supportType: 'normal',
-      supportAngle: 45,
-      supportOnBuildPlateOnly: false,
-      supportInterfaceTopLayers: 2,
-      brimWidth: 0,
-      brimType: 'auto',
-      skirtLoops: 1,
-      wipeTowerEnabled: true,
-      wipeTowerWidth: 50,
-      flushMultiplier: 1.0,
-      labelObjects: true,
-      primarySlotIndex: 0,
-      useAceChangeToolMacro: false,
-      startGcodeTemplate: '',
-      endGcodeTemplate: '',
-      changeFilamentGcode: '',
-      processProfileName: '',
-      machineProfileName: ''
-    };
-  }
-
-  function defaultSlicerState() {
-    return {
-      initialized: false,
-      loading: false,
-      loadError: '',
-      status: null,
-      snapshot: {
-        printerName: 'Klipper',
-        bedMinX: 0, bedMinY: 0, bedMaxX: 270, bedMaxY: 270,
-        bedWidth: 270, bedDepth: 270, maxPrintHeight: 270,
-        nozzleDiameter: 0.4, feedMode: 'SINGLE_EXTRUDER', hasChangeToolMacro: false
-      },
-      slots: [],
-      multiExtruderActive: false,
-      useAceChangeToolMacro: false,
-      primarySlotIndex: 0,
-      presets: [],
-      selectedPresetId: '',
-      activeCategory: 'quality',
-      viewportMode: 'model', // 'model' | 'gcode'
-      gcodeViewMode: '3D',
-      gcodeData: null,
-      gcodeLoading: false,
-      gcodeError: '',
-      gcodeLayerIdx: 0,
-      gcodeShowTravel: false,
-      gcodeShowGhost: true,
-      gcodeColorByZ: false,
-      gcodeZoom: 1,
-      gcodePanX: 0,
-      gcodePanY: 0,
-      gcodeYaw: -0.65,
-      gcodePitch: 0.68,
-      gcodeZoom3d: 1.0,
-      settings: defaultSlicerSettings(),
-      machineProfile: null,
-      processProfile: null,
-      filamentProfiles: {},
-      file: null,
-      fileName: 'calibration_cube_20mm.stl',
-      useCalibrationCube: true,
-      model3d: null,
-      scale: 1.0,
-      rotationZDeg: 0,
-      mirrorX: false,
-      offsetX: 0,
-      offsetY: 0,
-      copies: 1,
-      centerOnBed: true,
-      outputName: 'calibration_cube_20mm.gcode',
-      yaw: -0.65,
-      pitch: 0.65,
-      zoom: 1.0,
-      wireframe: false,
-      slicing: false,
-      sliceResult: null,
-      sliceError: ''
-    };
-  }
-
   const appState = {
     tab: 'printer',
-    config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, mqtt: {}, dashboardCards: defaultDashboardCards() },
+    config: { profiles: [], activeProfileId: '', language: 'auto', snapshotIntervalMs: 600, autoSwitchLanCf: true, multiacePreflight: false, multiaceSelect: 'auto', multiaceTolerance: 'exact', mqtt: {}, dashboardCards: defaultDashboardCards() },
     customLanguages: [],
     theme: { presetId: 'default', layoutDensity: 'comfortable', navStyle: 'rail', fontFamily: 'default', vars: {}, customCss: '' },
     plugins: [],
@@ -344,6 +239,26 @@
     fwPage: 'firmware-config',
     // Settings profile draft
     editingProfileId: null,
+    // Snapmaker Cloud account state
+    snapmakerCloud: {
+      signedIn: false,
+      region: 'global',
+      email: '',
+      hasRefreshToken: false,
+      expiresAtSec: 0,
+      regions: {
+        global: { apiBase: 'https://api.snapmaker.com/iot', webLoginUrl: 'https://id.snapmaker.com?from=orca' },
+        cn: { apiBase: 'https://api.snapmaker.cn/iot', webLoginUrl: 'https://id.snapmaker.cn?from=orca' }
+      },
+      authTab: 'password',
+      emailDraft: '',
+      codeSent: false,
+      busy: false,
+      devices: [],
+      devicesLoaded: false,
+      error: '',
+      _regionTouched: false
+    },
     // Active WebRTC / HLS / WS camera connection
     rtcPc: null,
     rtcWs: null,
@@ -357,11 +272,109 @@
     camModalOpen: false,
     gcodeModalRefresh: null,
     draggingSflInput: false,
-    slicer: defaultSlicerState()
+    aceDryerOpen: {},
+    slicer: {
+      state: null,
+      mode: (typeof localStorage !== 'undefined' && localStorage.getItem('kc_slicer_mode') === 'full') ? 'full' : 'quick',
+      userPickedMode: false,
+      autoPromotedExpert: false,
+      widePanel: (typeof localStorage !== 'undefined' && localStorage.getItem('kc_slicer_wide') === '1'),
+      showPrinterBar: (typeof localStorage === 'undefined' || localStorage.getItem('kc_slicer_pbar') !== '0'),
+      fullTab: 'process',
+      fullPageIdx: { print: 0, filament: 0, printer: 0, object: 0 },
+      extruderIdx: 0,
+      search: '',
+      selectedObj: null,
+      objectLayerMode: false,
+      selectedRange: null,
+      gizmoTab: 'move',
+      gizmoCoords: 'world',
+      uniformScale: true,
+      gizmoInfo: null,
+      gizmoInfoKey: '',
+      layersState: null,
+      layersObjKey: '',
+      expandedObjs: {},
+      appConfigs: {},
+      imexState: null,
+      schema: null,
+      schemaLang: '',
+      layout: null,
+      layoutLang: '',
+      quickConfig: null,
+      fullConfig: null,
+      fullConfigKey: '',
+      presetLists: {},
+      vpFetching: false,
+      vpPending: false,
+      vpPendingInteractive: false,
+      vpLastVer: 0,
+      vpBlobUrl: '',
+      vpDrag: null,
+      vpWheelTimer: null,
+      vpWheelFactor: 1,
+      vpWheelPt: null,
+      vpWheelBusy: false,
+      vpSettleTimer: null,
+      layerBusy: false,
+      layerPending: null,
+      askShownId: null,
+      busy: false,
+      renderSig: '',
+      frameTimer: null,
+      gizmoFolded: false,
+      gizmoData: {},
+      gizmoDataKey: '',
+      sectionState: null,
+      sectionOpen: false,
+      openMenu: '',
+      imexGhost: null,
+      overlay: null,
+      singleSidedScale: false,
+      cutKeep: { keep_upper: true, keep_lower: true, place_upper: true, place_lower: false, flip_upper: false, flip_lower: false, keep_as_parts: false },
+      simplifyTimer: null,
+      paintLastTs: 0,
+      textDebounce: null
+    }
   };
+
+  const SLICER_PAINT_GIZMOS = new Set(['Support painting', 'Seam painting', 'Color painting', 'Fuzzy skin painting', 'Texture displacement']);
 
   function S() {
     return window.resolveWebStrings(appState.config.language);
+  }
+
+  function effectiveWebLang() {
+    const raw = String(appState.config.language || 'auto').trim().toLowerCase();
+    if (!raw || raw === 'auto') {
+      return String(navigator.language || 'en').slice(0, 2).toLowerCase() || 'en';
+    }
+    return raw;
+  }
+
+  function invalidateSlicerTranslationCaches() {
+    const sl = appState.slicer;
+    if (!sl) return;
+    sl.schema = null;
+    sl.schemaLang = '';
+    sl.layout = null;
+    sl.layoutLang = '';
+    sl.fullConfigKey = '';
+    sl.quickConfig = null;
+    sl.fullConfig = null;
+    sl.presetLists = {};
+    sl.imexState = null;
+    sl.layersObjKey = '';
+    sl.renderSig = '';
+  }
+
+  function hasRealAceSlot(as) {
+    if (!as) return false;
+    if (as.material || as.subType || as.brand || as.sku) return true;
+    const css = String(as.colorCss || '').trim().toUpperCase();
+    if (css && css !== '#000000') return true;
+    if (as.colorHex != null && (Number(as.colorHex) & 0xFFFFFF) !== 0) return true;
+    return String(as.status || '').toLowerCase() === 'loaded';
   }
 
   function esc(str) {
@@ -550,7 +563,26 @@
       appState.plugins = data.plugins;
       syncWebPlugins();
     }
-    appState.activeProfile = data.activeProfile || null;
+    if (Object.prototype.hasOwnProperty.call(data, 'activeProfile')) {
+      appState.activeProfile = data.activeProfile || null;
+    }
+    if (data.snapmakerCloud) {
+      const sc = appState.snapmakerCloud;
+      const prevSignedIn = sc.signedIn;
+      sc.signedIn = !!data.snapmakerCloud.signedIn;
+      if (sc.signedIn || !sc._regionTouched) {
+        sc.region = data.snapmakerCloud.region || 'global';
+      }
+      sc.email = data.snapmakerCloud.email || '';
+      sc.hasRefreshToken = !!data.snapmakerCloud.hasRefreshToken;
+      sc.expiresAtSec = Number(data.snapmakerCloud.expiresAtSec || 0);
+      if (data.snapmakerCloud.regions) sc.regions = data.snapmakerCloud.regions;
+      if (!sc.signedIn && prevSignedIn) {
+        sc.devices = [];
+        sc.devicesLoaded = false;
+      }
+      if (sc.signedIn) sc.error = '';
+    }
     if (data.printer) appState.printer = data.printer;
     if (data.power) appState.power = data.power;
     if (typeof data.autoPowerOff === 'boolean') appState.autoPowerOff = data.autoPowerOff;
@@ -690,6 +722,11 @@
       clearInterval(appState.sysModalTimer);
       appState.sysModalTimer = null;
     }
+    if (appState.preflightCancelCb) {
+      const cb = appState.preflightCancelCb;
+      appState.preflightCancelCb = null;
+      cb();
+    }
     document.getElementById('modalBackdrop').classList.add('hidden');
     document.getElementById('modalBox').innerHTML = '';
     applyWebTheme(appState.theme);
@@ -724,13 +761,65 @@
       ).join('');
     }
 
-    const modeBtn = document.getElementById('btnModeToggle');
-    if (prof && prof.remote_url) {
-      modeBtn.classList.remove('hidden');
-      modeBtn.textContent = prof.use_remote ? 'CF' : 'LAN';
-      modeBtn.className = `chip ${prof.use_remote ? 'active' : ''}`;
-    } else {
-      modeBtn.classList.add('hidden');
+    const profileConnectionMode = (p) => {
+      if (!p) return 'lan';
+      const m = String(p.connection_mode || '').trim().toLowerCase();
+      if (m === 'lan' || m === 'cf' || m === 'snapmaker') return m;
+      return p.use_remote ? 'cf' : 'lan';
+    };
+    const profileAvailableModes = (p) => {
+      if (!p) return [];
+      const cur = profileConnectionMode(p);
+      const out = [];
+      if (p.host || cur === 'lan') out.push('lan');
+      if (p.remote_url || cur === 'cf') out.push('cf');
+      if (p.snapmaker_sn || cur === 'snapmaker') out.push('snapmaker');
+      return out;
+    };
+    const connectionModeBadgeLabel = (m) => {
+      if (m === 'cf') return 'CF';
+      if (m === 'snapmaker') return 'SM Cloud';
+      return 'LAN';
+    };
+
+    const modeSwitcher = document.getElementById('modeSwitcher');
+    const curMode = profileConnectionMode(prof);
+    const availModes = profileAvailableModes(prof);
+    if (modeSwitcher) {
+      if (prof && (availModes.length > 1 || curMode === 'snapmaker')) {
+        modeSwitcher.classList.remove('hidden');
+        modeSwitcher.innerHTML = availModes.map(m => {
+          const isAct = m === curMode;
+          return `<button type="button" class="mode-seg ${isAct ? 'active' : ''}" data-conn-mode="${esc(m)}" ${isAct ? 'aria-pressed="true"' : 'aria-pressed="false"'}>${esc(connectionModeBadgeLabel(m))}</button>`;
+        }).join('');
+        modeSwitcher.querySelectorAll('[data-conn-mode]').forEach(btn => {
+          btn.onclick = async () => {
+            const targetMode = btn.dataset.connMode;
+            if (!targetMode || targetMode === curMode) return;
+            modeSwitcher.querySelectorAll('button').forEach(b => { b.disabled = true; });
+            try {
+              const data = await apiJson('/api/profiles/toggle-remote', {
+                method: 'POST',
+                body: JSON.stringify({ id: prof.id, mode: targetMode })
+              });
+              applyBootstrap(data);
+              appState.camMode = null;
+              appState.camAutoFallback = null;
+              appState.camIndex = null;
+              stopCameraMedia(true);
+              if (appState.camModalOpen) closeModal();
+              renderChrome();
+              renderActiveTab(false);
+            } catch (err) {
+              toast(S().connectionModeLabel || 'Connection mode', err.message, 'error');
+              renderChrome();
+            }
+          };
+        });
+      } else {
+        modeSwitcher.classList.add('hidden');
+        modeSwitcher.innerHTML = '';
+      }
     }
 
     document.getElementById('btnFleet').textContent = `${s.fleet} (${profiles.length})`;
@@ -739,12 +828,12 @@
     const items = [
       { id: 'printer', label: s.tabPrinter, icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>' },
       { id: 'files', label: s.tabFiles, icon: '<path d="M4 6h16M4 12h16M4 18h10"/>' },
-      { id: 'slicer', label: s.tabSlicer || 'Slicer', icon: '<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>' },
       { id: 'control', label: s.tabControl, icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m9.9 9.9l2.1 2.1m0-14.1l-2.1 2.1M7 17l-2.1 2.1"/>' },
       { id: 'console', label: s.tabConsole, icon: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
       { id: 'heads', label: s.tabHeads, icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>' },
       ...(p.hasExtendedFw ? [{ id: 'fw', label: s.tabFw, icon: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>' }] : []),
       { id: 'history', label: s.tabHistory, icon: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>' },
+      { id: 'slicer', label: s.tabSlicer || 'Slicer', icon: '<polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="22" x2="12" y2="12"/>' },
       ...pluginRegistry.tabs.map(pt => ({ id: `plugin:${pt.id}`, label: pt.label, icon: pt.icon })),
       { id: 'settings', label: s.tabSettings, icon: '<path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>' }
     ];
@@ -772,16 +861,48 @@
           appState.tab = nextTab;
           renderChrome();
           renderActiveTab();
+          if (nextTab === 'heads' || nextTab === 'slicer') {
+            apiJson('/api/printer/refresh-ace', { method: 'POST', body: '{}' })
+              .then(r => {
+                if (r?.printer) {
+                  appState.printer = r.printer;
+                  if (appState.tab === 'heads') renderHeadsTab();
+                  else if (appState.tab === 'slicer') renderSlicerTab(false);
+                }
+              })
+              .catch(() => {});
+          }
         }
       };
     });
   }
 
   // ---- Camera helpers ----
-  function getEffectiveCams() {
-    const cams = appState.printer.webcams || [];
-    if (cams.length > 0) return cams;
+  function isSnapmakerCloudActive() {
     const prof = appState.activeProfile;
+    if (!prof) return false;
+    return String(prof.connection_mode || '').trim().toLowerCase() === 'snapmaker';
+  }
+
+  function getEffectiveCams() {
+    const prof = appState.activeProfile;
+    const smMode = isSnapmakerCloudActive();
+    const rawCams = appState.printer.webcams || [];
+    if (smMode) {
+      const hasCamBase = !!(prof && (
+        String(prof.host || '').trim() ||
+        String(prof.remote_url || '').trim() ||
+        /^https?:\/\//i.test(String(prof.cam_url || '').trim())
+      ));
+      const usableCams = rawCams.filter(c => {
+        if (c.isRemoteScreen) return false;
+        const u = String(c.streamUrl || '').trim();
+        return /^https?:\/\//i.test(u) || /^rtsps?:\/\//i.test(u) || (hasCamBase && u.startsWith('/'));
+      });
+      if (usableCams.length > 0) return usableCams;
+    } else if (rawCams.length > 0) {
+      return rawCams;
+    }
     if (prof && prof.cam_url) {
       const mode = prof.cam_mode || 'CAMERA_STREAMER';
       const svc = (mode === 'WHEP' || mode === 'GO2RTC_WS') ? 'webrtc-go2rtc'
@@ -1315,19 +1436,39 @@
     });
   }
 
+  function resolveWebRemoteScreenPath(cam) {
+    const raw = String(cam?.streamUrl || '').trim();
+    if (!raw) return '/screen/';
+    if (raw.startsWith('/')) return raw;
+    try {
+      const u = new URL(raw);
+      return `${u.pathname || '/'}${u.search || ''}`;
+    } catch {
+      if (raw.toLowerCase().includes('/multiace')) return '/multiace/?panel=1';
+      return '/screen/';
+    }
+  }
+
   function mountCameraViewport(containerEl, statusEl) {
     const { cam, idx, mode } = resolveCamSelection();
-    const profId = appState.activeProfile?.id || '';
+    const prof = appState.activeProfile;
+    const profId = prof?.id || '';
+    const connMode = prof?.connection_mode || (prof?.use_remote ? 'cf' : 'lan');
     const tfCss = camTransformStyle(cam);
-    const key = `${profId}|${idx}|${mode}|${appState.camRunning}|${appState.activeProfile?.use_remote}|${tfCss}`;
+    const key = `${profId}|${idx}|${mode}|${appState.camRunning}|${connMode}|${tfCss}`;
     if (appState.activeCamKey === key && containerEl.childElementCount > 0) return;
 
     stopCameraMedia();
     appState.activeCamKey = key;
 
     if (!cam) {
-      containerEl.innerHTML = `<span class="subtext">${esc(S().offline)}</span>`;
-      if (statusEl) statusEl.textContent = S().offline;
+      if (connMode === 'snapmaker') {
+        containerEl.innerHTML = `<div class="subtext" style="padding:16px;text-align:center">${esc(S().snapmakerNoCamHint || 'Live camera requires LAN or Cloudflare connection (Snapmaker Cloud does not relay video).')}</div>`;
+        if (statusEl) statusEl.textContent = 'Snapmaker Cloud';
+      } else {
+        containerEl.innerHTML = `<span class="subtext">${esc(S().offline)}</span>`;
+        if (statusEl) statusEl.textContent = S().offline;
+      }
       return;
     }
     if (!appState.camRunning) {
@@ -1337,9 +1478,10 @@
     }
 
     if (mode === 'REMOTE_SCREEN') {
-      const src = `/proxy/screen/${encodeURIComponent(profId)}/screen/`;
+      const pathAndQuery = resolveWebRemoteScreenPath(cam);
+      const src = `/proxy/screen/${encodeURIComponent(profId)}${pathAndQuery.startsWith('/') ? pathAndQuery : '/' + pathAndQuery}`;
       containerEl.innerHTML = `<iframe src="${src}" allowfullscreen></iframe>`;
-      if (statusEl) statusEl.textContent = S().remoteScreen;
+      if (statusEl) statusEl.textContent = (cam.name && cam.name.toLowerCase().includes('multiace')) ? cam.name : S().remoteScreen;
     } else if (mode === 'WEBRTC') {
       containerEl.innerHTML = `<video autoplay muted playsinline style="${tfCss}"></video>`;
       const video = containerEl.querySelector('video');
@@ -1473,11 +1615,14 @@
     const pwr = appState.power;
 
     // Distribute enabled & applicable cards across the 2 columns according to dashboardCards order
+    const smCloudMode = isSnapmakerCloudActive();
+    const hasReachableCam = getEffectiveCams().length > 0;
     const hasExtras = (p.sensors?.length || 0) + (p.fans?.length || 0) + (p.lights?.length || 0) > 0;
     const visibleIds = normalizeDashboardCards(appState.config.dashboardCards)
       .filter(c => c.enabled && WEB_DASHBOARD_CARD_IDS.has(c.id))
       .map(c => c.id)
       .filter(id => {
+        if (id === 'camera' && smCloudMode && !hasReachableCam) return false;
         if (id === 'power') return !!pwr.configured;
         if (id === 'sensors') return hasExtras;
         return true;
@@ -1686,7 +1831,7 @@
             ${p.printState === 'paused' ? `<button class="btn btn-success btn-sm" id="btnResume">${esc(s.resume)}</button>` : ''}
             ${(p.printState === 'printing' || p.printState === 'paused') ? `<button class="btn btn-danger-soft btn-sm" id="btnCancel">${esc(s.cancelPrint || s.cancel)}</button>` : ''}
             ${(p.excludeObjects && p.excludeObjects.length > 0) ? `<button class="btn btn-tonal btn-sm" id="btnExclude">${esc(s.excludeObjects)} (${p.excludeObjects.length})</button>` : ''}
-            ${p.filename ? `<button class="btn btn-tonal btn-sm" id="btnGcodePreview">${esc(s.gcodePreviewBtn || '2D Preview')}</button>` : ''}
+            ${(p.filename && !smCloudMode) ? `<button class="btn btn-tonal btn-sm" id="btnGcodePreview">${esc(s.gcodePreviewBtn || '2D Preview')}</button>` : ''}
           </div>
         </div>
       `;
@@ -1997,10 +2142,12 @@
       const vp = document.getElementById('camViewport');
       const stLine = document.getElementById('camStatusLine');
       if (vp && !appState.camModalOpen) mountCameraViewport(vp, stLine);
-    } else if (camSlot.dataset.controlsKey) {
-      stopCameraMedia(true);
-      camSlot.dataset.controlsKey = '';
-      camSlot.innerHTML = '';
+    } else {
+      if (camSlot.dataset.controlsKey || camSlot.childElementCount > 0) {
+        stopCameraMedia(true);
+        camSlot.dataset.controlsKey = '';
+        camSlot.innerHTML = '';
+      }
     }
 
     // 7. Live Tuning Card
@@ -2337,13 +2484,13 @@
     });
   }
 
-  async function openGcodePreviewModal(filename, customPreviewUrl = null, init3D = false) {
+  async function openGcodePreviewModal(filename) {
     const s = S();
     const shortName = String(filename || '').split('/').pop();
     openModal(`
       <div class="card-header">
         <div style="min-width:0;flex:1">
-          <h3 class="card-title" id="gcModalTitle">${esc(s.gcodePreviewTitle || 'G-Code Toolpath Preview')}</h3>
+          <h3 class="card-title">${esc(s.gcodePreviewTitle || '2D G-Code Toolpath Preview')}</h3>
           <div class="subtext" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(shortName)}</div>
         </div>
         <button class="btn btn-sm" id="mClose">✕</button>
@@ -2355,8 +2502,7 @@
     document.getElementById('mClose').onclick = closeModal;
 
     try {
-      const fetchUrl = customPreviewUrl || `/api/files/gcode-preview?path=${encodeURIComponent(filename)}`;
-      const data = await apiJson(fetchUrl);
+      const data = await apiJson(`/api/files/gcode-preview?path=${encodeURIComponent(filename)}`);
       const body = document.getElementById('gcodePreviewBody');
       if (!body) return;
       const layers = data.layers || [];
@@ -2366,33 +2512,23 @@
       }
 
       const isPrintingSame = () => {
-        if (customPreviewUrl) return false;
         const p = appState.printer;
         const pf = String(p.filename || '');
         if (!pf || (p.printState !== 'printing' && p.printState !== 'paused')) return false;
         return pf === filename || pf.split('/').pop() === shortName;
       };
 
-      let viewMode = init3D ? '3D' : '2D';
-      let layerIdx = viewMode === '3D' ? layers.length - 1 : 0;
+      let layerIdx = 0;
       let zoom = 1;
       let panX = 0;
       let panY = 0;
-      let yaw3d = -0.65;
-      let pitch3d = 0.68;
-      let zoom3d = 1.0;
-      let colorByZ = false;
       let showTravel = false;
       let showGhost = true;
       let autoFollow = isPrintingSame();
 
       body.innerHTML = `
         <div style="position:relative;background:#0a0f18;border:1px solid var(--border);border-radius:10px;overflow:hidden">
-          <canvas id="gcodeCanvas" width="760" height="460" style="width:100%;height:430px;display:block;cursor:grab;touch-action:none"></canvas>
-          <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
-            <button class="chip ${viewMode === '2D' ? 'active' : ''}" id="gcMode2D">${esc(s.gcodeView2D || '2D')}</button>
-            <button class="chip ${viewMode === '3D' ? 'active' : ''}" id="gcMode3D">${esc(s.gcodeView3D || '3D')}</button>
-          </div>
+          <canvas id="gcodeCanvas" width="760" height="460" style="width:100%;height:420px;display:block;cursor:grab;touch-action:none"></canvas>
           <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
             <button class="btn btn-sm" id="gcZoomIn">+</button>
             <button class="btn btn-sm" id="gcZoomOut">−</button>
@@ -2406,14 +2542,13 @@
         ${layers.length > 1 ? `
           <div class="row" style="gap:8px">
             <button class="btn btn-sm" id="gcLayerPrev">−</button>
-            <input type="range" id="gcLayerSlider" min="0" max="${layers.length - 1}" value="${layerIdx}" style="flex:1;accent-color:var(--primary)"/>
+            <input type="range" id="gcLayerSlider" min="0" max="${layers.length - 1}" value="0" style="flex:1;accent-color:var(--primary)"/>
             <button class="btn btn-sm" id="gcLayerNext">+</button>
           </div>
         ` : ''}
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button class="chip" id="gcToggleTravel">${esc(s.gcodeShowTravel || 'Travel')}</button>
           <button class="chip active" id="gcToggleGhost">${esc(s.gcodeGhostLayers || 'All layers')}</button>
-          <button class="chip ${colorByZ ? 'active' : ''} ${viewMode === '3D' ? '' : 'hidden'}" id="gcToggleColorZ">${esc(s.gcodeColorByZ || 'Color by Z')}</button>
           ${isPrintingSame() ? `<button class="chip ${autoFollow ? 'active' : ''}" id="gcToggleAuto">${esc(s.gcodeAutoFollow || 'Follow live')}</button>` : ''}
         </div>
         ${data.truncated ? `<div class="subtext" style="color:var(--warning)">${esc(s.gcodeTruncated || 'Large file truncated for fast preview')}</div>` : ''}
@@ -2425,20 +2560,6 @@
       const layerInfo = document.getElementById('gcLayerInfo');
       const nozzleInfo = document.getElementById('gcNozzleInfo');
       const toolColors = ['#38bdf8', '#fb923c', '#34d399', '#c084fc', '#facc15', '#f472b6'];
-
-      const zColorForRatio = (t) => {
-        const r = Math.max(0, Math.min(1, t));
-        if (r < 0.33) {
-          const k = r / 0.33;
-          return `rgb(${Math.round(56 + k * 20)},${Math.round(189 + k * 40)},${Math.round(248 - k * 80)})`;
-        }
-        if (r < 0.66) {
-          const k = (r - 0.33) / 0.33;
-          return `rgb(${Math.round(76 + k * 174)},${Math.round(229 - k * 35)},${Math.round(168 - k * 140)})`;
-        }
-        const k = (r - 0.66) / 0.34;
-        return `rgb(${Math.round(250 - k * 6)},${Math.round(194 - k * 100)},${Math.round(28 + k * 154)})`;
-      };
 
       const syncLiveLayer = () => {
         if (!autoFollow || !isPrintingSame()) return;
@@ -2453,150 +2574,6 @@
             if (d < bestDiff) { bestDiff = d; best = i; }
           }
           layerIdx = best;
-        }
-      };
-
-      const draw3D = (p, bedMinX, bedMaxX, bedMinY, bedMaxY, worldW, worldH) => {
-        const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
-        const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
-        const maxZ = Math.max(20, Number(layers[layers.length - 1]?.z || 20));
-        const midX = (bMinX + bMaxX) / 2;
-        const midY = (bMinY + bMaxY) / 2;
-        const midZ = Math.min(maxZ * 0.4, 80);
-        const span = Math.max(bMaxX - bMinX, bMaxY - bMinY, maxZ, 80);
-        const effScale = (Math.min(canvas.width, canvas.height) * 0.62 / span) * zoom3d;
-
-        const cy = Math.cos(yaw3d), sy_ = Math.sin(yaw3d);
-        const cp = Math.cos(pitch3d), sp = Math.sin(pitch3d);
-        const camDist = span * 2.8;
-
-        const proj = (wx, wy, wz) => {
-          const dx = wx - midX;
-          const dy = wy - midY;
-          const dz = wz - midZ;
-          const x1 = dx * cy - dy * sy_;
-          const y1 = dx * sy_ + dy * cy;
-          const y2 = y1 * cp - dz * sp;
-          const z2 = y1 * sp + dz * cp;
-          const persp = camDist / Math.max(20, camDist + y2);
-          return [
-            canvas.width / 2 + x1 * effScale * persp,
-            canvas.height * 0.56 - z2 * effScale * persp
-          ];
-        };
-
-        // Bed polygon
-        const [p0x, p0y] = proj(bMinX, bMinY, 0);
-        const [p1x, p1y] = proj(bMaxX, bMinY, 0);
-        const [p2x, p2y] = proj(bMaxX, bMaxY, 0);
-        const [p3x, p3y] = proj(bMinX, bMaxY, 0);
-        ctx.fillStyle = 'rgba(20, 30, 48, 0.72)';
-        ctx.beginPath();
-        ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        // Bed grid at Z=0
-        ctx.strokeStyle = 'rgba(51,65,85,0.45)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-          const [ax, ay] = proj(gx, bMinY, 0);
-          const [bx, by] = proj(gx, bMaxY, 0);
-          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-        }
-        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-          const [ax, ay] = proj(bMinX, gy, 0);
-          const [bx, by] = proj(bMaxX, gy, 0);
-          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-        }
-        ctx.stroke();
-
-        // Origin axes
-        const [ox, oy] = proj(bMinX, bMinY, 0);
-        const [xx, xy] = proj(bMinX + 35, bMinY, 0);
-        const [yx, yy] = proj(bMinX, bMinY + 35, 0);
-        const [zx, zy] = proj(bMinX, bMinY, 35);
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(xx, xy); ctx.stroke();
-        ctx.strokeStyle = '#22c55e'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(yx, yy); ctx.stroke();
-        ctx.strokeStyle = '#3b82f6'; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(zx, zy); ctx.stroke();
-
-        // Extrusion layers up to layerIdx
-        const startLi = showGhost ? 0 : layerIdx;
-        let estSegs = 0;
-        for (let li = startLi; li < layerIdx; li++) estSegs += Math.floor((layers[li].segs || []).length / 6);
-        const maxBgSegs = 16000;
-        const segSkip = estSegs > maxBgSegs ? Math.ceil(estSegs / maxBgSegs) * 6 : 6;
-
-        for (let li = startLi; li <= layerIdx; li++) {
-          const lyr = layers[li];
-          const segs = lyr.segs || [];
-          const lz = Number(lyr.z || 0);
-          const isCur = li === layerIdx;
-          const step = isCur ? 6 : segSkip;
-          if (colorByZ) {
-            ctx.strokeStyle = zColorForRatio(lz / maxZ);
-            ctx.lineWidth = isCur ? 2.2 : 1.15;
-            ctx.beginPath();
-            for (let i = 0; i + 5 < segs.length; i += step) {
-              if (segs[i + 5] === 0) {
-                const [ax, ay] = proj(segs[i], segs[i + 1], lz);
-                const [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
-                ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-              }
-            }
-            ctx.stroke();
-          } else {
-            for (let t = 0; t < toolColors.length; t++) {
-              let started = false;
-              for (let i = 0; i + 5 < segs.length; i += step) {
-                if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
-                  if (!started) {
-                    ctx.strokeStyle = toolColors[t];
-                    ctx.globalAlpha = isCur ? 1.0 : 0.72;
-                    ctx.lineWidth = isCur ? 2.2 : 1.15;
-                    ctx.beginPath();
-                    started = true;
-                  }
-                  const [ax, ay] = proj(segs[i], segs[i + 1], lz);
-                  const [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
-                  ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-                }
-              }
-              if (started) ctx.stroke();
-            }
-            ctx.globalAlpha = 1.0;
-          }
-        }
-
-        if (showTravel) {
-          const curSegs = layers[layerIdx].segs || [];
-          const lz = Number(layers[layerIdx].z || 0);
-          ctx.strokeStyle = 'rgba(148,163,184,0.35)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          for (let i = 0; i + 5 < curSegs.length; i += 6) {
-            if (curSegs[i + 5] === 1) {
-              const [ax, ay] = proj(curSegs[i], curSegs[i + 1], lz);
-              const [bx, by] = proj(curSegs[i + 2], curSegs[i + 3], lz);
-              ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-            }
-          }
-          ctx.stroke();
-        }
-
-        if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
-          const nz = p.toolheadZ != null ? p.toolheadZ : Number(layers[layerIdx].z || 0);
-          const [nx, ny] = proj(p.toolheadX, p.toolheadY, nz);
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.arc(nx, ny, 7, 0, Math.PI * 2); ctx.stroke();
-          ctx.fillStyle = '#fca5a5';
-          ctx.beginPath(); ctx.arc(nx, ny, 3, 0, Math.PI * 2); ctx.fill();
         }
       };
 
@@ -2615,110 +2592,116 @@
         const worldW = Math.max(50, bedMaxX - bedMinX);
         const worldH = Math.max(50, bedMaxY - bedMinY);
 
+        const pad = 18;
+        const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
+        const effScale = baseScale * zoom;
+        const cx = canvas.width / 2 + panX;
+        const cy = canvas.height / 2 + panY;
+        const midX = (bedMinX + bedMaxX) / 2;
+        const midY = (bedMinY + bedMaxY) / 2;
+        const sx = (wx) => cx + (wx - midX) * effScale;
+        const sy = (wy) => cy - (wy - midY) * effScale;
+
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+        // Bed grid
+        const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
+        const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
+        ctx.strokeStyle = '#141c2b';
+        ctx.lineWidth = 1;
+        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
+          ctx.beginPath();
+          ctx.moveTo(sx(gx), sy(bMaxY));
+          ctx.lineTo(sx(gx), sy(bMinY));
+          ctx.stroke();
+        }
+        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
+          ctx.beginPath();
+          ctx.moveTo(sx(bMinX), sy(gy));
+          ctx.lineTo(sx(bMaxX), sy(gy));
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
+
+        // Exclude object polygons
+        const exSet = new Set(p.excludedObjectNames || []);
+        (p.excludeObjects || []).forEach(obj => {
+          if (!obj.polygon || obj.polygon.length < 3) return;
+          ctx.beginPath();
+          obj.polygon.forEach(([x, y], i) => {
+            if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
+          });
+          ctx.closePath();
+          ctx.fillStyle = exSet.has(obj.name) ? 'rgba(248,113,113,0.3)' : (p.currentObject === obj.name ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.14)');
+          ctx.fill();
+        });
+
+        // Ghost background layers
+        if (showGhost && layerIdx > 0) {
+          ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+          ctx.lineWidth = 1;
+          const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
+          for (let li = 0; li < layerIdx; li += stepLayer) {
+            const segs = layers[li].segs || [];
+            const segStep = Math.max(1, Math.floor((segs.length / 6) / 300)) * 6;
+            ctx.beginPath();
+            for (let i = 0; i + 5 < segs.length; i += segStep) {
+              if (segs[i + 5] === 0) {
+                ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+                ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+              }
+            }
+            ctx.stroke();
+          }
+        }
+
+        // Current layer
         const cur = layers[layerIdx];
         const segs = cur.segs || [];
-
-        if (viewMode === '3D') {
-          draw3D(p, bedMinX, bedMaxX, bedMinY, bedMaxY, worldW, worldH);
-        } else {
-          const pad = 18;
-          const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
-          const effScale = baseScale * zoom;
-          const cx = canvas.width / 2 + panX;
-          const cy = canvas.height / 2 + panY;
-          const midX = (bedMinX + bedMaxX) / 2;
-          const midY = (bedMinY + bedMaxY) / 2;
-          const sx = (wx) => cx + (wx - midX) * effScale;
-          const sy = (wy) => cy - (wy - midY) * effScale;
-
-          const bMinX = p.bedMinX ?? 0, bMaxX = p.bedMaxX ?? 220;
-          const bMinY = p.bedMinY ?? 0, bMaxY = p.bedMaxY ?? 220;
-          ctx.strokeStyle = '#141c2b';
+        if (showTravel) {
+          ctx.strokeStyle = 'rgba(100,116,139,0.32)';
           ctx.lineWidth = 1;
-          for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-            ctx.beginPath(); ctx.moveTo(sx(gx), sy(bMaxY)); ctx.lineTo(sx(gx), sy(bMinY)); ctx.stroke();
-          }
-          for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-            ctx.beginPath(); ctx.moveTo(sx(bMinX), sy(gy)); ctx.lineTo(sx(bMaxX), sy(gy)); ctx.stroke();
-          }
-          ctx.strokeStyle = '#334155';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
-
-          const exSet = new Set(p.excludedObjectNames || []);
-          (p.excludeObjects || []).forEach(obj => {
-            if (!obj.polygon || obj.polygon.length < 3) return;
-            ctx.beginPath();
-            obj.polygon.forEach(([x, y], i) => {
-              if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
-            });
-            ctx.closePath();
-            ctx.fillStyle = exSet.has(obj.name) ? 'rgba(248,113,113,0.3)' : (p.currentObject === obj.name ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.14)');
-            ctx.fill();
-          });
-
-          if (showGhost && layerIdx > 0) {
-            ctx.strokeStyle = 'rgba(148,163,184,0.16)';
-            ctx.lineWidth = 1;
-            const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
-            for (let li = 0; li < layerIdx; li += stepLayer) {
-              const bSegs = layers[li].segs || [];
-              const segStep = Math.max(1, Math.floor((bSegs.length / 6) / 300)) * 6;
-              ctx.beginPath();
-              for (let i = 0; i + 5 < bSegs.length; i += segStep) {
-                if (bSegs[i + 5] === 0) {
-                  ctx.moveTo(sx(bSegs[i]), sy(bSegs[i + 1]));
-                  ctx.lineTo(sx(bSegs[i + 2]), sy(bSegs[i + 3]));
-                }
-              }
-              ctx.stroke();
+          ctx.beginPath();
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 1) {
+              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
             }
           }
-
-          if (showTravel) {
-            ctx.strokeStyle = 'rgba(100,116,139,0.32)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            for (let i = 0; i + 5 < segs.length; i += 6) {
-              if (segs[i + 5] === 1) {
-                ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
-                ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
+          ctx.stroke();
+        }
+        for (let t = 0; t < toolColors.length; t++) {
+          let started = false;
+          for (let i = 0; i + 5 < segs.length; i += 6) {
+            if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
+              if (!started) {
+                ctx.strokeStyle = toolColors[t];
+                ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, zoom)));
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                started = true;
               }
+              ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
+              ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
             }
-            ctx.stroke();
           }
-          for (let t = 0; t < toolColors.length; t++) {
-            let started = false;
-            for (let i = 0; i + 5 < segs.length; i += 6) {
-              if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
-                if (!started) {
-                  ctx.strokeStyle = toolColors[t];
-                  ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, zoom)));
-                  ctx.lineCap = 'round';
-                  ctx.beginPath();
-                  started = true;
-                }
-                ctx.moveTo(sx(segs[i]), sy(segs[i + 1]));
-                ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
-              }
-            }
-            if (started) ctx.stroke();
-          }
+          if (started) ctx.stroke();
+        }
 
-          if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
-            const nx = sx(p.toolheadX), ny = sy(p.toolheadY);
-            ctx.strokeStyle = '#ef4444';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(nx, ny, 6, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.fillStyle = '#fca5a5';
-            ctx.beginPath();
-            ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
+        // Live nozzle crosshair
+        if (isPrintingSame() && p.toolheadX != null && p.toolheadY != null) {
+          const nx = sx(p.toolheadX), ny = sy(p.toolheadY);
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(nx, ny, 6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#fca5a5';
+          ctx.beginPath();
+          ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+          ctx.fill();
         }
 
         if (slider) slider.value = String(layerIdx);
@@ -2739,56 +2722,26 @@
         draw();
       };
 
-      const updateModeUi = () => {
-        document.getElementById('gcMode2D')?.classList.toggle('active', viewMode === '2D');
-        document.getElementById('gcMode3D')?.classList.toggle('active', viewMode === '3D');
-        document.getElementById('gcToggleColorZ')?.classList.toggle('hidden', viewMode !== '3D');
-        const titleEl = document.getElementById('gcModalTitle');
-        if (titleEl) titleEl.textContent = `${viewMode} ${s.gcodePreviewTitle || 'G-Code Toolpath Preview'}`;
-      };
-      updateModeUi();
-
       let dragging = false, lastX = 0, lastY = 0;
       canvas.onpointerdown = (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; };
       canvas.onpointermove = (e) => {
         if (!dragging) return;
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
+        panX += e.clientX - lastX;
+        panY += e.clientY - lastY;
         lastX = e.clientX;
         lastY = e.clientY;
-        if (viewMode === '3D') {
-          yaw3d -= dx * 0.008;
-          pitch3d = Math.max(-0.2, Math.min(1.5, pitch3d + dy * 0.008));
-        } else {
-          panX += dx;
-          panY += dy;
-        }
         draw();
       };
       canvas.onpointerup = () => { dragging = false; canvas.style.cursor = 'grab'; };
       canvas.onwheel = (e) => {
         e.preventDefault();
-        const f = e.deltaY < 0 ? 1.15 : 0.87;
-        if (viewMode === '3D') zoom3d = Math.max(0.4, Math.min(8, zoom3d * f));
-        else zoom = Math.max(0.6, Math.min(14, zoom * f));
+        zoom = Math.max(0.6, Math.min(14, zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
         draw();
       };
 
-      document.getElementById('gcMode2D').onclick = () => { viewMode = '2D'; updateModeUi(); draw(); };
-      document.getElementById('gcMode3D').onclick = () => { viewMode = '3D'; if (layerIdx === 0 && layers.length > 1) layerIdx = layers.length - 1; updateModeUi(); draw(); };
-      document.getElementById('gcZoomIn').onclick = () => {
-        if (viewMode === '3D') zoom3d = Math.min(8, zoom3d * 1.3); else zoom = Math.min(14, zoom * 1.35);
-        draw();
-      };
-      document.getElementById('gcZoomOut').onclick = () => {
-        if (viewMode === '3D') zoom3d = Math.max(0.4, zoom3d / 1.3); else zoom = Math.max(0.6, zoom / 1.35);
-        draw();
-      };
-      document.getElementById('gcZoomReset').onclick = () => {
-        if (viewMode === '3D') { yaw3d = -0.65; pitch3d = 0.68; zoom3d = 1.0; }
-        else { zoom = 1; panX = 0; panY = 0; }
-        draw();
-      };
+      document.getElementById('gcZoomIn').onclick = () => { zoom = Math.min(14, zoom * 1.35); draw(); };
+      document.getElementById('gcZoomOut').onclick = () => { zoom = Math.max(0.6, zoom / 1.35); draw(); };
+      document.getElementById('gcZoomReset').onclick = () => { zoom = 1; panX = 0; panY = 0; draw(); };
       if (slider) {
         slider.oninput = () => {
           autoFollow = false;
@@ -2819,11 +2772,6 @@
         e.currentTarget.classList.toggle('active', showGhost);
         draw();
       };
-      document.getElementById('gcToggleColorZ').onclick = (e) => {
-        colorByZ = !colorByZ;
-        e.currentTarget.classList.toggle('active', colorByZ);
-        draw();
-      };
       document.getElementById('gcToggleAuto')?.addEventListener('click', (e) => {
         autoFollow = !autoFollow;
         e.currentTarget.classList.toggle('active', autoFollow);
@@ -2834,1490 +2782,6 @@
       const body = document.getElementById('gcodePreviewBody');
       if (body) body.innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
     }
-  }
-
-  function buildCalibrationCubeStlModel(sizeMm = 20) {
-    const h = sizeMm / 2;
-    const v = [
-      [-h, -h, 0], [h, -h, 0], [h, h, 0], [-h, h, 0],
-      [-h, -h, sizeMm], [h, -h, sizeMm], [h, h, sizeMm], [-h, h, sizeMm]
-    ];
-    const quads = [
-      [[0, 2, 1], [0, 3, 2], [0, 0, -1]],
-      [[4, 5, 6], [4, 6, 7], [0, 0, 1]],
-      [[0, 1, 5], [0, 5, 4], [0, -1, 0]],
-      [[1, 2, 6], [1, 6, 5], [1, 0, 0]],
-      [[2, 3, 7], [2, 7, 6], [0, 1, 0]],
-      [[3, 0, 4], [3, 4, 7], [-1, 0, 0]]
-    ];
-    const tris = new Float32Array(12 * 12);
-    let o = 0;
-    quads.forEach(([t1, t2, n]) => {
-      [t1, t2].forEach(tri => {
-        tris[o++] = n[0]; tris[o++] = n[1]; tris[o++] = n[2];
-        tri.forEach(vi => { tris[o++] = v[vi][0]; tris[o++] = v[vi][1]; tris[o++] = v[vi][2]; });
-      });
-    });
-    return {
-      tris,
-      triCount: 12,
-      minX: -h, maxX: h,
-      minY: -h, maxY: h,
-      minZ: 0, maxZ: sizeMm,
-      sizeX: sizeMm, sizeY: sizeMm, sizeZ: sizeMm
-    };
-  }
-
-  function parseStlBuffer(arrayBuffer) {
-    const MAX_TRIS = 12000;
-    const len = arrayBuffer.byteLength;
-    const dv = new DataView(arrayBuffer);
-    let isBinary = false;
-    if (len >= 84) {
-      const count = dv.getUint32(80, true);
-      if (84 + count * 50 === len || (count > 0 && count < 5000000 && 84 + count * 50 <= len)) {
-        isBinary = true;
-      }
-    }
-
-    const raw = [];
-    if (isBinary) {
-      const count = dv.getUint32(80, true);
-      const step = Math.max(1, Math.ceil(count / MAX_TRIS));
-      for (let i = 0; i < count; i += step) {
-        const off = 84 + i * 50;
-        if (off + 48 > len) break;
-        const nx = dv.getFloat32(off, true);
-        const ny = dv.getFloat32(off + 4, true);
-        const nz = dv.getFloat32(off + 8, true);
-        const x1 = dv.getFloat32(off + 12, true), y1 = dv.getFloat32(off + 16, true), z1 = dv.getFloat32(off + 20, true);
-        const x2 = dv.getFloat32(off + 24, true), y2 = dv.getFloat32(off + 28, true), z2 = dv.getFloat32(off + 32, true);
-        const x3 = dv.getFloat32(off + 36, true), y3 = dv.getFloat32(off + 40, true), z3 = dv.getFloat32(off + 44, true);
-        raw.push(nx, ny, nz, x1, y1, z1, x2, y2, z2, x3, y3, z3);
-      }
-    } else {
-      const text = new TextDecoder('utf-8').decode(arrayBuffer);
-      const lines = text.split(/\r?\n/);
-      let n = [0, 0, 1];
-      let verts = [];
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (line.startsWith('facet normal')) {
-          const p = line.split(/\s+/);
-          n = [parseFloat(p[2]) || 0, parseFloat(p[3]) || 0, parseFloat(p[4]) || 1];
-          verts = [];
-        } else if (line.startsWith('vertex')) {
-          const p = line.split(/\s+/);
-          verts.push([parseFloat(p[1]) || 0, parseFloat(p[2]) || 0, parseFloat(p[3]) || 0]);
-          if (verts.length === 3) {
-            raw.push(n[0], n[1], n[2], ...verts[0], ...verts[1], ...verts[2]);
-            verts = [];
-          }
-        }
-      }
-    }
-
-    const totalTris = Math.floor(raw.length / 12);
-    if (totalTris === 0) return null;
-
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (let i = 0; i < totalTris; i++) {
-      const b = i * 12;
-      for (let k = 0; k < 3; k++) {
-        const x = raw[b + 3 + k * 3];
-        const y = raw[b + 4 + k * 3];
-        const z = raw[b + 5 + k * 3];
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
-        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-      }
-    }
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const step = Math.max(1, Math.ceil(totalTris / MAX_TRIS));
-    const kept = [];
-    for (let i = 0; i < totalTris; i += step) {
-      const b = i * 12;
-      kept.push(
-        raw[b], raw[b + 1], raw[b + 2],
-        raw[b + 3] - cx, raw[b + 4] - cy, raw[b + 5] - minZ,
-        raw[b + 6] - cx, raw[b + 7] - cy, raw[b + 8] - minZ,
-        raw[b + 9] - cx, raw[b + 10] - cy, raw[b + 11] - minZ
-      );
-    }
-    return {
-      tris: new Float32Array(kept),
-      triCount: Math.floor(kept.length / 12),
-      minX: minX - cx, maxX: maxX - cx,
-      minY: minY - cy, maxY: maxY - cy,
-      minZ: 0, maxZ: maxZ - minZ,
-      sizeX: maxX - minX, sizeY: maxY - minY, sizeZ: maxZ - minZ
-    };
-  }
-
-  async function openOrcaProfileBrowserModal(category, onSelect) {
-    const s = S();
-    const host = document.createElement('div');
-    host.className = 'modal-backdrop';
-    host.style.zIndex = '115';
-    host.innerHTML = `
-      <div class="modal-box" style="max-width:780px">
-        <div class="card-header">
-          <h3 class="card-title">GitHub OrcaSlicer Profily (${esc(category)})</h3>
-          <button class="btn btn-sm" id="obClose">✕</button>
-        </div>
-        <div id="obBody" class="col-stack">
-          <div class="subtext">${esc(s.loading || 'Načítám...')}</div>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(host);
-    const closeSub = () => host.remove();
-    host.querySelector('#obClose').onclick = closeSub;
-
-    try {
-      const vData = await apiJson('/api/slicer/profiles/vendors');
-      const vendors = vData.vendors || [];
-      let curVendor = vendors.includes('Snapmaker') ? 'Snapmaker' : (vendors.includes('Generic') ? 'Generic' : (vendors[0] || ''));
-      let bundle = null;
-      let search = '';
-      let showBase = false;
-
-      const body = host.querySelector('#obBody');
-      const renderBrowser = () => {
-        const listRaw = !bundle ? [] : (
-          category === 'MACHINE' ? (bundle.machines || []) :
-          category === 'PROCESS' ? (bundle.processes || []) :
-          (bundle.filaments || [])
-        );
-        const filtered = listRaw.filter(it => {
-          if (!showBase && it.isBase) return false;
-          if (search.trim() && !it.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
-          return true;
-        });
-
-        body.innerHTML = `
-          <div class="row">
-            <div class="field"><label>Vendor</label>
-              <select class="select" id="obVendor">
-                ${vendors.map(v => `<option value="${esc(v)}" ${v === curVendor ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field"><label>${esc(s.searchFilePlaceholder || 'Hledat')}</label>
-              <input class="input" id="obSearch" value="${esc(search)}" placeholder="PLA, 0.20mm, Snapmaker..."/>
-            </div>
-            <button class="btn btn-sm" id="obRefresh">${esc(s.refresh || 'Obnovit')}</button>
-          </div>
-          <div class="row-between">
-            <label class="switch"><input type="checkbox" id="obShowBase" ${showBase ? 'checked' : ''}/><span>Zobrazit i @base šablony</span></label>
-            <span class="subtext">${filtered.length} profilů</span>
-          </div>
-          <div id="obList" class="col-stack" style="max-height:360px;overflow-y:auto">
-            ${filtered.slice(0, 120).map(it => `
-              <div class="file-row" data-ob-pick="${esc(it.name)}" style="cursor:pointer;padding:8px 10px">
-                <div class="file-meta">
-                  <div class="file-name">${esc(it.name)}</div>
-                  <div class="subtext">${esc(it.vendor)}${it.isBase ? ' • @base' : ''}</div>
-                </div>
-                <button class="btn btn-sm btn-tonal">Použít</button>
-              </div>
-            `).join('') || `<div class="subtext">Žádné profily neodpovídají filtru.</div>`}
-          </div>
-        `;
-
-        body.querySelector('#obVendor').onchange = async (e) => {
-          curVendor = e.target.value;
-          await loadVendor(false);
-        };
-        body.querySelector('#obRefresh').onclick = () => loadVendor(true);
-        body.querySelector('#obSearch').oninput = (e) => { search = e.target.value; renderBrowser(); };
-        body.querySelector('#obShowBase').onchange = (e) => { showBase = e.target.checked; renderBrowser(); };
-        body.querySelectorAll('[data-ob-pick]').forEach(row => {
-          row.onclick = async () => {
-            const name = row.dataset.obPick;
-            row.style.opacity = '0.5';
-            try {
-              const resolved = await apiJson('/api/slicer/profiles/resolve', {
-                method: 'POST',
-                body: JSON.stringify({ vendor: curVendor, name, type: category })
-              });
-              closeSub();
-              onSelect(resolved);
-            } catch (err) {
-              row.style.opacity = '1';
-              toast(s.errorTitle || 'Chyba', err.message, 'error');
-            }
-          };
-        });
-      };
-
-      const loadVendor = async (force) => {
-        body.innerHTML = `<div class="subtext">${esc(s.loading || 'Načítám...')} (${esc(curVendor)})</div>`;
-        bundle = await apiJson(`/api/slicer/profiles/bundle?vendor=${encodeURIComponent(curVendor)}${force ? '&refresh=1' : ''}`);
-        renderBrowser();
-      };
-
-      if (curVendor) await loadVendor(false);
-    } catch (e) {
-      host.querySelector('#obBody').innerHTML = `<div class="banner-error">${esc(e.message || String(e))}</div>`;
-    }
-  }
-
-  function parsedMeshToModel3d(json) {
-    const triCount = Number(json.triangleCount || 0);
-    const pos = json.positions || [];
-    const norm = json.normals || [];
-    if (triCount <= 0 || pos.length < triCount * 9) return null;
-    const tris = new Float32Array(triCount * 12);
-    for (let i = 0; i < triCount; i++) {
-      const nb = i * 3;
-      const pb = i * 9;
-      const db = i * 12;
-      tris[db] = Number(norm[nb] || 0);
-      tris[db + 1] = Number(norm[nb + 1] || 0);
-      tris[db + 2] = Number(norm[nb + 2] || 1);
-      for (let k = 0; k < 9; k++) tris[db + 3 + k] = Number(pos[pb + k] || 0);
-    }
-    const minX = Number(json.minX || 0), maxX = Number(json.maxX || 0);
-    const minY = Number(json.minY || 0), maxY = Number(json.maxY || 0);
-    const minZ = Number(json.minZ || 0), maxZ = Number(json.maxZ || 0);
-    return {
-      tris,
-      triCount,
-      minX, maxX, minY, maxY, minZ, maxZ,
-      sizeX: maxX - minX, sizeY: maxY - minY, sizeZ: maxZ - minZ
-    };
-  }
-
-  function openSlicerModal() {
-    appState.tab = 'slicer';
-    renderChrome();
-    renderActiveTab();
-  }
-
-  async function renderSlicerTab() {
-    const s = S();
-    const st = appState.slicer;
-    if (!st.model3d && st.useCalibrationCube) {
-      st.model3d = buildCalibrationCubeStlModel(20);
-    }
-    const main = document.getElementById('mainContent');
-    if (!main) return;
-
-    const loadStatus = async (preserveSlots = false) => {
-      st.loading = true;
-      st.loadError = '';
-      try {
-        const data = await apiJson('/api/slicer/status');
-        st.status = data;
-        if (data.snapshot) st.snapshot = Object.assign({}, st.snapshot, data.snapshot);
-        if (Array.isArray(data.presets)) st.presets = data.presets;
-        if (data.lastSettings && !st.initialized) {
-          st.settings = Object.assign(defaultSlicerSettings(), data.lastSettings);
-          st.primarySlotIndex = st.settings.primarySlotIndex ?? 0;
-          st.useAceChangeToolMacro = !!st.settings.useAceChangeToolMacro;
-        }
-        if (!preserveSlots || st.slots.length === 0) {
-          st.slots = (data.slots || []).map(sl => Object.assign({}, sl));
-          st.multiExtruderActive = st.slots.filter(x => x.enabled).length > 1;
-          if (!st.initialized) {
-            st.useAceChangeToolMacro = !!(data.lastSettings?.useAceChangeToolMacro ?? st.snapshot.hasChangeToolMacro);
-          }
-        }
-        st.initialized = true;
-      } catch (err) {
-        st.loadError = err.message || String(err);
-      } finally {
-        st.loading = false;
-      }
-    };
-
-    const drawEmbeddedGcode = () => {
-      const canvas = document.getElementById('slGcodeCanvas');
-      if (!canvas || !canvas.isConnected || !st.gcodeData) return;
-      const layers = st.gcodeData.layers || [];
-      if (layers.length === 0) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
-        canvas.width = Math.round(rect.width);
-        canvas.height = Math.round(rect.height);
-      }
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      const layerIdx = Math.max(0, Math.min(layers.length - 1, st.gcodeLayerIdx));
-      st.gcodeLayerIdx = layerIdx;
-      const cur = layers[layerIdx];
-      const segs = cur.segs || [];
-      const bMinX = st.snapshot.bedMinX ?? 0;
-      const bMaxX = st.snapshot.bedMaxX ?? (bMinX + (st.snapshot.bedWidth || 270));
-      const bMinY = st.snapshot.bedMinY ?? 0;
-      const bMaxY = st.snapshot.bedMaxY ?? (bMinY + (st.snapshot.bedDepth || 270));
-      const toolColors = st.slots.length > 0
-        ? st.slots.map(sl => sl.colorCss || '#38bdf8')
-        : ['#38bdf8', '#fb923c', '#34d399', '#c084fc', '#facc15', '#f472b6'];
-
-      const zColorForRatio = (t) => {
-        const r = Math.max(0, Math.min(1, t));
-        if (r < 0.33) {
-          const k = r / 0.33;
-          return `rgb(${Math.round(56 + k * 20)},${Math.round(189 + k * 40)},${Math.round(248 - k * 80)})`;
-        }
-        if (r < 0.66) {
-          const k = (r - 0.33) / 0.33;
-          return `rgb(${Math.round(76 + k * 174)},${Math.round(229 - k * 35)},${Math.round(168 - k * 140)})`;
-        }
-        const k = (r - 0.66) / 0.34;
-        return `rgb(${Math.round(250 - k * 6)},${Math.round(194 - k * 100)},${Math.round(28 + k * 154)})`;
-      };
-
-      if (st.gcodeViewMode === '3D') {
-        const maxZ = Math.max(20, Number(layers[layers.length - 1]?.z || 20));
-        const midX = (bMinX + bMaxX) / 2;
-        const midY = (bMinY + bMaxY) / 2;
-        const midZ = Math.min(maxZ * 0.4, 80);
-        const span = Math.max(bMaxX - bMinX, bMaxY - bMinY, maxZ, 80);
-        const effScale = (Math.min(canvas.width, canvas.height) * 0.62 / span) * st.gcodeZoom3d;
-        const cy = Math.cos(st.gcodeYaw), sy_ = Math.sin(st.gcodeYaw);
-        const cp = Math.cos(st.gcodePitch), sp = Math.sin(st.gcodePitch);
-        const camDist = span * 2.8;
-        const proj = (wx, wy, wz) => {
-          const dx = wx - midX, dy = wy - midY, dz = wz - midZ;
-          const x1 = dx * cy - dy * sy_, y1 = dx * sy_ + dy * cy;
-          const y2 = y1 * cp - dz * sp, z2 = y1 * sp + dz * cp;
-          const persp = camDist / Math.max(20, camDist + y2);
-          return [canvas.width / 2 + x1 * effScale * persp, canvas.height * 0.56 - z2 * effScale * persp];
-        };
-
-        const [p0x, p0y] = proj(bMinX, bMinY, 0), [p1x, p1y] = proj(bMaxX, bMinY, 0);
-        const [p2x, p2y] = proj(bMaxX, bMaxY, 0), [p3x, p3y] = proj(bMinX, bMaxY, 0);
-        ctx.fillStyle = 'rgba(20, 30, 48, 0.72)';
-        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.lineTo(p2x, p2y); ctx.lineTo(p3x, p3y); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.4; ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(51,65,85,0.45)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-          const [ax, ay] = proj(gx, bMinY, 0), [bx, by] = proj(gx, bMaxY, 0);
-          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-        }
-        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-          const [ax, ay] = proj(bMinX, gy, 0), [bx, by] = proj(bMaxX, gy, 0);
-          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-        }
-        ctx.stroke();
-
-        const startLi = st.gcodeShowGhost ? 0 : layerIdx;
-        let estSegs = 0;
-        for (let li = startLi; li < layerIdx; li++) estSegs += Math.floor((layers[li].segs || []).length / 6);
-        const segSkip = estSegs > 16000 ? Math.ceil(estSegs / 16000) * 6 : 6;
-        for (let li = startLi; li <= layerIdx; li++) {
-          const lyr = layers[li];
-          const lSegs = lyr.segs || [];
-          const lz = Number(lyr.z || 0);
-          const isCur = li === layerIdx;
-          const step = isCur ? 6 : segSkip;
-          if (st.gcodeColorByZ) {
-            ctx.strokeStyle = zColorForRatio(lz / maxZ);
-            ctx.lineWidth = isCur ? 2.2 : 1.15;
-            ctx.beginPath();
-            for (let i = 0; i + 5 < lSegs.length; i += step) {
-              if (lSegs[i + 5] === 0) {
-                const [ax, ay] = proj(lSegs[i], lSegs[i + 1], lz), [bx, by] = proj(lSegs[i + 2], lSegs[i + 3], lz);
-                ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-              }
-            }
-            ctx.stroke();
-          } else {
-            for (let t = 0; t < toolColors.length; t++) {
-              let started = false;
-              for (let i = 0; i + 5 < lSegs.length; i += step) {
-                if (lSegs[i + 5] === 0 && (lSegs[i + 4] % toolColors.length) === t) {
-                  if (!started) {
-                    ctx.strokeStyle = toolColors[t];
-                    ctx.globalAlpha = isCur ? 1.0 : 0.72;
-                    ctx.lineWidth = isCur ? 2.2 : 1.15;
-                    ctx.beginPath();
-                    started = true;
-                  }
-                  const [ax, ay] = proj(lSegs[i], lSegs[i + 1], lz), [bx, by] = proj(lSegs[i + 2], lSegs[i + 3], lz);
-                  ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-                }
-              }
-              if (started) ctx.stroke();
-            }
-            ctx.globalAlpha = 1.0;
-          }
-        }
-        if (st.gcodeShowTravel) {
-          const lz = Number(cur.z || 0);
-          ctx.strokeStyle = 'rgba(148,163,184,0.35)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          for (let i = 0; i + 5 < segs.length; i += 6) {
-            if (segs[i + 5] === 1) {
-              const [ax, ay] = proj(segs[i], segs[i + 1], lz), [bx, by] = proj(segs[i + 2], segs[i + 3], lz);
-              ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-            }
-          }
-          ctx.stroke();
-        }
-      } else {
-        const worldW = Math.max(50, bMaxX - bMinX), worldH = Math.max(50, bMaxY - bMinY);
-        const pad = 20;
-        const baseScale = Math.min((canvas.width - pad * 2) / worldW, (canvas.height - pad * 2) / worldH);
-        const effScale = baseScale * st.gcodeZoom;
-        const cx = canvas.width / 2 + st.gcodePanX, cy = canvas.height / 2 + st.gcodePanY;
-        const midX = (bMinX + bMaxX) / 2, midY = (bMinY + bMaxY) / 2;
-        const sx = (wx) => cx + (wx - midX) * effScale;
-        const sy = (wy) => cy - (wy - midY) * effScale;
-
-        ctx.strokeStyle = '#141c2b'; ctx.lineWidth = 1;
-        for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-          ctx.beginPath(); ctx.moveTo(sx(gx), sy(bMaxY)); ctx.lineTo(sx(gx), sy(bMinY)); ctx.stroke();
-        }
-        for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-          ctx.beginPath(); ctx.moveTo(sx(bMinX), sy(gy)); ctx.lineTo(sx(bMaxX), sy(gy)); ctx.stroke();
-        }
-        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5;
-        ctx.strokeRect(sx(bMinX), sy(bMaxY), sx(bMaxX) - sx(bMinX), sy(bMinY) - sy(bMaxY));
-
-        if (st.gcodeShowGhost && layerIdx > 0) {
-          ctx.strokeStyle = 'rgba(148,163,184,0.16)';
-          ctx.lineWidth = 1;
-          const stepLayer = Math.max(1, Math.floor(layerIdx / 25));
-          for (let li = 0; li < layerIdx; li += stepLayer) {
-            const bSegs = layers[li].segs || [];
-            const segStep = Math.max(1, Math.floor((bSegs.length / 6) / 300)) * 6;
-            ctx.beginPath();
-            for (let i = 0; i + 5 < bSegs.length; i += segStep) {
-              if (bSegs[i + 5] === 0) { ctx.moveTo(sx(bSegs[i]), sy(bSegs[i + 1])); ctx.lineTo(sx(bSegs[i + 2]), sy(bSegs[i + 3])); }
-            }
-            ctx.stroke();
-          }
-        }
-        if (st.gcodeShowTravel) {
-          ctx.strokeStyle = 'rgba(100,116,139,0.32)'; ctx.lineWidth = 1; ctx.beginPath();
-          for (let i = 0; i + 5 < segs.length; i += 6) {
-            if (segs[i + 5] === 1) { ctx.moveTo(sx(segs[i]), sy(segs[i + 1])); ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3])); }
-          }
-          ctx.stroke();
-        }
-        for (let t = 0; t < toolColors.length; t++) {
-          let started = false;
-          for (let i = 0; i + 5 < segs.length; i += 6) {
-            if (segs[i + 5] === 0 && (segs[i + 4] % toolColors.length) === t) {
-              if (!started) {
-                ctx.strokeStyle = toolColors[t];
-                ctx.lineWidth = Math.min(3.5, 1.5 * Math.max(1, Math.min(2.5, st.gcodeZoom)));
-                ctx.lineCap = 'round';
-                ctx.beginPath();
-                started = true;
-              }
-              ctx.moveTo(sx(segs[i]), sy(segs[i + 1])); ctx.lineTo(sx(segs[i + 2]), sy(segs[i + 3]));
-            }
-          }
-          if (started) ctx.stroke();
-        }
-      }
-
-      const slider = document.getElementById('slGcSlider');
-      const infoEl = document.getElementById('slGcInfo');
-      if (slider) slider.value = String(layerIdx);
-      if (infoEl) infoEl.textContent = `${s.layerLabel || 'Vrstva'} ${layerIdx + 1}/${layers.length} • Z ${Number(cur.z).toFixed(2)} mm (${Math.round(segs.length / 6)} seg)`;
-    };
-
-    const drawBedModelPreview = () => {
-      const canvas = document.getElementById('slModelCanvas');
-      if (!canvas || !canvas.isConnected) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
-        canvas.width = Math.round(rect.width);
-        canvas.height = Math.round(rect.height);
-      }
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      const bMinX = st.snapshot.bedMinX ?? 0;
-      const bMinY = st.snapshot.bedMinY ?? 0;
-      const bW = Math.max(50, st.snapshot.bedWidth ?? 270);
-      const bD = Math.max(50, st.snapshot.bedDepth ?? 270);
-      const bMaxX = bMinX + bW;
-      const bMaxY = bMinY + bD;
-      const bH = Math.max(50, st.snapshot.maxPrintHeight ?? 270);
-      const midX = (bMinX + bMaxX) / 2;
-      const midY = (bMinY + bMaxY) / 2;
-      const span = Math.max(bW, bD, bH * 0.65);
-      const effScale = (Math.min(canvas.width, canvas.height) * 0.6 / span) * st.zoom;
-
-      const cy = Math.cos(st.yaw), sy_ = Math.sin(st.yaw);
-      const cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
-      const camDist = span * 3.0;
-
-      const proj = (wx, wy, wz) => {
-        const dx = wx - midX, dy = wy - midY, dz = wz - Math.min(45, bH * 0.15);
-        const x1 = dx * cy - dy * sy_, y1 = dx * sy_ + dy * cy;
-        const y2 = y1 * cp - dz * sp, z2 = y1 * sp + dz * cp;
-        const persp = camDist / Math.max(30, camDist + y2);
-        return [canvas.width / 2 + x1 * effScale * persp, canvas.height * 0.6 - z2 * effScale * persp, y2];
-      };
-
-      const c0 = proj(bMinX, bMinY, 0), c1 = proj(bMaxX, bMinY, 0), c2 = proj(bMaxX, bMaxY, 0), c3 = proj(bMinX, bMaxY, 0);
-      ctx.fillStyle = 'rgba(20, 30, 48, 0.82)';
-      ctx.beginPath(); ctx.moveTo(c0[0], c0[1]); ctx.lineTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]); ctx.lineTo(c3[0], c3[1]); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5; ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let gx = Math.ceil(bMinX / 50) * 50; gx < bMaxX; gx += 50) {
-        const a = proj(gx, bMinY, 0), b = proj(gx, bMaxY, 0);
-        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
-      }
-      for (let gy = Math.ceil(bMinY / 50) * 50; gy < bMaxY; gy += 50) {
-        const a = proj(bMinX, gy, 0), b = proj(bMaxX, gy, 0);
-        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
-      }
-      ctx.stroke();
-
-      const t0 = proj(bMinX, bMinY, bH), t1 = proj(bMaxX, bMinY, bH), t2 = proj(bMaxX, bMaxY, bH), t3 = proj(bMinX, bMaxY, bH);
-      ctx.strokeStyle = 'rgba(51,65,85,0.35)';
-      ctx.beginPath();
-      ctx.moveTo(c0[0], c0[1]); ctx.lineTo(t0[0], t0[1]);
-      ctx.moveTo(c1[0], c1[1]); ctx.lineTo(t1[0], t1[1]);
-      ctx.moveTo(c2[0], c2[1]); ctx.lineTo(t2[0], t2[1]);
-      ctx.moveTo(c3[0], c3[1]); ctx.lineTo(t3[0], t3[1]);
-      ctx.moveTo(t0[0], t0[1]); ctx.lineTo(t1[0], t1[1]); ctx.lineTo(t2[0], t2[1]); ctx.lineTo(t3[0], t3[1]); ctx.closePath();
-      ctx.stroke();
-
-      if (st.multiExtruderActive && st.settings.wipeTowerEnabled) {
-        const wtw = Math.max(25, Math.min(80, st.settings.wipeTowerWidth || 50));
-        const wx1 = bMaxX - 18, wx0 = wx1 - wtw, wy1 = bMaxY - 18, wy0 = wy1 - 24;
-        const p0 = proj(wx0, wy0, 0), p1 = proj(wx1, wy0, 0), p2 = proj(wx1, wy1, 0), p3 = proj(wx0, wy1, 0);
-        ctx.fillStyle = 'rgba(251, 146, 60, 0.25)';
-        ctx.strokeStyle = '#fb923c';
-        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.closePath();
-        ctx.fill(); ctx.stroke();
-      }
-
-      const mdl = st.model3d;
-      let outOfBounds = false;
-      const dimEl = document.getElementById('slModelDims');
-      const oobEl = document.getElementById('slOobWarn');
-
-      if (mdl && mdl.tris) {
-        const rad = (st.rotationZDeg * Math.PI) / 180;
-        const cr = Math.cos(rad), sr = Math.sin(rad);
-        const sc = Math.max(0.05, Number(st.scale) || 1);
-        const mir = st.mirrorX ? -1 : 1;
-        const safeCopies = Math.max(1, Math.min(25, Math.round(Number(st.copies) || 1)));
-        const tris = mdl.tris;
-
-        // First compute single transformed footprint bounds
-        let sMinX = Infinity, sMaxX = -Infinity, sMinY = Infinity, sMaxY = -Infinity, sMaxZ = 0;
-        const rotTris = new Float32Array(mdl.triCount * 10); // light + 9 coords
-        for (let i = 0; i < mdl.triCount; i++) {
-          const b = i * 12;
-          const rnx = (tris[b] * mir) * cr - tris[b + 1] * sr;
-          const rny = (tris[b] * mir) * sr + tris[b + 1] * cr;
-          const rnz = tris[b + 2];
-          const light = Math.max(0.28, Math.min(1.0, 0.45 + (rnx * 0.25 - rny * 0.35 + rnz * 0.7) * 0.45));
-          const db = i * 10;
-          rotTris[db] = light;
-          for (let k = 0; k < 3; k++) {
-            const lx = tris[b + 3 + k * 3] * sc * mir;
-            const ly = tris[b + 4 + k * 3] * sc;
-            const lz = tris[b + 5 + k * 3] * sc;
-            const rx = lx * cr - ly * sr;
-            const ry = lx * sr + ly * cr;
-            rotTris[db + 1 + k * 3] = rx;
-            rotTris[db + 2 + k * 3] = ry;
-            rotTris[db + 3 + k * 3] = lz;
-            if (rx < sMinX) sMinX = rx; if (rx > sMaxX) sMaxX = rx;
-            if (ry < sMinY) sMinY = ry; if (ry > sMaxY) sMaxY = ry;
-            if (lz > sMaxZ) sMaxZ = lz;
-          }
-        }
-
-        const itemW = Math.max(2, sMaxX - sMinX);
-        const itemD = Math.max(2, sMaxY - sMinY);
-        const spacing = 8;
-        const cols = Math.max(1, Math.ceil(Math.sqrt(safeCopies)));
-        const rows = Math.max(1, Math.ceil(safeCopies / cols));
-        const gridW = cols * itemW + (cols - 1) * spacing;
-        const gridD = rows * itemD + (rows - 1) * spacing;
-        const baseCX = midX + (Number(st.offsetX) || 0);
-        const baseCY = midY + (Number(st.offsetY) || 0);
-
-        const primarySlot = st.slots.find(sl => sl.slotIndex === st.primarySlotIndex) || st.slots[0];
-        const baseCss = primarySlot?.colorCss || '#38bdf8';
-        const rgb = parseInt(baseCss.replace('#', ''), 16) || 0x38bdf8;
-        const baseR = (rgb >> 16) & 255, baseG = (rgb >> 8) & 255, baseB = rgb & 255;
-
-        const trisToDraw = [];
-        const triSkip = safeCopies > 4 && mdl.triCount > 2500 ? Math.ceil((mdl.triCount * safeCopies) / 10000) : 1;
-        let allMinX = Infinity, allMaxX = -Infinity, allMinY = Infinity, allMaxY = -Infinity;
-
-        for (let c = 0; c < safeCopies; c++) {
-          const col = c % cols;
-          const row = Math.floor(c / cols);
-          const cxM = baseCX - gridW * 0.5 + col * (itemW + spacing) + itemW * 0.5;
-          const cyM = baseCY - gridD * 0.5 + row * (itemD + spacing) + itemD * 0.5;
-          allMinX = Math.min(allMinX, cxM + sMinX);
-          allMaxX = Math.max(allMaxX, cxM + sMaxX);
-          allMinY = Math.min(allMinY, cyM + sMinY);
-          allMaxY = Math.max(allMaxY, cyM + sMaxY);
-
-          for (let i = 0; i < mdl.triCount; i += triSkip) {
-            const db = i * 10;
-            const p0 = proj(cxM + rotTris[db + 1], cyM + rotTris[db + 2], rotTris[db + 3]);
-            const p1 = proj(cxM + rotTris[db + 4], cyM + rotTris[db + 5], rotTris[db + 6]);
-            const p2 = proj(cxM + rotTris[db + 7], cyM + rotTris[db + 8], rotTris[db + 9]);
-            trisToDraw.push({
-              pts: [p0[0], p0[1], p1[0], p1[1], p2[0], p2[1]],
-              depth: (p0[2] + p1[2] + p2[2]) / 3,
-              light: rotTris[db]
-            });
-          }
-        }
-
-        trisToDraw.sort((a, b) => b.depth - a.depth);
-        if (st.wireframe) {
-          ctx.strokeStyle = baseCss;
-          ctx.lineWidth = 0.85;
-          ctx.beginPath();
-          for (const t of trisToDraw) {
-            ctx.moveTo(t.pts[0], t.pts[1]); ctx.lineTo(t.pts[2], t.pts[3]); ctx.lineTo(t.pts[4], t.pts[5]); ctx.closePath();
-          }
-          ctx.stroke();
-        } else {
-          for (const t of trisToDraw) {
-            const r = Math.min(255, Math.round(baseR * t.light));
-            const g = Math.min(255, Math.round(baseG * t.light));
-            const bl = Math.min(255, Math.round(baseB * t.light));
-            ctx.fillStyle = `rgb(${r},${g},${bl})`;
-            ctx.strokeStyle = `rgba(${r},${g},${bl},0.85)`;
-            ctx.lineWidth = 0.5;
-            ctx.beginPath();
-            ctx.moveTo(t.pts[0], t.pts[1]); ctx.lineTo(t.pts[2], t.pts[3]); ctx.lineTo(t.pts[4], t.pts[5]); ctx.closePath();
-            ctx.fill(); ctx.stroke();
-          }
-        }
-        outOfBounds = allMinX < bMinX || allMaxX > bMaxX || allMinY < bMinY || allMaxY > bMaxY || sMaxZ > bH;
-        if (dimEl) dimEl.textContent = `${itemW.toFixed(1)} × ${itemD.toFixed(1)} × ${sMaxZ.toFixed(1)} mm • ${safeCopies}× (${mdl.triCount} tris)`;
-      } else {
-        if (dimEl) dimEl.textContent = `${st.fileName} (Náhled 3D nedostupný – slicování Orca CLI funguje pro STL/3MF/OBJ/STEP)`;
-      }
-      if (oobEl) oobEl.classList.toggle('hidden', !outOfBounds);
-    };
-
-    const loadSliceGcodePreview = async (jobId) => {
-      st.gcodeLoading = true;
-      st.gcodeError = '';
-      renderTabContent();
-      try {
-        const data = await apiJson(`/api/slicer/gcode-preview?jobId=${encodeURIComponent(jobId)}`);
-        st.gcodeData = data;
-        const len = (data.layers || []).length;
-        st.gcodeLayerIdx = st.gcodeViewMode === '3D' && len > 0 ? len - 1 : 0;
-      } catch (err) {
-        st.gcodeError = err.message || String(err);
-      } finally {
-        st.gcodeLoading = false;
-        renderTabContent();
-      }
-    };
-
-    const syncSettingsFromInputs = () => {
-      const val = (id) => main.querySelector('#' + id)?.value;
-      const chk = (id) => main.querySelector('#' + id)?.checked;
-      const set = st.settings;
-      if (val('slLayerH') != null) set.layerHeight = Number(val('slLayerH')) || 0.2;
-      if (val('slFirstH') != null) set.firstLayerHeight = Number(val('slFirstH')) || 0.25;
-      if (val('slLineW') != null) set.lineWidth = Number(val('slLineW')) || 0.42;
-      if (val('slOuterLineW') != null) set.outerWallLineWidth = Number(val('slOuterLineW')) || 0.42;
-      if (val('slWallGen') != null) set.wallGenerator = val('slWallGen');
-      if (val('slSeamPos') != null) set.seamPosition = val('slSeamPos');
-      if (val('slIroning') != null) set.ironingType = val('slIroning');
-      if (val('slElephant') != null) set.elephantFootComp = Math.max(0, Number(val('slElephant')) || 0);
-
-      if (val('slWalls') != null) set.perimeters = Math.max(1, Number(val('slWalls')) || 2);
-      if (val('slTopLayers') != null) set.topSolidLayers = Math.max(0, Number(val('slTopLayers')) || 4);
-      if (val('slBotLayers') != null) set.bottomSolidLayers = Math.max(0, Number(val('slBotLayers')) || 4);
-      if (val('slWallSeq') != null) set.wallSequence = val('slWallSeq');
-      if (val('slInfill') != null) set.fillDensity = Math.max(0, Math.min(1, (Number(val('slInfill')) || 0) / 100));
-      if (val('slPattern') != null) set.fillPattern = val('slPattern');
-
-      if (val('slSpeed') != null) set.printSpeed = Number(val('slSpeed')) || 180;
-      if (val('slOuterSpRatio') != null) set.outerWallSpeedRatio = Math.max(0.2, Math.min(1.5, (Number(val('slOuterSpRatio')) || 78) / 100));
-      if (val('slTravel') != null) set.travelSpeed = Number(val('slTravel')) || 350;
-      if (val('slFirstSp') != null) set.firstLayerSpeed = Number(val('slFirstSp')) || 50;
-      if (val('slRetract') != null) set.retractLength = Math.max(0, Number(val('slRetract')) || 0);
-      if (val('slRetractSp') != null) set.retractSpeed = Number(val('slRetractSp')) || 45;
-      if (val('slZHop') != null) set.zHop = Math.max(0, Number(val('slZHop')) || 0);
-
-      if (val('slSupport') != null) {
-        const sup = val('slSupport');
-        set.supportEnabled = sup !== 'none';
-        if (sup !== 'none') set.supportType = sup;
-      }
-      if (val('slSupAngle') != null) set.supportAngle = Number(val('slSupAngle')) || 45;
-      if (chk('slSupPlateOnly') != null) set.supportOnBuildPlateOnly = chk('slSupPlateOnly');
-      if (val('slSupIntLayers') != null) set.supportInterfaceTopLayers = Math.max(0, Number(val('slSupIntLayers')) || 0);
-      if (val('slBrim') != null) set.brimWidth = Math.max(0, Number(val('slBrim')) || 0);
-      if (val('slBrimType') != null) set.brimType = val('slBrimType');
-      if (val('slSkirt') != null) set.skirtLoops = Math.max(0, Number(val('slSkirt')) || 0);
-
-      if (chk('slWipeEn') != null) set.wipeTowerEnabled = chk('slWipeEn');
-      if (val('slWipeW') != null) set.wipeTowerWidth = Number(val('slWipeW')) || 50;
-      if (val('slFlushMult') != null) set.flushMultiplier = Number(val('slFlushMult')) || 1.0;
-
-      if (chk('slLabelObj') != null) set.labelObjects = chk('slLabelObj');
-      if (val('slStartGcode') != null) set.startGcodeTemplate = val('slStartGcode');
-      if (val('slEndGcode') != null) set.endGcodeTemplate = val('slEndGcode');
-      if (val('slChangeGcode') != null) set.changeFilamentGcode = val('slChangeGcode');
-    };
-
-    const renderCategoryPanel = () => {
-      const set = st.settings;
-      const activeSlots = st.slots.filter(x => x.enabled);
-      switch (st.activeCategory) {
-        case 'quality':
-          return `
-            <div class="row">
-              <div class="field"><label>Výška vrstvy (mm)</label><input class="input" type="number" step="0.02" min="0.06" max="0.4" id="slLayerH" value="${set.layerHeight}"/></div>
-              <div class="field"><label>1. vrstva (mm)</label><input class="input" type="number" step="0.02" min="0.1" max="0.45" id="slFirstH" value="${set.firstLayerHeight}"/></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Šířka čáry (mm)</label><input class="input" type="number" step="0.02" min="0.2" max="1.2" id="slLineW" value="${set.lineWidth}"/></div>
-              <div class="field"><label>Vnější stěna (mm)</label><input class="input" type="number" step="0.02" min="0.2" max="1.2" id="slOuterLineW" value="${set.outerWallLineWidth}"/></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Generátor stěn</label>
-                <select class="select" id="slWallGen">
-                  <option value="classic" ${set.wallGenerator === 'classic' ? 'selected' : ''}>Classic</option>
-                  <option value="arachne" ${set.wallGenerator === 'arachne' ? 'selected' : ''}>Arachne</option>
-                </select>
-              </div>
-              <div class="field"><label>Pozice švu (Seam)</label>
-                <select class="select" id="slSeamPos">
-                  ${['aligned', 'nearest', 'back', 'random'].map(v => `<option value="${v}" ${set.seamPosition === v ? 'selected' : ''}>${v}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Žehlení (Ironing)</label>
-                <select class="select" id="slIroning">
-                  <option value="no ironing" ${set.ironingType === 'no ironing' ? 'selected' : ''}>Vypnuto</option>
-                  <option value="top" ${set.ironingType === 'top' ? 'selected' : ''}>Horní plochy</option>
-                  <option value="topmost" ${set.ironingType === 'topmost' ? 'selected' : ''}>Nejvyšší plocha</option>
-                  <option value="all" ${set.ironingType === 'all' ? 'selected' : ''}>Všechny plochy</option>
-                </select>
-              </div>
-              <div class="field"><label>Sloní noha (mm)</label><input class="input" type="number" step="0.05" min="0" max="1" id="slElephant" value="${set.elephantFootComp}"/></div>
-            </div>
-          `;
-        case 'strength':
-          return `
-            <div class="row">
-              <div class="field"><label>Počet stěn (Perimetry)</label><input class="input" type="number" min="1" max="12" id="slWalls" value="${set.perimeters}"/></div>
-              <div class="field"><label>Horní vrstvy</label><input class="input" type="number" min="0" max="20" id="slTopLayers" value="${set.topSolidLayers}"/></div>
-              <div class="field"><label>Spodní vrstvy</label><input class="input" type="number" min="0" max="20" id="slBotLayers" value="${set.bottomSolidLayers}"/></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Pořadí stěn</label>
-                <select class="select" id="slWallSeq">
-                  <option value="inner wall/outer wall" ${set.wallSequence === 'inner wall/outer wall' ? 'selected' : ''}>Vnitřní → Vnější</option>
-                  <option value="outer wall/inner wall" ${set.wallSequence === 'outer wall/inner wall' ? 'selected' : ''}>Vnější → Vnitřní</option>
-                </select>
-              </div>
-              <div class="field"><label>Hustota výplně (%)</label><input class="input" type="number" min="0" max="100" id="slInfill" value="${Math.round(set.fillDensity * 100)}"/></div>
-              <div class="field"><label>Vzor výplně</label>
-                <select class="select" id="slPattern">
-                  ${['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'].map(pt => `<option value="${pt}" ${set.fillPattern === pt ? 'selected' : ''}>${pt}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-          `;
-        case 'speed':
-          return `
-            <div class="row">
-              <div class="field"><label>Tisková rychlost (mm/s)</label><input class="input" type="number" min="20" max="500" id="slSpeed" value="${set.printSpeed}"/></div>
-              <div class="field"><label>Vnější stěna (%)</label><input class="input" type="number" min="20" max="150" id="slOuterSpRatio" value="${Math.round((set.outerWallSpeedRatio ?? 0.78) * 100)}"/></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Přejezd (mm/s)</label><input class="input" type="number" min="50" max="800" id="slTravel" value="${set.travelSpeed}"/></div>
-              <div class="field"><label>1. vrstva (mm/s)</label><input class="input" type="number" min="10" max="150" id="slFirstSp" value="${set.firstLayerSpeed}"/></div>
-            </div>
-            <div class="row">
-              <div class="field"><label>Retrakce (mm)</label><input class="input" type="number" step="0.1" min="0" max="10" id="slRetract" value="${set.retractLength}"/></div>
-              <div class="field"><label>Rychlost retrakce (mm/s)</label><input class="input" type="number" min="10" max="120" id="slRetractSp" value="${set.retractSpeed}"/></div>
-              <div class="field"><label>Z-Hop (mm)</label><input class="input" type="number" step="0.1" min="0" max="3" id="slZHop" value="${set.zHop}"/></div>
-            </div>
-          `;
-        case 'support':
-          return `
-            <div class="row">
-              <div class="field"><label>Typ podpor</label>
-                <select class="select" id="slSupport">
-                  <option value="none" ${!set.supportEnabled ? 'selected' : ''}>Vypnuto</option>
-                  <option value="normal" ${set.supportEnabled && set.supportType === 'normal' ? 'selected' : ''}>Normální (Grid)</option>
-                  <option value="tree" ${set.supportEnabled && set.supportType === 'tree' ? 'selected' : ''}>Stromové (Tree)</option>
-                </select>
-              </div>
-              <div class="field"><label>Práh převisu (°)</label><input class="input" type="number" min="10" max="80" id="slSupAngle" value="${set.supportAngle}"/></div>
-              <div class="field"><label>Interface vrstvy</label><input class="input" type="number" min="0" max="8" id="slSupIntLayers" value="${set.supportInterfaceTopLayers}"/></div>
-            </div>
-            <label class="switch"><input type="checkbox" id="slSupPlateOnly" ${set.supportOnBuildPlateOnly ? 'checked' : ''}/><span>Podpory pouze z podložky</span></label>
-            <div class="row">
-              <div class="field"><label>Brim šířka (mm)</label><input class="input" type="number" step="1" min="0" max="30" id="slBrim" value="${set.brimWidth}"/></div>
-              <div class="field"><label>Brim typ</label>
-                <select class="select" id="slBrimType">
-                  <option value="auto" ${set.brimType === 'auto' ? 'selected' : ''}>Auto</option>
-                  <option value="outer_only" ${set.brimType === 'outer_only' ? 'selected' : ''}>Jen vnější</option>
-                  <option value="inner_only" ${set.brimType === 'inner_only' ? 'selected' : ''}>Jen vnitřní</option>
-                  <option value="no_brim" ${set.brimType === 'no_brim' ? 'selected' : ''}>Bez brimu</option>
-                </select>
-              </div>
-              <div class="field"><label>Skirt smyčky</label><input class="input" type="number" min="0" max="10" id="slSkirt" value="${set.skirtLoops}"/></div>
-            </div>
-          `;
-        case 'multi':
-          return `
-            <label class="switch"><input type="checkbox" id="slWipeEn" ${set.wipeTowerEnabled ? 'checked' : ''}/><span>Čisticí věž (Prime Tower) pro multi-filament (${activeSlots.length} aktivních slotů)</span></label>
-            <div class="row">
-              <div class="field"><label>Šířka čisticí věže (mm)</label><input class="input" type="number" min="25" max="80" id="slWipeW" value="${set.wipeTowerWidth}"/></div>
-              <div class="field"><label>Flush multiplier</label><input class="input" type="number" step="0.1" min="0.2" max="3" id="slFlushMult" value="${set.flushMultiplier}"/></div>
-            </div>
-            <div class="subtext">Režim podávání: <strong>${esc(st.snapshot.feedMode)}</strong> • Primární slot: <strong>${esc(st.slots.find(x => x.slotIndex === st.primarySlotIndex)?.sourceLabel || ('T' + st.primarySlotIndex))}</strong></div>
-          `;
-        case 'gcode':
-          return `
-            <label class="switch"><input type="checkbox" id="slLabelObj" ${set.labelObjects ? 'checked' : ''}/><span>Exclude Object popisky (Klipper label_objects)</span></label>
-            <div class="field"><label>Start G-code (volitelné přepsání)</label>
-              <textarea class="input slicer-gcode-textarea" id="slStartGcode" placeholder="Výchozí PRINT_START z hardwaru...">${esc(set.startGcodeTemplate || '')}</textarea>
-            </div>
-            <div class="field"><label>End G-code (volitelné přepsání)</label>
-              <textarea class="input slicer-gcode-textarea" id="slEndGcode" placeholder="Výchozí PRINT_END z hardwaru...">${esc(set.endGcodeTemplate || '')}</textarea>
-            </div>
-            <div class="field"><label>Výměna filamentu G-code (volitelné)</label>
-              <textarea class="input slicer-gcode-textarea" id="slChangeGcode" placeholder="Např. ACE_CHANGE_TOOL TOOL=[next_extruder]">${esc(set.changeFilamentGcode || '')}</textarea>
-            </div>
-          `;
-      }
-      return '';
-    };
-
-    const renderTabContent = () => {
-      const binaryOk = !!st.status?.binaryAvailable;
-      const cats = [
-        ['quality', s.slicerCatQuality || 'Kvalita'],
-        ['strength', s.slicerCatStrength || 'Síla'],
-        ['speed', s.slicerCatSpeed || 'Rychlost'],
-        ['support', s.slicerCatSupport || 'Podpory'],
-        ['multi', s.slicerCatMulti || 'Multimateriál'],
-        ['gcode', s.slicerCatGcode || 'G-code']
-      ];
-
-      main.innerHTML = `
-        <div class="col-stack">
-          <div class="card col-stack" style="padding:10px 14px;border-color:${binaryOk ? 'rgba(52,211,153,0.35)' : 'rgba(248,113,113,0.45)'}">
-            <div class="row-between" style="flex-wrap:wrap;gap:8px">
-              <div>
-                <strong>🔪 ${esc(s.orcaSlicerTitle || 'Orca Slicer (Multi-ACE & Profily)')}</strong>
-                <div class="subtext">${binaryOk ? '✅ ' + esc(st.status?.version || 'OrcaSlicer CLI') : '⚠️ ' + esc(s.orcaBinaryMissing || 'OrcaSlicer CLI nenalezen')} • ${esc(st.snapshot.printerName)}</div>
-              </div>
-              <div class="row" style="flex:1;max-width:520px;min-width:240px">
-                <input class="input" id="slCliPathInput" placeholder="${esc(s.orcaBinaryPath || 'Cesta k orca-slicer CLI')}" value="${esc(st.status?.configuredPath || st.status?.binaryPath || '')}" style="flex:1"/>
-                <button class="btn btn-sm btn-tonal" id="slSaveCliPath">${esc(s.save || 'Uložit')}</button>
-                <button class="btn btn-sm" id="slBtnRefreshStatus">${esc(s.slicerSyncBtn || 'Synchronizovat')}</button>
-              </div>
-            </div>
-            ${st.loadError ? `<div class="banner-error">${esc(st.loadError)}</div>` : ''}
-          </div>
-
-          <div class="slicer-workspace">
-            <div class="slicer-left-pane">
-              <div class="card col-stack">
-                <div class="row-between">
-                  <h4 class="card-title">${esc(s.slicerPresetsTitle || 'Presety & Profily')}</h4>
-                  <span class="subtext">${st.presets.length} uložených</span>
-                </div>
-                <div class="row">
-                  <select class="select" id="slPresetSelect" style="flex:1">
-                    <option value="">-- Vybrat uložený preset --</option>
-                    ${st.presets.map(p => `<option value="${esc(p.id)}" ${p.id === st.selectedPresetId ? 'selected' : ''}>${esc(p.name)}${p.printerKey ? ` (${esc(p.printerKey)})` : ''}</option>`).join('')}
-                  </select>
-                  <button class="btn btn-sm btn-tonal" id="slPresetLoad">Načíst</button>
-                  <button class="btn btn-sm btn-danger-soft" id="slPresetDel" ${st.selectedPresetId ? '' : 'disabled'}>✕</button>
-                </div>
-                <div class="row">
-                  <input class="input" id="slPresetName" placeholder="Název nového presetu..." value="${esc(st.presets.find(p => p.id === st.selectedPresetId)?.name || '')}" style="flex:1"/>
-                  <button class="btn btn-sm btn-primary" id="slPresetSave">${esc(s.slicerSavePreset || 'Uložit preset')}</button>
-                </div>
-                <div class="col-stack" style="gap:6px">
-                  <div class="row-between file-row" style="padding:7px 10px">
-                    <div class="file-meta"><div class="file-name">Tiskárna (Machine)</div><div class="subtext">${esc(st.machineProfile?.name || st.settings.machineProfileName || 'Klipper Hardware Sync')}</div></div>
-                    <button class="btn btn-sm btn-tonal" id="slPickMachine">${esc(s.slicerBrowseProfiles || 'GitHub')}</button>
-                  </div>
-                  <div class="row-between file-row" style="padding:7px 10px">
-                    <div class="file-meta"><div class="file-name">Proces tisku (Process)</div><div class="subtext">${esc(st.processProfile?.name || st.settings.processProfileName || 'Vlastní parametry')}</div></div>
-                    <button class="btn btn-sm btn-tonal" id="slPickProcess">${esc(s.slicerBrowseProfiles || 'GitHub')}</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card col-stack">
-                <div class="row-between">
-                  <h4 class="card-title">${esc(s.slicerModelSection || '3D Model & Podložka')}</h4>
-                  <span class="subtext">${esc(st.fileName)}</span>
-                </div>
-                <div class="row">
-                  <label class="btn btn-sm btn-primary" style="cursor:pointer">
-                    ${esc(s.slicerPickModel || 'Vybrat STL / 3MF / OBJ')}
-                    <input type="file" id="slPickModelFile" accept=".stl,.3mf,.obj,.step,.stp" class="hidden"/>
-                  </label>
-                  <button class="btn btn-sm" id="slUseCube">${esc(s.slicerCalibCube || 'Kostka 20 mm')}</button>
-                </div>
-                <div class="row">
-                  <div class="field"><label>Měřítko (${Math.round(st.scale * 100)}%)</label><input class="input" type="number" step="0.05" min="0.1" max="5" id="slScale" value="${st.scale}"/></div>
-                  <div class="field"><label>Rotace Z (°)</label><input class="input" type="number" step="15" id="slRotZ" value="${st.rotationZDeg}"/></div>
-                  <div class="field"><label>${esc(s.slicerCopies || 'Kopie')}</label><input class="input" type="number" min="1" max="25" id="slCopies" value="${st.copies}"/></div>
-                </div>
-                <div class="row">
-                  <div class="field"><label>Posun X (mm)</label><input class="input" type="number" step="5" id="slOffsetX" value="${st.offsetX}"/></div>
-                  <div class="field"><label>Posun Y (mm)</label><input class="input" type="number" step="5" id="slOffsetY" value="${st.offsetY}"/></div>
-                  <div class="field"><label>Výstupní G-code</label><input class="input" id="slOutName" value="${esc(st.outputName)}"/></div>
-                </div>
-                <div class="row" style="gap:6px;flex-wrap:wrap">
-                  ${[0.5, 1.0, 1.5, 2.0].map(sc => `<button class="chip ${Math.abs(st.scale - sc) < 0.01 ? 'active' : ''}" data-sl-scale="${sc}">${Math.round(sc * 100)}%</button>`).join('')}
-                  <button class="btn btn-sm" id="slRotPlus45">+45° Z</button>
-                  <label class="switch"><input type="checkbox" id="slMirrorX" ${st.mirrorX ? 'checked' : ''}/><span>${esc(s.slicerMirrorX || 'Zrcadlit X')}</span></label>
-                  <label class="switch"><input type="checkbox" id="slCenterBed" ${st.centerOnBed ? 'checked' : ''}/><span>${esc(s.slicerCenterBed || 'Vystředit')}</span></label>
-                </div>
-              </div>
-
-              <div class="card col-stack">
-                <div class="row-between">
-                  <h4 class="card-title">Hardware & Multi-ACE / Hlavy</h4>
-                  <span class="chip chip-success">${esc(st.snapshot.feedMode || 'SINGLE_EXTRUDER')}</span>
-                </div>
-                <div class="subtext">Podložka: ${Math.round(st.snapshot.bedWidth)} × ${Math.round(st.snapshot.bedDepth)} × ${Math.round(st.snapshot.maxPrintHeight)} mm • Tryska ${st.snapshot.nozzleDiameter} mm</div>
-                <div class="row">
-                  <label class="switch"><input type="checkbox" id="slMultiExtruder" ${st.multiExtruderActive ? 'checked' : ''}/><span>Multi-filament / Multi-extruder</span></label>
-                  <label class="switch"><input type="checkbox" id="slAceMacro" ${st.useAceChangeToolMacro ? 'checked' : ''}/><span>ACE_CHANGE_TOOL makro</span></label>
-                </div>
-                <div class="col-stack" style="max-height:230px;overflow-y:auto">
-                  ${st.slots.map((slot, idx) => `
-                    <div class="file-row" style="padding:7px 9px;gap:6px;flex-wrap:wrap">
-                      <input type="checkbox" data-slot-en="${idx}" ${slot.enabled ? 'checked' : ''}/>
-                      <input type="color" data-slot-col="${idx}" value="${esc(slot.colorCss || '#1E88E5')}" style="width:26px;height:26px;border:none;background:none;padding:0;cursor:pointer"/>
-                      <div style="min-width:100px;flex:1">
-                        <div class="file-name">${esc(slot.sourceLabel || `T${slot.slotIndex}`)}</div>
-                        <div class="subtext">${esc(slot.toolCommand)}${slot.profileName ? ' • ' + esc(slot.profileName) : ''}</div>
-                      </div>
-                      <input class="input" data-slot-mat="${idx}" value="${esc(slot.material)}" style="width:68px" title="Materiál"/>
-                      <input class="input" type="number" data-slot-noz="${idx}" value="${slot.nozzleTemp}" style="width:62px" title="Tryska °C"/>
-                      <input class="input" type="number" data-slot-bed="${idx}" value="${slot.bedTemp}" style="width:58px" title="Podložka °C"/>
-                      <button class="chip ${st.primarySlotIndex === slot.slotIndex ? 'active' : ''}" data-slot-pri="${slot.slotIndex}">Primary</button>
-                      <button class="btn btn-sm" data-slot-gh="${idx}">GitHub</button>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
-
-              <div class="card col-stack">
-                <div class="slicer-cat-tabs">
-                  ${cats.map(([cid, label]) => `<button class="chip ${st.activeCategory === cid ? 'active' : ''}" data-sl-cat="${cid}">${esc(label)}</button>`).join('')}
-                </div>
-                ${renderCategoryPanel()}
-              </div>
-            </div>
-
-            <div class="slicer-right-pane">
-              <div class="card col-stack">
-                <div class="row-between" style="flex-wrap:wrap;gap:8px">
-                  <div class="row" style="gap:6px">
-                    <button class="chip ${st.viewportMode === 'model' ? 'active' : ''}" id="slVpModel">🧱 ${esc(s.slicerViewportModel || '3D Podložka')}</button>
-                    <button class="chip ${st.viewportMode === 'gcode' ? 'active' : ''}" id="slVpGcode" ${st.sliceResult ? '' : 'disabled'}>🧵 ${esc(s.slicerViewportGcode || 'Náhled dráhy (2D/3D)')}</button>
-                  </div>
-                  <span class="subtext" id="slModelDims"></span>
-                </div>
-
-                ${st.viewportMode === 'model' ? `
-                  <div class="slicer-canvas-wrap">
-                    <canvas id="slModelCanvas" width="760" height="460" style="width:100%;height:440px;display:block;cursor:grab;touch-action:none"></canvas>
-                    <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
-                      <button class="btn btn-sm" id="slCamIso">Iso</button>
-                      <button class="btn btn-sm" id="slCamTop">Top</button>
-                      <button class="btn btn-sm" id="slCamFront">Front</button>
-                      <button class="chip ${st.wireframe ? 'active' : ''}" id="slCamWire">${esc(s.slicerWireframe || 'Wire')}</button>
-                    </div>
-                    <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
-                      <button class="btn btn-sm" id="slCamZoomIn">+</button>
-                      <button class="btn btn-sm" id="slCamZoomOut">−</button>
-                    </div>
-                  </div>
-                  <div id="slOobWarn" class="banner-error hidden" style="padding:8px 10px">${esc(s.slicerOutOfBounds || 'Pozor: model přesahuje hranice podložky!')}</div>
-                ` : `
-                  ${st.gcodeLoading ? `<div class="card subtext" style="text-align:center;padding:60px">${esc(s.gcodeLoading || 'Načítám G-code dráhy...')}</div>` :
-                    st.gcodeError ? `<div class="banner-error">${esc(st.gcodeError)}</div>` :
-                    st.gcodeData && (st.gcodeData.layers || []).length > 0 ? `
-                      <div class="slicer-canvas-wrap">
-                        <canvas id="slGcodeCanvas" width="760" height="460" style="width:100%;height:440px;display:block;cursor:grab;touch-action:none"></canvas>
-                        <div class="row" style="position:absolute;top:8px;left:8px;gap:4px">
-                          <button class="chip ${st.gcodeViewMode === '2D' ? 'active' : ''}" id="slGcMode2D">2D</button>
-                          <button class="chip ${st.gcodeViewMode === '3D' ? 'active' : ''}" id="slGcMode3D">3D</button>
-                        </div>
-                        <div class="row" style="position:absolute;top:8px;right:8px;gap:4px">
-                          <button class="btn btn-sm" id="slGcZoomIn">+</button>
-                          <button class="btn btn-sm" id="slGcZoomOut">−</button>
-                          <button class="btn btn-sm" id="slGcReset">↺</button>
-                        </div>
-                      </div>
-                      <div class="row-between"><strong id="slGcInfo" style="font-size:13px"></strong>
-                        <div class="row" style="gap:6px">
-                          <button class="chip ${st.gcodeShowTravel ? 'active' : ''}" id="slGcTravel">${esc(s.gcodeShowTravel || 'Přejezdy')}</button>
-                          <button class="chip ${st.gcodeShowGhost ? 'active' : ''}" id="slGcGhost">${esc(s.gcodeGhostLayers || 'Všechny vrstvy')}</button>
-                          ${st.gcodeViewMode === '3D' ? `<button class="chip ${st.gcodeColorByZ ? 'active' : ''}" id="slGcColorZ">${esc(s.gcodeColorByZ || 'Barva dle Z')}</button>` : ''}
-                        </div>
-                      </div>
-                      ${st.gcodeData.layers.length > 1 ? `
-                        <div class="row" style="gap:8px">
-                          <button class="btn btn-sm" id="slGcPrev">−</button>
-                          <input type="range" id="slGcSlider" min="0" max="${st.gcodeData.layers.length - 1}" value="${st.gcodeLayerIdx}" style="flex:1;accent-color:var(--primary)"/>
-                          <button class="btn btn-sm" id="slGcNext">+</button>
-                        </div>
-                      ` : ''}
-                    ` : `<div class="subtext">${esc(s.gcodeEmpty || 'Žádné tiskové dráhy.')}</div>`
-                  }
-                `}
-
-                ${st.sliceError ? `<div class="banner-error">${esc(st.sliceError)}</div>` : ''}
-
-                <button class="btn btn-primary" id="slRunSlice" ${(!binaryOk || st.slicing) ? 'disabled' : ''}>
-                  ${st.slicing ? esc(s.slicerSlicing || 'Slicuji v OrcaSlicer CLI...') : '🔪 ' + esc(s.slicerSliceBtn || 'Slicovat (Orca CLI)')}
-                </button>
-              </div>
-
-              ${st.sliceResult ? `
-                <div class="card col-stack" style="border-color:rgba(52,211,153,0.45)">
-                  <div class="row-between">
-                    <h4 class="card-title">✅ ${esc(s.slicerResultTitle || 'Výsledek slicování')}</h4>
-                    <span class="subtext">${esc(st.sliceResult.outputName)} • ${formatBytes(st.sliceResult.gcodeSizeBytes || 0)}</span>
-                  </div>
-                  <div class="metric-grid">
-                    <div class="metric-box static"><div class="metric-label">${esc(s.layerLabel || 'Vrstvy')}</div><div class="metric-value">${st.sliceResult.totalLayers}</div></div>
-                    <div class="metric-box static"><div class="metric-label">${esc(s.metadataTime || 'Čas')}</div><div class="metric-value">${esc(st.sliceResult.estimatedTimeText || '—')}</div></div>
-                    <div class="metric-box static"><div class="metric-label">${esc(s.filamentLabel || 'Filament')}</div><div class="metric-value">${Number(st.sliceResult.filamentGrams || 0).toFixed(1)} g</div><div class="metric-sub">${(Number(st.sliceResult.filamentMm || 0) / 1000).toFixed(2)} m</div></div>
-                  </div>
-                  <div class="row">
-                    <button class="btn btn-sm btn-tonal" id="slRes3D">${esc(s.slicerPreview3D || '3D Okno')}</button>
-                    <button class="btn btn-sm" id="slRes2D">${esc(s.slicerPreview2D || '2D Okno')}</button>
-                    <button class="btn btn-sm" id="slResHeader">${esc(s.slicerViewHeader || 'Hlavička G-codu')}</button>
-                    <a class="btn btn-sm" href="/api/slicer/download?jobId=${encodeURIComponent(st.sliceResult.jobId)}">${esc(s.slicerDownloadGcode || 'Stáhnout .gcode')}</a>
-                    <button class="btn btn-sm btn-primary" id="slResUpload">${esc(s.slicerUploadPrinter || 'Nahrát do tiskárny')}</button>
-                    <button class="btn btn-sm btn-success" id="slResUploadPrint">${esc(s.slicerUploadPrint || 'Nahrát a Tisknout')}</button>
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-          </div>
-        </div>
-      `;
-
-      // Bind viewport tabs & canvas events
-      main.querySelector('#slVpModel').onclick = () => { st.viewportMode = 'model'; renderTabContent(); };
-      main.querySelector('#slVpGcode').onclick = () => {
-        if (!st.sliceResult) return;
-        st.viewportMode = 'gcode';
-        if (!st.gcodeData) loadSliceGcodePreview(st.sliceResult.jobId);
-        else renderTabContent();
-      };
-
-      if (st.viewportMode === 'model') {
-        drawBedModelPreview();
-        const mc = document.getElementById('slModelCanvas');
-        if (mc) {
-          let mDrag = false, mLx = 0, mLy = 0;
-          mc.onpointerdown = (e) => { mDrag = true; mLx = e.clientX; mLy = e.clientY; mc.setPointerCapture(e.pointerId); mc.style.cursor = 'grabbing'; };
-          mc.onpointermove = (e) => {
-            if (!mDrag) return;
-            st.yaw -= (e.clientX - mLx) * 0.008;
-            st.pitch = Math.max(-0.2, Math.min(1.5, st.pitch + (e.clientY - mLy) * 0.008));
-            mLx = e.clientX; mLy = e.clientY;
-            drawBedModelPreview();
-          };
-          mc.onpointerup = () => { mDrag = false; mc.style.cursor = 'grab'; };
-          mc.onwheel = (e) => { e.preventDefault(); st.zoom = Math.max(0.4, Math.min(8, st.zoom * (e.deltaY < 0 ? 1.15 : 0.87))); drawBedModelPreview(); };
-        }
-        main.querySelector('#slCamIso')?.addEventListener('click', () => { st.yaw = -0.65; st.pitch = 0.65; st.zoom = 1.0; drawBedModelPreview(); });
-        main.querySelector('#slCamTop')?.addEventListener('click', () => { st.yaw = 0; st.pitch = 1.54; drawBedModelPreview(); });
-        main.querySelector('#slCamFront')?.addEventListener('click', () => { st.yaw = 0; st.pitch = 0.06; drawBedModelPreview(); });
-        main.querySelector('#slCamWire')?.addEventListener('click', (e) => { st.wireframe = !st.wireframe; e.currentTarget.classList.toggle('active', st.wireframe); drawBedModelPreview(); });
-        main.querySelector('#slCamZoomIn')?.addEventListener('click', () => { st.zoom = Math.min(8, st.zoom * 1.25); drawBedModelPreview(); });
-        main.querySelector('#slCamZoomOut')?.addEventListener('click', () => { st.zoom = Math.max(0.4, st.zoom / 1.25); drawBedModelPreview(); });
-      } else if (st.gcodeData && (st.gcodeData.layers || []).length > 0) {
-        drawEmbeddedGcode();
-        const gc = document.getElementById('slGcodeCanvas');
-        if (gc) {
-          let gDrag = false, gLx = 0, gLy = 0;
-          gc.onpointerdown = (e) => { gDrag = true; gLx = e.clientX; gLy = e.clientY; gc.setPointerCapture(e.pointerId); gc.style.cursor = 'grabbing'; };
-          gc.onpointermove = (e) => {
-            if (!gDrag) return;
-            const dx = e.clientX - gLx, dy = e.clientY - gLy;
-            gLx = e.clientX; gLy = e.clientY;
-            if (st.gcodeViewMode === '3D') {
-              st.gcodeYaw -= dx * 0.008;
-              st.gcodePitch = Math.max(-0.2, Math.min(1.5, st.gcodePitch + dy * 0.008));
-            } else {
-              st.gcodePanX += dx;
-              st.gcodePanY += dy;
-            }
-            drawEmbeddedGcode();
-          };
-          gc.onpointerup = () => { gDrag = false; gc.style.cursor = 'grab'; };
-          gc.onwheel = (e) => {
-            e.preventDefault();
-            const f = e.deltaY < 0 ? 1.15 : 0.87;
-            if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.max(0.4, Math.min(8, st.gcodeZoom3d * f));
-            else st.gcodeZoom = Math.max(0.6, Math.min(14, st.gcodeZoom * f));
-            drawEmbeddedGcode();
-          };
-        }
-        main.querySelector('#slGcMode2D')?.addEventListener('click', () => { st.gcodeViewMode = '2D'; renderTabContent(); });
-        main.querySelector('#slGcMode3D')?.addEventListener('click', () => {
-          st.gcodeViewMode = '3D';
-          if (st.gcodeLayerIdx === 0 && st.gcodeData.layers.length > 1) st.gcodeLayerIdx = st.gcodeData.layers.length - 1;
-          renderTabContent();
-        });
-        main.querySelector('#slGcZoomIn')?.addEventListener('click', () => {
-          if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.min(8, st.gcodeZoom3d * 1.3); else st.gcodeZoom = Math.min(14, st.gcodeZoom * 1.35);
-          drawEmbeddedGcode();
-        });
-        main.querySelector('#slGcZoomOut')?.addEventListener('click', () => {
-          if (st.gcodeViewMode === '3D') st.gcodeZoom3d = Math.max(0.4, st.gcodeZoom3d / 1.3); else st.gcodeZoom = Math.max(0.6, st.gcodeZoom / 1.35);
-          drawEmbeddedGcode();
-        });
-        main.querySelector('#slGcReset')?.addEventListener('click', () => {
-          if (st.gcodeViewMode === '3D') { st.gcodeYaw = -0.65; st.gcodePitch = 0.68; st.gcodeZoom3d = 1.0; }
-          else { st.gcodeZoom = 1; st.gcodePanX = 0; st.gcodePanY = 0; }
-          drawEmbeddedGcode();
-        });
-        main.querySelector('#slGcSlider')?.addEventListener('input', (e) => { st.gcodeLayerIdx = Number(e.target.value); drawEmbeddedGcode(); });
-        main.querySelector('#slGcPrev')?.addEventListener('click', () => { st.gcodeLayerIdx = Math.max(0, st.gcodeLayerIdx - 1); drawEmbeddedGcode(); });
-        main.querySelector('#slGcNext')?.addEventListener('click', () => { st.gcodeLayerIdx = Math.min(st.gcodeData.layers.length - 1, st.gcodeLayerIdx + 1); drawEmbeddedGcode(); });
-        main.querySelector('#slGcTravel')?.addEventListener('click', (e) => { st.gcodeShowTravel = !st.gcodeShowTravel; e.currentTarget.classList.toggle('active', st.gcodeShowTravel); drawEmbeddedGcode(); });
-        main.querySelector('#slGcGhost')?.addEventListener('click', (e) => { st.gcodeShowGhost = !st.gcodeShowGhost; e.currentTarget.classList.toggle('active', st.gcodeShowGhost); drawEmbeddedGcode(); });
-        main.querySelector('#slGcColorZ')?.addEventListener('click', (e) => { st.gcodeColorByZ = !st.gcodeColorByZ; e.currentTarget.classList.toggle('active', st.gcodeColorByZ); drawEmbeddedGcode(); });
-      }
-
-      // Status & CLI config
-      main.querySelector('#slBtnRefreshStatus').onclick = async () => {
-        await loadStatus(false);
-        renderTabContent();
-      };
-      main.querySelector('#slSaveCliPath').onclick = async () => {
-        const path = main.querySelector('#slCliPathInput').value.trim();
-        st.status = await apiJson('/api/slicer/config', { method: 'POST', body: JSON.stringify({ orcaSlicerPath: path }) });
-        if (appState.config) appState.config.orcaSlicerPath = path;
-        renderTabContent();
-      };
-
-      // Presets
-      main.querySelector('#slPresetSelect').onchange = (e) => { st.selectedPresetId = e.target.value; };
-      main.querySelector('#slPresetLoad').onclick = () => {
-        const id = main.querySelector('#slPresetSelect').value;
-        const p = st.presets.find(x => x.id === id);
-        if (!p) return;
-        st.selectedPresetId = p.id;
-        st.settings = Object.assign(defaultSlicerSettings(), p.settings || {});
-        st.primarySlotIndex = p.primarySlotIndex ?? st.settings.primarySlotIndex ?? 0;
-        st.multiExtruderActive = !!p.multiExtruderActive;
-        st.useAceChangeToolMacro = !!st.settings.useAceChangeToolMacro;
-        toast('Preset načten', p.name, 'success');
-        renderTabContent();
-      };
-      main.querySelector('#slPresetSave').onclick = async () => {
-        syncSettingsFromInputs();
-        const name = main.querySelector('#slPresetName').value.trim() || 'Vlastní preset';
-        const existing = st.presets.find(x => x.name.toLowerCase() === name.toLowerCase());
-        const res = await apiJson('/api/slicer/presets', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: existing ? existing.id : '',
-            name,
-            primarySlotIndex: st.primarySlotIndex,
-            multiExtruderActive: st.multiExtruderActive,
-            settings: Object.assign({}, st.settings, {
-              primarySlotIndex: st.primarySlotIndex,
-              useAceChangeToolMacro: st.useAceChangeToolMacro
-            })
-          })
-        });
-        st.presets = res.presets || [];
-        const saved = st.presets.find(x => x.name.toLowerCase() === name.toLowerCase());
-        if (saved) st.selectedPresetId = saved.id;
-        toast('Preset uložen', name, 'success');
-        renderTabContent();
-      };
-      main.querySelector('#slPresetDel').onclick = async () => {
-        const id = main.querySelector('#slPresetSelect').value;
-        if (!id) return;
-        const res = await apiJson(`/api/slicer/presets?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-        st.presets = res.presets || [];
-        if (st.selectedPresetId === id) st.selectedPresetId = '';
-        renderTabContent();
-      };
-
-      // Category sub-tabs
-      main.querySelectorAll('[data-sl-cat]').forEach(btn => {
-        btn.onclick = () => {
-          syncSettingsFromInputs();
-          st.activeCategory = btn.dataset.slCat;
-          renderTabContent();
-        };
-      });
-
-      // Model picker (.stl client-side, .3mf/.obj via server /api/slicer/parse-model)
-      main.querySelector('#slPickModelFile').onchange = async (e) => {
-        const f = e.target.files?.[0];
-        if (!f) return;
-        st.file = f;
-        st.fileName = f.name;
-        st.useCalibrationCube = false;
-        st.outputName = f.name.replace(/\.[^.]+$/, '') + '.gcode';
-        st.sliceResult = null;
-        st.gcodeData = null;
-        st.viewportMode = 'model';
-        const lower = f.name.toLowerCase();
-        if (lower.endsWith('.stl')) {
-          const buf = await f.arrayBuffer();
-          st.model3d = parseStlBuffer(buf);
-        } else if (lower.endsWith('.3mf') || lower.endsWith('.obj')) {
-          st.model3d = null;
-          renderTabContent();
-          try {
-            const fd = new FormData();
-            fd.append('file', f, f.name);
-            const parsed = await apiJson('/api/slicer/parse-model', { method: 'POST', body: fd });
-            st.model3d = parsedMeshToModel3d(parsed);
-          } catch (err) {
-            toast('3D náhled', err.message, 'warning');
-          }
-        } else {
-          st.model3d = null;
-        }
-        renderTabContent();
-      };
-      main.querySelector('#slUseCube').onclick = () => {
-        st.file = null;
-        st.fileName = 'calibration_cube_20mm.stl';
-        st.useCalibrationCube = true;
-        st.outputName = 'calibration_cube_20mm.gcode';
-        st.model3d = buildCalibrationCubeStlModel(20);
-        st.sliceResult = null;
-        st.gcodeData = null;
-        st.viewportMode = 'model';
-        renderTabContent();
-      };
-
-      main.querySelector('#slScale').oninput = (e) => { st.scale = Math.max(0.05, Number(e.target.value) || 1); drawBedModelPreview(); };
-      main.querySelector('#slRotZ').oninput = (e) => { st.rotationZDeg = Number(e.target.value) || 0; drawBedModelPreview(); };
-      main.querySelector('#slCopies').oninput = (e) => { st.copies = Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))); drawBedModelPreview(); };
-      main.querySelector('#slOffsetX').oninput = (e) => { st.offsetX = Number(e.target.value) || 0; drawBedModelPreview(); };
-      main.querySelector('#slOffsetY').oninput = (e) => { st.offsetY = Number(e.target.value) || 0; drawBedModelPreview(); };
-      main.querySelector('#slOutName').oninput = (e) => { st.outputName = e.target.value; };
-      main.querySelectorAll('[data-sl-scale]').forEach(b => {
-        b.onclick = () => { st.scale = Number(b.dataset.slScale); renderTabContent(); };
-      });
-      main.querySelector('#slRotPlus45').onclick = () => { st.rotationZDeg = (st.rotationZDeg + 45) % 360; renderTabContent(); };
-      main.querySelector('#slMirrorX').onchange = (e) => { st.mirrorX = e.target.checked; drawBedModelPreview(); };
-      main.querySelector('#slCenterBed').onchange = (e) => { st.centerOnBed = e.target.checked; };
-
-      main.querySelector('#slMultiExtruder').onchange = (e) => { st.multiExtruderActive = e.target.checked; drawBedModelPreview(); };
-      main.querySelector('#slAceMacro').onchange = (e) => { st.useAceChangeToolMacro = e.target.checked; };
-
-      main.querySelectorAll('[data-slot-en]').forEach(chk => {
-        chk.onchange = () => { st.slots[Number(chk.dataset.slotEn)].enabled = chk.checked; };
-      });
-      main.querySelectorAll('[data-slot-col]').forEach(inp => {
-        inp.onchange = () => { st.slots[Number(inp.dataset.slotCol)].colorCss = inp.value; drawBedModelPreview(); };
-      });
-      main.querySelectorAll('[data-slot-mat]').forEach(inp => {
-        inp.onchange = () => { st.slots[Number(inp.dataset.slotMat)].material = inp.value.toUpperCase(); };
-      });
-      main.querySelectorAll('[data-slot-noz]').forEach(inp => {
-        inp.onchange = () => { st.slots[Number(inp.dataset.slotNoz)].nozzleTemp = Number(inp.value) || 215; };
-      });
-      main.querySelectorAll('[data-slot-bed]').forEach(inp => {
-        inp.onchange = () => { st.slots[Number(inp.dataset.slotBed)].bedTemp = Number(inp.value) || 60; };
-      });
-      main.querySelectorAll('[data-slot-pri]').forEach(btn => {
-        btn.onclick = () => { st.primarySlotIndex = Number(btn.dataset.slotPri); renderTabContent(); };
-      });
-      main.querySelectorAll('[data-slot-gh]').forEach(btn => {
-        btn.onclick = () => {
-          syncSettingsFromInputs();
-          const idx = Number(btn.dataset.slotGh);
-          openOrcaProfileBrowserModal('FILAMENT', (resolved) => {
-            const sum = resolved.summary || {};
-            const slot = st.slots[idx];
-            if (!slot) return;
-            if (sum.material) slot.material = sum.material;
-            if (sum.nozzleTemp != null) slot.nozzleTemp = sum.nozzleTemp;
-            if (sum.bedTemp != null) slot.bedTemp = sum.bedTemp;
-            if (sum.flowRatio != null) slot.flowRatio = sum.flowRatio;
-            if (sum.pressureAdvance != null) slot.pressureAdvance = sum.pressureAdvance;
-            if (sum.maxVolumetricSpeed != null) slot.maxVolumetricSpeed = sum.maxVolumetricSpeed;
-            slot.profileName = resolved.name;
-            st.filamentProfiles[slot.slotIndex] = { vendor: resolved.vendor, name: resolved.name, slotIndex: slot.slotIndex };
-            renderTabContent();
-          });
-        };
-      });
-
-      main.querySelector('#slPickMachine').onclick = () => {
-        syncSettingsFromInputs();
-        openOrcaProfileBrowserModal('MACHINE', (resolved) => {
-          st.machineProfile = { vendor: resolved.vendor, name: resolved.name };
-          st.settings.machineProfileName = resolved.name;
-          const sum = resolved.summary || {};
-          if (sum.bedWidth) {
-            st.snapshot.bedMinX = sum.bedMinX ?? 0;
-            st.snapshot.bedMinY = sum.bedMinY ?? 0;
-            st.snapshot.bedWidth = sum.bedWidth;
-            st.snapshot.bedDepth = sum.bedDepth;
-            st.snapshot.bedMaxX = st.snapshot.bedMinX + sum.bedWidth;
-            st.snapshot.bedMaxY = st.snapshot.bedMinY + sum.bedDepth;
-          }
-          if (sum.maxPrintHeight) st.snapshot.maxPrintHeight = sum.maxPrintHeight;
-          if (sum.nozzleDiameter) st.snapshot.nozzleDiameter = sum.nozzleDiameter;
-          if (sum.retractLength != null) st.settings.retractLength = sum.retractLength;
-          if (sum.retractSpeed != null) st.settings.retractSpeed = sum.retractSpeed;
-          renderTabContent();
-        });
-      };
-
-      main.querySelector('#slPickProcess').onclick = () => {
-        syncSettingsFromInputs();
-        openOrcaProfileBrowserModal('PROCESS', (resolved) => {
-          st.processProfile = { vendor: resolved.vendor, name: resolved.name };
-          st.settings.processProfileName = resolved.name;
-          const sum = resolved.summary || {};
-          if (sum.layerHeight != null) st.settings.layerHeight = sum.layerHeight;
-          if (sum.firstLayerHeight != null) st.settings.firstLayerHeight = sum.firstLayerHeight;
-          if (sum.perimeters != null) st.settings.perimeters = sum.perimeters;
-          if (sum.topSolidLayers != null) st.settings.topSolidLayers = sum.topSolidLayers;
-          if (sum.bottomSolidLayers != null) st.settings.bottomSolidLayers = sum.bottomSolidLayers;
-          if (sum.fillDensity != null) st.settings.fillDensity = sum.fillDensity;
-          if (sum.fillPattern) st.settings.fillPattern = sum.fillPattern;
-          if (sum.printSpeed != null) st.settings.printSpeed = sum.printSpeed;
-          if (sum.travelSpeed != null) st.settings.travelSpeed = sum.travelSpeed;
-          if (sum.firstLayerSpeed != null) st.settings.firstLayerSpeed = sum.firstLayerSpeed;
-          if (sum.supportEnabled != null) st.settings.supportEnabled = sum.supportEnabled;
-          if (sum.supportType) st.settings.supportType = sum.supportType;
-          if (sum.brimWidth != null) st.settings.brimWidth = sum.brimWidth;
-          if (sum.wipeTowerEnabled != null) st.settings.wipeTowerEnabled = sum.wipeTowerEnabled;
-          if (sum.wipeTowerWidth != null) st.settings.wipeTowerWidth = sum.wipeTowerWidth;
-          renderTabContent();
-        });
-      };
-
-      main.querySelector('#slRunSlice').onclick = async () => {
-        syncSettingsFromInputs();
-        st.slicing = true;
-        st.sliceError = '';
-        st.gcodeData = null;
-        renderTabContent();
-        try {
-          const fd = new FormData();
-          fd.append('useCalibrationCube', st.useCalibrationCube || !st.file ? 'true' : 'false');
-          if (!st.useCalibrationCube && st.file) {
-            fd.append('file', st.file, st.fileName);
-          }
-          const params = {
-            outputName: st.outputName,
-            scale: st.scale,
-            rotationZDeg: st.rotationZDeg,
-            mirrorX: st.mirrorX,
-            offsetX: st.offsetX,
-            offsetY: st.offsetY,
-            copies: st.copies,
-            centerOnBed: st.centerOnBed,
-            multiExtruderActive: st.multiExtruderActive,
-            snapshotOverrides: {
-              bedMinX: st.snapshot.bedMinX,
-              bedMinY: st.snapshot.bedMinY,
-              bedWidth: st.snapshot.bedWidth,
-              bedDepth: st.snapshot.bedDepth,
-              maxPrintHeight: st.snapshot.maxPrintHeight,
-              nozzleDiameter: st.snapshot.nozzleDiameter
-            },
-            slots: st.slots,
-            settings: Object.assign({}, st.settings, {
-              primarySlotIndex: st.primarySlotIndex,
-              useAceChangeToolMacro: st.useAceChangeToolMacro,
-              machineProfileName: st.machineProfile?.name || st.settings.machineProfileName || '',
-              processProfileName: st.processProfile?.name || st.settings.processProfileName || ''
-            }),
-            machineProfile: st.machineProfile,
-            processProfile: st.processProfile,
-            filamentProfiles: Object.values(st.filamentProfiles)
-          };
-          fd.append('params', JSON.stringify(params));
-          st.sliceResult = await apiJson('/api/slicer/slice', { method: 'POST', body: fd });
-          st.viewportMode = 'gcode';
-          await loadSliceGcodePreview(st.sliceResult.jobId);
-        } catch (err) {
-          st.sliceError = err.message || String(err);
-          st.slicing = false;
-          renderTabContent();
-          return;
-        }
-        st.slicing = false;
-        renderTabContent();
-      };
-
-      if (st.sliceResult) {
-        const res = st.sliceResult;
-        main.querySelector('#slRes3D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, true);
-        main.querySelector('#slRes2D').onclick = () => openGcodePreviewModal(res.outputName, `/api/slicer/gcode-preview?jobId=${encodeURIComponent(res.jobId)}`, false);
-        main.querySelector('#slResHeader').onclick = () => {
-          openModal(`
-            <div class="card-header"><h3 class="card-title">${esc(res.outputName)}</h3><button class="btn btn-sm" id="mClose">✕</button></div>
-            <pre class="console-log" style="max-height:60vh">${esc((res.gcodeHead || '') + '\n\n--- CLI Log ---\n' + (res.logs || ''))}</pre>
-          `, true);
-          document.getElementById('mClose').onclick = closeModal;
-        };
-        const uploadJob = async (startPrint) => {
-          if (startPrint && !confirm((s.confirmUploadPrint || 'Upload "{name}" and start print?').replace('{name}', res.outputName))) return;
-          try {
-            await apiJson('/api/slicer/upload', {
-              method: 'POST',
-              body: JSON.stringify({ jobId: res.jobId, filename: res.outputName, startPrint })
-            });
-            toast(s.uploaded || 'Nahráno', res.outputName, 'success');
-            if (startPrint) {
-              appState.tab = 'printer';
-              renderChrome();
-              renderActiveTab();
-            }
-          } catch (err) {
-            toast(s.uploadError || 'Chyba nahrání', err.message, 'error');
-          }
-        };
-        main.querySelector('#slResUpload').onclick = () => uploadJob(false);
-        main.querySelector('#slResUploadPrint').onclick = () => uploadJob(true);
-      }
-    };
-
-    if (!st.initialized) {
-      main.innerHTML = `<div class="card subtext" style="text-align:center;padding:30px">${esc(s.loading || 'Načítám Orca Slicer...')}</div>`;
-      await loadStatus(false);
-    }
-    renderTabContent();
   }
 
   function openCameraFullscreenModal() {
@@ -4450,9 +2914,12 @@
               </select>
             </div>
           </div>
-
+          ${(() => {
+            const smFiles = isSnapmakerCloudActive();
+            const canUploadRoot = !smFiles ? (appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') : (appState.filesRoot === 'gcodes');
+            return `
           <div class="row">
-            ${(appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') ? `
+            ${canUploadRoot ? `
               <label class="btn btn-sm btn-primary" style="cursor:pointer">
                 ${esc(appState.filesRoot === 'gcodes' ? (s.uploadGcode || 'Nahrát G-code') : (s.uploadConfig || 'Nahrát Config'))}
                 <input type="file" id="inpFileUpload" class="hidden"/>
@@ -4463,7 +2930,6 @@
                 ${esc(s.uploadAndPrint || 'Nahrát a tisknout')}
                 <input type="file" id="inpFileUploadPrint" class="hidden"/>
               </label>
-              <button class="btn btn-sm btn-tonal" id="btnOpenSlicer">🔪 ${esc(s.orcaSlicerBtn || 'Orca Slicer')}</button>
             ` : ''}
             ${(appState.filesRoot === 'gcodes' || appState.filesRoot === 'config') ? `
               <button class="btn btn-sm" id="btnNewFolder">${esc(s.newFolder || '+ Nová složka')}</button>
@@ -4476,9 +2942,11 @@
             </button>
           </div>
 
+          ${canUploadRoot ? `
           <div class="dropzone" id="fileDropzone">
             <span>${esc(s.dropzoneHint || 'Drop file here to upload')}${appState.filesRoot === 'gcodes' ? ` ${esc(s.dropzonePrintHint || '')}` : ''}</span>
           </div>
+          ` : ''}
 
           <div class="row">
             ${typeFilters.map(([tf, lbl]) => `
@@ -4495,11 +2963,12 @@
               <button class="btn btn-sm" id="btnToggleSelectAll">
                 ${appState.filesSelected.size === files.length && files.length > 0 ? esc(s.deselectAll || 'Zrušit vše') : esc(s.selectAll || 'Vybrat vše')}
               </button>
-              <button class="btn btn-sm btn-tonal" id="btnDownloadSelected">${esc(s.download)} (${appState.filesSelected.size})</button>
+              ${!smFiles ? `<button class="btn btn-sm btn-tonal" id="btnDownloadSelected">${esc(s.download)} (${appState.filesSelected.size})</button>` : ''}
               <button class="btn btn-sm" id="btnMoveSelected">${esc(s.move)} (${appState.filesSelected.size})</button>
               <button class="btn btn-sm btn-danger-soft" id="btnDelSelected">${esc(s.delete)} (${appState.filesSelected.size})</button>
             </div>
-          ` : ''}
+          ` : ''}`;
+          })()}
 
           ${(dir && !search && typeFilter === 'ALL') ? `
             <div class="row">
@@ -4553,18 +3022,19 @@
             const checked = appState.filesSelected.has(f.path);
             const downloaded = isFileDownloaded(appState.filesRoot, f.path);
 
-            let thumbHtml = `<div class="file-thumb">${isVideo ? '🎬' : '📄'}</div>`;
-            if (isImage) {
+            const smFilesRow = isSnapmakerCloudActive();
+            let thumbHtml = `<div class="file-thumb">${isVideo ? '🎬' : (isGcode ? 'G' : '📄')}</div>`;
+            if (!smFilesRow && isImage) {
               const imgUrl = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(f.path)}&inline=1`;
               thumbHtml = `<img class="file-thumb" src="${imgUrl}" data-view-image="${esc(f.path)}" style="cursor:pointer" alt=""/>`;
-            } else if (isVideo) {
+            } else if (!smFilesRow && isVideo) {
               const base = f.path.replace(/\.[^.]+$/, '').toLowerCase();
               const thumbRel = itemByPathLower.get(`${base}.jpg`) || itemByPathLower.get(`${base}.jpeg`) || itemByPathLower.get(`${base}.png`);
               if (thumbRel) {
                 const vThumbUrl = `/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(thumbRel)}&inline=1`;
                 thumbHtml = `<img class="file-thumb" src="${vThumbUrl}" data-play-video="${esc(f.path)}" style="cursor:pointer" alt=""/>`;
               }
-            } else if (appState.filesRoot === 'gcodes' && isGcode) {
+            } else if (!smFilesRow && appState.filesRoot === 'gcodes' && isGcode) {
               thumbHtml = `<img class="file-thumb" src="/api/files/thumbnail?path=${encodeURIComponent(f.path)}" onerror="this.outerHTML='<div class=file-thumb>G</div>'" alt=""/>`;
             }
 
@@ -4581,11 +3051,11 @@
                 </div>
                 ${!appState.filesSelectionMode ? `
                   <div class="row">
-                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button><button class="btn btn-sm btn-tonal" data-preview-gcode="${esc(f.path)}">${esc(s.gcodePreviewBtn || '2D/3D')}</button><button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
-                    ${isVideo ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">${esc(s.playVideo || 'Play')}</button>` : ''}
-                    ${isImage ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">${esc(s.viewImage || 'View')}</button>` : ''}
-                    ${isTextEditable ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
-                    <a class="btn btn-sm" data-dl-path="${esc(f.path)}" href="/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(f.path)}">${esc(s.download)}</a>
+                    ${(appState.filesRoot === 'gcodes' && isGcode) ? `<button class="btn btn-sm btn-primary" data-print-path="${esc(f.path)}">${esc(s.startPrint)}</button>${!smFilesRow ? `<button class="btn btn-sm btn-tonal" data-preview-gcode="${esc(f.path)}">2D</button>` : ''}<button class="btn btn-sm" data-queue-path="${esc(f.path)}" title="${esc(s.addToQueue || 'Do fronty')}">+Q</button>` : ''}
+                    ${(!smFilesRow && isVideo) ? `<button class="btn btn-sm btn-tonal" data-play-video="${esc(f.path)}">${esc(s.playVideo || 'Play')}</button>` : ''}
+                    ${(!smFilesRow && isImage) ? `<button class="btn btn-sm btn-tonal" data-view-image="${esc(f.path)}">${esc(s.viewImage || 'View')}</button>` : ''}
+                    ${(!smFilesRow && isTextEditable) ? `<button class="btn btn-sm btn-tonal" data-edit-text="${esc(f.path)}">${esc(s.edit || 'Upravit')}</button>` : ''}
+                    ${!smFilesRow ? `<a class="btn btn-sm" data-dl-path="${esc(f.path)}" href="/api/files/download?root=${encodeURIComponent(appState.filesRoot)}&path=${encodeURIComponent(f.path)}">${esc(s.download)}</a>` : ''}
                     <button class="btn btn-sm" data-move-path="${esc(f.path)}">${esc(s.move)}</button>
                     <button class="btn btn-sm btn-danger-soft" data-del-path="${esc(f.path)}">✕</button>
                   </div>
@@ -4675,19 +3145,16 @@
     document.getElementById('inpFileUploadPrint')?.addEventListener('change', (e) => {
       if (e.target.files?.[0]) uploadFile(e.target.files[0], true);
     });
-    document.getElementById('btnOpenSlicer')?.addEventListener('click', () => {
-      appState.tab = 'slicer';
-      renderChrome();
-      renderActiveTab();
-    });
     const dz = document.getElementById('fileDropzone');
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
-    dz.ondragleave = () => dz.classList.remove('dragover');
-    dz.ondrop = (e) => {
-      e.preventDefault();
-      dz.classList.remove('dragover');
-      if (e.dataTransfer.files?.[0]) uploadFile(e.dataTransfer.files[0], null);
-    };
+    if (dz) {
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+      dz.ondragleave = () => dz.classList.remove('dragover');
+      dz.ondrop = (e) => {
+        e.preventDefault();
+        dz.classList.remove('dragover');
+        if (e.dataTransfer.files?.[0]) uploadFile(e.dataTransfer.files[0], null);
+      };
+    }
 
     main.querySelectorAll('[data-open-dir]').forEach(el => {
       el.onclick = () => { appState.filesDir = el.dataset.openDir; renderFilesTab(); };
@@ -4898,7 +3365,7 @@
       </div>
       <div class="col-stack">
         <div class="row" style="align-items:flex-start;gap:14px">
-          <img src="/api/files/thumbnail?path=${encodeURIComponent(path)}" onerror="this.style.display='none'" style="width:110px;height:110px;border-radius:10px;object-fit:cover;background:#0a0e16;border:1px solid var(--border)" alt=""/>
+          ${!isSnapmakerCloudActive() ? `<img src="/api/files/thumbnail?path=${encodeURIComponent(path)}" onerror="this.style.display='none'" style="width:110px;height:110px;border-radius:10px;object-fit:cover;background:#0a0e16;border:1px solid var(--border)" alt=""/>` : ''}
           <div class="col-stack" style="flex:1;min-width:0">
             <strong style="word-break:break-word">${esc(path)}</strong>
             <div id="mPrintMeta" class="subtext">${esc(s.loadingMetadata || 'Loading metadata...')}</div>
@@ -5169,11 +3636,12 @@
               <h3 class="card-title">${esc(s.homingMotionTitle || 'Homing & Motion')}</h3>
               <span class="subtext" id="ctrlCoordLine">Homed: ${esc(p.homedAxes ? p.homedAxes.toUpperCase() : '—')} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}</span>
             </div>
-            <div class="row" style="margin-bottom:12px">
+            <div class="row" style="margin-bottom:12px;flex-wrap:wrap">
               <button class="btn btn-primary btn-sm" data-home="">${esc(s.homeAll)}</button>
               <button class="btn btn-sm" data-home="X">Home X</button>
               <button class="btn btn-sm" data-home="Y">Home Y</button>
               <button class="btn btn-sm" data-home="Z">Home Z</button>
+              <button class="btn btn-sm btn-danger-soft" id="btnCtrlMotorsOff" ${p.printState === 'printing' ? 'disabled' : ''}>${esc(s.motorsOff || 'Motory Off (M84)')}</button>
             </div>
             <div class="row" style="margin-bottom:12px">
               <span class="subtext">${esc(s.stepMmLabel || 'Step (mm):')}</span>
@@ -5208,11 +3676,110 @@
               <span class="subtext">${esc(s.lengthMmLabel || 'Length (mm):')}</span>
               ${[5, 10, 25, 50].map(v => `<button class="chip ${ext === v ? 'active' : ''}" data-ext-dist="${v}">${v}</button>`).join('')}
             </div>
-            <div class="row">
+            <div class="row" style="margin-bottom:10px">
               <button class="btn btn-tonal" id="btnExtrude">Extrude +${ext} mm</button>
               <button class="btn" id="btnRetract">Retract -${ext} mm</button>
             </div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              <button class="btn btn-sm" data-ctrl-preheat="pla">PLA (210/60)</button>
+              <button class="btn btn-sm" data-ctrl-preheat="petg">PETG (240/80)</button>
+              <button class="btn btn-sm" data-ctrl-preheat="abs">ABS (260/100)</button>
+              <button class="btn btn-sm" data-ctrl-preheat="tpu">TPU (225/50)</button>
+              <button class="btn btn-sm btn-tonal" id="btnCtrlCooldown">${esc(s.cooldown || 'Vypnout topení')}</button>
+            </div>
           </div>
+
+          <div class="card col-stack">
+            <div class="card-header">
+              <h3 class="card-title">${esc(s.liveTuningTitle || 'Live Ladění (Z-Offset, Rychlost, Flow)')}</h3>
+              <span class="subtext" id="ctrlZOffsetReadout">Z-Offset: <strong>${(Number(p.zOffset) || 0) >= 0 ? '+' : ''}${(Number(p.zOffset) || 0).toFixed(3)} mm</strong></span>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <button class="btn btn-sm" data-ctrl-z="-0.05">-0.05</button>
+              <button class="btn btn-sm" data-ctrl-z="-0.01">-0.01</button>
+              <button class="btn btn-sm" data-ctrl-z="0.01">+0.01</button>
+              <button class="btn btn-sm" data-ctrl-z="0.05">+0.05</button>
+            </div>
+            <div>
+              <div class="row-between">
+                <span class="subtext">${esc(s.speedFactorLabel || 'Rychlost (M220)')}</span>
+                <div class="row" style="gap:6px"><strong id="ctrlSpeedVal">${Number(p.speedFactor) || 100}%</strong><button type="button" class="btn btn-sm" id="btnCtrlResetSpeed" style="padding:1px 6px;font-size:11px">100%</button></div>
+              </div>
+              <div class="slider-row"><input type="range" min="10" max="300" value="${Number(p.speedFactor) || 100}" id="rngCtrlSpeed"/></div>
+            </div>
+            <div>
+              <div class="row-between">
+                <span class="subtext">${esc(s.flowFactorLabel || 'Flow / Extruze (M221)')}</span>
+                <div class="row" style="gap:6px"><strong id="ctrlFlowVal">${Number(p.extrudeFactor) || 100}%</strong><button type="button" class="btn btn-sm" id="btnCtrlResetFlow" style="padding:1px 6px;font-size:11px">100%</button></div>
+              </div>
+              <div class="slider-row"><input type="range" min="50" max="200" value="${Number(p.extrudeFactor) || 100}" id="rngCtrlFlow"/></div>
+            </div>
+          </div>
+
+          <div class="card col-stack">
+            <div class="card-header"><h3 class="card-title">${esc(s.motionTuningTitle || 'Kinematika, Pressure Advance & Retrakce')}</h3></div>
+            <div class="row">
+              <div class="field"><label>${esc(s.maxVelocityLabel || 'Max Velocity (mm/s)')}</label><input class="input" type="number" step="10" min="1" id="inpCtrlMaxVel" value="${Math.round(Number(p.maxVelocity) || 300)}"/></div>
+              <div class="field"><label>${esc(s.maxAccelLabel || 'Max Accel (mm/s²)')}</label><input class="input" type="number" step="100" min="1" id="inpCtrlMaxAccel" value="${Math.round(Number(p.maxAccel) || 3000)}"/></div>
+            </div>
+            <div class="row">
+              <div class="field"><label>${esc(s.scvLabel || 'Square Corner Vel (mm/s)')}</label><input class="input" type="number" step="0.5" min="0.1" id="inpCtrlScv" value="${(Number(p.squareCornerVelocity) || 5).toFixed(1)}"/></div>
+              ${p.minCruiseRatio != null
+                ? `<div class="field"><label>Min Cruise Ratio</label><input class="input" type="number" step="0.05" min="0" max="0.99" id="inpCtrlCruise" value="${Number(p.minCruiseRatio).toFixed(2)}"/></div>`
+                : `<div class="field"><label>Max Accel To Decel</label><input class="input" type="number" step="100" min="1" id="inpCtrlDecel" value="${Math.round(Number(p.maxAccelToDecel) || 1500)}"/></div>`
+              }
+            </div>
+            <div class="row" style="justify-content:flex-end">
+              <button type="button" class="btn btn-tonal btn-sm" id="btnCtrlApplyLimits">${esc(s.applyLimitsBtn || 'Aplikovat limity (M204/SET_VEL)')}</button>
+            </div>
+            <div class="row" style="border-top:1px solid var(--border);padding-top:10px">
+              <div class="field"><label>Pressure Advance</label><input class="input" type="number" step="0.005" min="0" id="inpCtrlPa" value="${(Number(p.pressureAdvance) || 0).toFixed(3)}"/></div>
+              <div class="field"><label>Smooth Time (s)</label><input class="input" type="number" step="0.005" min="0.005" id="inpCtrlPaSmooth" value="${(Number(p.smoothTime) || 0.04).toFixed(3)}"/></div>
+              <button type="button" class="btn btn-tonal btn-sm" id="btnCtrlApplyPa" style="align-self:flex-end">${esc(s.set || 'Nastavit')} PA</button>
+            </div>
+            ${p.hasFirmwareRetraction ? `
+              <div class="row" style="border-top:1px solid var(--border);padding-top:10px">
+                <div class="field"><label>Retract (mm)</label><input class="input" type="number" step="0.1" min="0" id="inpCtrlRetLen" value="${(Number(p.retractLength) || 0).toFixed(2)}"/></div>
+                <div class="field"><label>Retract Speed</label><input class="input" type="number" step="5" min="1" id="inpCtrlRetSpd" value="${Math.round(Number(p.retractSpeed) || 20)}"/></div>
+                <div class="field"><label>Unretract Extra</label><input class="input" type="number" step="0.05" min="0" id="inpCtrlUnretExtra" value="${(Number(p.unretractExtraLength) || 0).toFixed(2)}"/></div>
+                <div class="field"><label>Unretract Speed</label><input class="input" type="number" step="5" min="1" id="inpCtrlUnretSpd" value="${Math.round(Number(p.unretractSpeed) || 10)}"/></div>
+                <button type="button" class="btn btn-tonal btn-sm" id="btnCtrlApplyRet" style="align-self:flex-end">${esc(s.set || 'Nastavit')} FW Retract</button>
+              </div>
+            ` : ''}
+          </div>
+
+          ${((p.fans && p.fans.length > 0) || (p.lights && p.lights.length > 0)) ? `
+            <div class="card col-stack">
+              <div class="card-header"><h3 class="card-title">${esc(s.fansAndLightsTitle || 'Ventilátory & Osvětlení')}</h3></div>
+              ${(p.fans || []).map(f => {
+                const pctVal = Math.round((Number(f.speed) || 0) * 100);
+                return `
+                  <div>
+                    <div class="row-between">
+                      <span style="font-size:13px;font-weight:600">${esc(f.label || f.objectName)}</span>
+                      <span class="subtext"><strong data-ctrl-fan-val="${esc(f.objectName)}">${pctVal}%</strong>${f.rpm != null ? ` • ${f.rpm} RPM` : ''}</span>
+                    </div>
+                    ${f.controllable ? `<div class="slider-row"><input type="range" min="0" max="100" value="${pctVal}" data-ctrl-fan="${esc(f.objectName)}"/></div>` : `<div class="progress-track" style="margin-top:6px"><div class="progress-fill" style="width:${pctVal}%"></div></div>`}
+                  </div>
+                `;
+              }).join('')}
+              ${(p.lights || []).map(l => {
+                const lPct = Math.round((Number(l.brightness) || 0) * 100);
+                return `
+                  <div class="col-stack" style="gap:4px">
+                    <div class="row-between">
+                      <span style="font-size:13px;font-weight:600">${esc(l.label || l.objectName)}</span>
+                      <span class="subtext"><strong data-ctrl-light-val="${esc(l.objectName)}">${lPct}%</strong></span>
+                    </div>
+                    <div class="row">
+                      <input type="range" min="0" max="100" value="${lPct}" data-ctrl-light="${esc(l.objectName)}" style="flex:1;accent-color:var(--primary)"/>
+                      <button class="btn btn-sm" data-ctrl-light-toggle="${esc(l.objectName)}" data-cur="${l.brightness}">${l.brightness > 0.05 ? 'Off' : 'On'}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
 
           ${powerDevices.length > 0 ? `
             <div class="card col-stack">
@@ -5413,6 +3980,72 @@
     main.querySelectorAll('[data-ext-dist]').forEach(b => b.onclick = () => { appState.extrudeDist = Number(b.dataset.extDist); renderControlTab(); });
     document.getElementById('btnExtrude').onclick = () => sendCmd('extrude', { dist: appState.extrudeDist });
     document.getElementById('btnRetract').onclick = () => sendCmd('extrude', { dist: -appState.extrudeDist });
+    document.getElementById('btnCtrlMotorsOff')?.addEventListener('click', () => sendCmd('motors_off'));
+    document.getElementById('btnCtrlCooldown')?.addEventListener('click', () => sendCmd('cooldown'));
+    main.querySelectorAll('[data-ctrl-preheat]').forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.ctrlPreheat === 'pla') sendCmd('preheat', { nozzle: 210, bed: 60 });
+        if (b.dataset.ctrlPreheat === 'petg') sendCmd('preheat', { nozzle: 240, bed: 80 });
+        if (b.dataset.ctrlPreheat === 'abs') sendCmd('preheat', { nozzle: 260, bed: 100 });
+        if (b.dataset.ctrlPreheat === 'tpu') sendCmd('preheat', { nozzle: 225, bed: 50 });
+      };
+    });
+    main.querySelectorAll('[data-ctrl-z]').forEach(b => { b.onclick = () => sendCmd('z_offset', { delta: Number(b.dataset.ctrlZ) }); });
+    const rngCtrlSpd = document.getElementById('rngCtrlSpeed');
+    if (rngCtrlSpd) {
+      rngCtrlSpd.oninput = () => { const el = document.getElementById('ctrlSpeedVal'); if (el) el.textContent = `${rngCtrlSpd.value}%`; };
+      rngCtrlSpd.onchange = () => sendCmd('speed_factor', { percent: Number(rngCtrlSpd.value) });
+    }
+    const rngCtrlFlw = document.getElementById('rngCtrlFlow');
+    if (rngCtrlFlw) {
+      rngCtrlFlw.oninput = () => { const el = document.getElementById('ctrlFlowVal'); if (el) el.textContent = `${rngCtrlFlw.value}%`; };
+      rngCtrlFlw.onchange = () => sendCmd('extrude_factor', { percent: Number(rngCtrlFlw.value) });
+    }
+    document.getElementById('btnCtrlResetSpeed')?.addEventListener('click', () => sendCmd('speed_factor', { percent: 100 }));
+    document.getElementById('btnCtrlResetFlow')?.addEventListener('click', () => sendCmd('extrude_factor', { percent: 100 }));
+    document.getElementById('btnCtrlApplyLimits')?.addEventListener('click', () => {
+      const payload = {
+        velocity: Number(document.getElementById('inpCtrlMaxVel')?.value || 0),
+        accel: Number(document.getElementById('inpCtrlMaxAccel')?.value || 0),
+        scv: Number(document.getElementById('inpCtrlScv')?.value || 0)
+      };
+      const crEl = document.getElementById('inpCtrlCruise');
+      const decEl = document.getElementById('inpCtrlDecel');
+      if (crEl) payload.minCruiseRatio = Number(crEl.value);
+      if (decEl) payload.accelToDecel = Number(decEl.value);
+      sendCmd('velocity_limit', payload);
+    });
+    document.getElementById('btnCtrlApplyPa')?.addEventListener('click', () => {
+      sendCmd('pressure_advance', {
+        advance: Number(document.getElementById('inpCtrlPa')?.value || 0),
+        smoothTime: Number(document.getElementById('inpCtrlPaSmooth')?.value || 0.04)
+      });
+    });
+    document.getElementById('btnCtrlApplyRet')?.addEventListener('click', () => {
+      sendCmd('retraction', {
+        retractLength: Number(document.getElementById('inpCtrlRetLen')?.value || 0),
+        retractSpeed: Number(document.getElementById('inpCtrlRetSpd')?.value || 20),
+        unretractExtra: Number(document.getElementById('inpCtrlUnretExtra')?.value || 0),
+        unretractSpeed: Number(document.getElementById('inpCtrlUnretSpd')?.value || 10)
+      });
+    });
+    main.querySelectorAll('[data-ctrl-fan]').forEach(inp => {
+      inp.oninput = () => {
+        const lbl = main.querySelector(`[data-ctrl-fan-val="${CSS.escape(inp.dataset.ctrlFan)}"]`);
+        if (lbl) lbl.textContent = `${inp.value}%`;
+      };
+      inp.onchange = () => sendCmd('fan', { objectName: inp.dataset.ctrlFan, speed: Number(inp.value) / 100 });
+    });
+    main.querySelectorAll('[data-ctrl-light]').forEach(inp => {
+      inp.oninput = () => {
+        const lbl = main.querySelector(`[data-ctrl-light-val="${CSS.escape(inp.dataset.ctrlLight)}"]`);
+        if (lbl) lbl.textContent = `${inp.value}%`;
+      };
+      inp.onchange = () => sendCmd('light', { objectName: inp.dataset.ctrlLight, brightness: Number(inp.value) / 100 });
+    });
+    main.querySelectorAll('[data-ctrl-light-toggle]').forEach(btn => {
+      btn.onclick = () => sendCmd('light', { objectName: btn.dataset.ctrlLightToggle, brightness: Number(btn.dataset.cur) > 0.05 ? 0 : 1 });
+    });
     document.getElementById('btnBedMesh').onclick = () => sendCmd('bed_mesh');
     document.getElementById('btnProbeWizard')?.addEventListener('click', openProbeWizardModal);
     document.getElementById('btnZTiltAdjust')?.addEventListener('click', () => sendCmd('z_tilt_adjust'));
@@ -5777,26 +4410,61 @@
     return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
   }
 
+  function formatChannelStateInfo(s, chState) {
+    const low = String(chState || '').trim().toLowerCase();
+    switch (low) {
+      case 'load_finish':
+        return { label: s.channelStateLoadFinish || 'Zavedeno', cls: 'is-ok' };
+      case 'preload_finish':
+        return { label: s.channelStatePreloadFinish || 'Přednabito', cls: 'is-ok' };
+      case 'wait_insert':
+        return { label: s.channelStateWaitInsert || 'Čeká na vložení', cls: '' };
+      case 'unload_doing':
+        return { label: s.channelStateUnloadDoing || 'Vysouvání — vytáhněte ručně', cls: 'is-warn' };
+      default:
+        return { label: String(chState || '').trim(), cls: '' };
+    }
+  }
+
+  function formatToolSourceBadge(s, tool) {
+    if (!tool) return '';
+    if (tool.aceIndex != null && tool.aceSlot != null && !tool.feeder && !tool.manual) {
+      const lbl = (s.aceSourceLabel || 'ACE #{unit} #{slot}')
+        .replace('{unit}', String(tool.aceIndex + 1))
+        .replace('{slot}', String(tool.aceSlot + 1));
+      return `<span class="spool-source-pill is-ace">${esc(lbl)}</span>`;
+    }
+    if (tool.feeder) {
+      return `<span class="spool-source-pill is-feeder">${esc(s.feederSourceLabel || 'Feeder')}</span>`;
+    }
+    if (tool.manual) {
+      return `<span class="spool-source-pill">${esc(s.manualSourceLabel || 'Ručně')}</span>`;
+    }
+    return '';
+  }
+
   function renderMultiAceSection(s, p) {
     const units = p.aceUnitStates || [];
     const ma = p.multiAce || {};
     if (!units.length && !(p.aceUnits && p.aceUnits.length) && !ma.detected) return '';
     appState.aceDryerDrafts = appState.aceDryerDrafts || {};
+    appState.aceAutoDryDrafts = appState.aceAutoDryDrafts || {};
+    appState.aceDryerOpen = appState.aceDryerOpen || {};
 
     const activeHeadHtml = (ma.currentIndex !== null && ma.currentIndex !== undefined)
-      ? `<span class="chip active">${esc(s.aceActiveHeadLabel || 'Aktivní v hlavě')}: T${ma.currentIndex} (ACE #${Math.floor(ma.currentIndex / 4) + 1} #${(ma.currentIndex % 4) + 1})</span>`
+      ? `<span class="spool-state-pill is-ok">${esc(s.aceActiveHeadLabel || 'Aktivní v hlavě')}: T${ma.currentIndex} (ACE #${Math.floor(ma.currentIndex / 4) + 1} #${(ma.currentIndex % 4) + 1})</span>`
       : '';
 
     const orchChips = [];
-    if (ma.mode) orchChips.push(`<span class="chip chip-muted">Mode: ${esc(ma.mode)}</span>`);
+    if (ma.mode) orchChips.push(`<span class="spool-state-pill">Mode: ${esc(ma.mode)}</span>`);
     if (ma.headSource) {
-      const mPart = (ma.headManual !== null && ma.headManual !== undefined) ? ` (#${ma.headManual})` : '';
-      orchChips.push(`<span class="chip chip-muted">Head: ${esc(ma.headSource)}${esc(mPart)}</span>`);
+      const mPart = (!String(ma.headSource).includes('→') && ma.headManual !== null && ma.headManual !== undefined) ? ` (#${ma.headManual})` : '';
+      orchChips.push(`<span class="spool-state-pill">Head: ${esc(ma.headSource)}${esc(mPart)}</span>`);
     }
     if (ma.swapInProgress) {
-      orchChips.push(`<span class="chip chip-warning">${esc(s.aceSwapInProgress || 'Probíhá výměna')}${ma.swapPhase ? `: ${esc(ma.swapPhase)}` : ''}</span>`);
+      orchChips.push(`<span class="spool-state-pill is-warn">${esc(s.aceSwapInProgress || 'Probíhá výměna')}${ma.swapPhase ? `: ${esc(ma.swapPhase)}` : ''}</span>`);
     } else if (ma.lastSwapResult) {
-      orchChips.push(`<span class="chip chip-muted">${esc(ma.lastSwapResult)}</span>`);
+      orchChips.push(`<span class="spool-state-pill">${esc(ma.lastSwapResult)}</span>`);
     }
 
     let changeToolHtml = '';
@@ -5819,17 +4487,38 @@
         const actionBusy = !!actionLow && !['idle', 'stop', 'none', 'ready'].includes(actionLow);
         const dryerLow = String(unit.dryerStatus || '').trim().toLowerCase();
         const dryerRunning = (Number(unit.dryerRemainSec) > 0) || (!!dryerLow && !['stop', 'stopped', 'off', 'idle', 'none'].includes(dryerLow));
+        const hasDryer = unit.hasDryer !== false;
+        const hasHumidity = !!(unit.hasHumidity && unit.humidity !== null && unit.humidity !== undefined);
 
         const draft = appState.aceDryerDrafts[unit.index] || {};
         const dTemp = draft.temp !== undefined ? draft.temp : (unit.dryerTargetTemp > 0 ? unit.dryerTargetTemp : 50);
         const dDur = draft.dur !== undefined ? draft.dur : (unit.dryerDurationMin > 0 ? unit.dryerDurationMin : 240);
 
+        const adDraft = appState.aceAutoDryDrafts[unit.index] || {};
+        const adEnabled = adDraft.enabled !== undefined ? !!adDraft.enabled : !!unit.autoDryEnabled;
+        const adRhStart = adDraft.rhStart !== undefined ? adDraft.rhStart : (unit.autoDryRhStart ?? 45);
+        const adRhEnd = adDraft.rhEnd !== undefined ? adDraft.rhEnd : (unit.autoDryRhEnd ?? 35);
+        const adTemp = adDraft.temp !== undefined ? adDraft.temp : (unit.autoDryTemp ?? 50);
+        const adAddTime = adDraft.addTime !== undefined ? adDraft.addTime : (unit.autoDryAddTime ?? 60);
+
+        const dryerUserOpen = appState.aceDryerOpen[unit.index];
+        const dryerExpanded = dryerUserOpen !== undefined ? !!dryerUserOpen : (dryerRunning || !!unit.autoDryRunning);
+        const dryerSummaryText = dryerRunning
+          ? `${s.dryingLabel || 'Sušení'}: ${unit.dryerTargetTemp}°C • ${formatAceRemainSec(unit.dryerRemainSec)}`
+          : unit.autoDryRunning
+            ? (s.aceAutoDryRunning || 'Auto-sušení aktivní')
+            : adEnabled
+              ? `Auto-RH ${adRhStart}%→${adRhEnd}%`
+              : (unit.dryerStatus || '');
+
+        const ejectLocks = new Set(Array.isArray(ma.ejectLockSlots) ? ma.ejectLockSlots : []);
         const slotsHtml = slots.map(slot => {
           const globalIdx = unit.index * 4 + slot.index;
           const slotLow = String(slot.status || '').toLowerCase();
           const isLoaded = slotLow === 'loaded' || ma.currentIndex === globalIdx;
           const isReady = slotLow === 'ready';
           const isAssist = ma.activeFeedAssistSlot === globalIdx;
+          const isLocked = ejectLocks.has(`${unit.index}:${slot.index}`);
           const statusLabel = isLoaded
             ? (s.aceLoadedSlot || 'V hlavě')
             : isReady
@@ -5837,23 +4526,27 @@
               : (!slotLow || slotLow === 'empty')
                 ? (s.aceEmptySlot || 'Prázdný')
                 : slot.status;
-          const badgeClass = isLoaded ? 'chip active' : isReady ? 'chip chip-success' : 'chip chip-muted';
+          const pillCls = isLoaded ? 'is-ok' : isReady ? 'is-ok' : '';
           const dotColor = slot.colorCss || '#64748b';
           const details = [slot.subType, slot.brand, slot.source].filter(Boolean).join(' • ');
+          const subLine = `ACE #${unit.index + 1} #${slot.index + 1}${details ? ` • ${details}` : ''}`;
 
           return `
-            <div class="card col-stack ${isLoaded ? 'head-card active-head' : ''}" style="padding:10px;gap:8px">
+            <div class="spool-card head-card ace-slot-card ${isLoaded ? 'active-spool active-head' : ''}">
               <div class="row-between">
-                <div class="row" style="flex:1;min-width:0;gap:8px">
-                  <span style="width:20px;height:20px;border-radius:50%;background:${esc(dotColor)};border:1px solid rgba(255,255,255,0.2);flex-shrink:0"></span>
+                <div class="row" data-edit-ace-slot="${unit.index}:${slot.index}" style="flex:1;min-width:0;gap:10px;cursor:pointer">
+                  <span class="head-color-dot" style="background:${esc(dotColor)}"></span>
                   <div style="min-width:0">
-                    <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">#${slot.index + 1} • ${esc(slot.material || s.aceEmptySlot || 'Prázdný')}</div>
-                    ${details ? `<div class="subtext" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(details)}</div>` : ''}
+                    <div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${isLocked ? '🔒 ' : ''}#${slot.index + 1} • ${esc(slot.material || s.aceEmptySlot || 'Prázdný')}</div>
+                    <div class="subtext" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(subLine)}</div>
                   </div>
                 </div>
-                <span class="${badgeClass}" style="padding:2px 8px;font-size:11px">${esc(statusLabel)}</span>
+                <div class="row" style="gap:6px;flex-shrink:0">
+                  <span class="spool-state-pill ${pillCls}">${esc(statusLabel)}</span>
+                  <button class="btn btn-sm" data-edit-ace-slot="${unit.index}:${slot.index}" title="${esc(s.edit || 'Upravit')}">✎</button>
+                </div>
               </div>
-              <div class="row" style="flex-wrap:wrap;gap:4px">
+              <div class="row ace-slot-actions">
                 <button class="btn btn-sm" data-ace-feed="${unit.index}:${slot.index}">${esc(s.aceFeedBtn || 'Podat')}</button>
                 <button class="btn btn-sm" data-ace-retract="${unit.index}:${slot.index}">${esc(s.aceRetractBtn || 'Zatáh.')}</button>
                 ${(ma.hasParkMacro || ma.hasChangeToolMacro || (unit.slots && unit.slots.length > 0))
@@ -5867,52 +4560,93 @@
           `;
         }).join('');
 
+        const autoDryHtml = (unit.hasHumidity || unit.autoDryEnabled || ma.detected) ? `
+          <div class="autodry-box">
+            <div class="row-between">
+              <label class="switch" style="margin:0">
+                <input type="checkbox" data-ace-autodry-en="${unit.index}" ${adEnabled ? 'checked' : ''}/>
+                <span style="font-weight:600;font-size:12px">${esc(s.aceAutoDryTitle || 'Auto-sušení (RH)')}</span>
+              </label>
+              ${unit.autoDryRunning ? `<span class="spool-state-pill is-warn">${esc(s.aceAutoDryRunning || 'Auto-sušení aktivní')}</span>` : ''}
+            </div>
+            <div class="row" style="flex-wrap:wrap;gap:6px;align-items:flex-end">
+              <label class="field" style="width:82px">
+                <span class="subtext">${esc(s.aceAutoDryRhStart || 'Start RH (%)')}</span>
+                <input type="number" class="input" data-ace-autodry-start="${unit.index}" value="${esc(String(adRhStart))}" min="5" max="95" />
+              </label>
+              <label class="field" style="width:82px">
+                <span class="subtext">${esc(s.aceAutoDryRhEnd || 'Cíl RH (%)')}</span>
+                <input type="number" class="input" data-ace-autodry-end="${unit.index}" value="${esc(String(adRhEnd))}" min="1" max="94" />
+              </label>
+              <label class="field" style="width:82px">
+                <span class="subtext">${esc(s.aceAutoDryTemp || 'Teplota (°C)')}</span>
+                <input type="number" class="input" data-ace-autodry-temp="${unit.index}" value="${esc(String(adTemp))}" min="35" max="80" />
+              </label>
+              <label class="field" style="width:82px">
+                <span class="subtext">${esc(s.aceAutoDryAddTime || 'Navíc (min)')}</span>
+                <input type="number" class="input" data-ace-autodry-add="${unit.index}" value="${esc(String(adAddTime))}" min="0" max="600" />
+              </label>
+              <button class="btn btn-sm btn-tonal" data-ace-autodry-save="${unit.index}">${esc(s.aceAutoDryApply || 'Uložit auto-sušení')}</button>
+            </div>
+          </div>
+        ` : '';
+
+        const dryerBlockHtml = hasDryer ? `
+          <div class="ace-dryer-panel">
+            <button type="button" class="ace-dryer-toggle" data-ace-dryer-toggle="${unit.index}" aria-expanded="${dryerExpanded ? 'true' : 'false'}">
+              <div class="row" style="gap:8px;min-width:0">
+                <span style="font-weight:700;font-size:13px">${esc(s.aceDryerTitle || 'Sušička filamentu')}</span>
+                ${dryerSummaryText ? `<span class="spool-state-pill ${dryerRunning || unit.autoDryRunning ? 'is-ok' : ''}">${esc(dryerSummaryText)}</span>` : ''}
+              </div>
+              <span class="subtext" style="font-weight:700">${dryerExpanded ? '▾' : '▸'}</span>
+            </button>
+            ${dryerExpanded ? `
+              <div class="ace-dryer-body col-stack" style="gap:8px">
+                <div class="row" style="flex-wrap:wrap;gap:6px">
+                  <button class="chip" data-ace-dryer-preset="${unit.index}:45:240">PLA 45°C / 240m</button>
+                  <button class="chip" data-ace-dryer-preset="${unit.index}:55:240">PETG 55°C / 240m</button>
+                  <button class="chip" data-ace-dryer-preset="${unit.index}:65:360">ABS 65°C / 360m</button>
+                </div>
+                <div class="row" style="flex-wrap:wrap;gap:6px;align-items:flex-end">
+                  <label class="field" style="width:92px">
+                    <span class="subtext">${esc(s.aceDryerTemp || 'Teplota (°C)')}</span>
+                    <input type="number" class="input" data-ace-dryer-temp="${unit.index}" value="${esc(String(dTemp))}" min="0" max="120" />
+                  </label>
+                  <label class="field" style="width:96px">
+                    <span class="subtext">${esc(s.aceDryerDuration || 'Čas (min)')}</span>
+                    <input type="number" class="input" data-ace-dryer-dur="${unit.index}" value="${esc(String(dDur))}" min="1" max="1440" />
+                  </label>
+                  <button class="btn btn-primary btn-sm" data-ace-dryer-start="${unit.index}">${esc(s.aceDryerStart || 'Spustit sušení')}</button>
+                  <button class="btn btn-sm" data-ace-dryer-stop="${unit.index}">${esc(s.aceDryerStop || 'Zastavit sušení')}</button>
+                </div>
+                ${autoDryHtml}
+              </div>
+            ` : ''}
+          </div>
+        ` : '';
+
         return `
-          <div class="card col-stack" style="padding:12px;gap:10px;background:var(--bg-elevated, var(--bg))">
+          <div class="card col-stack ace-unit-card">
             <div class="row-between">
               <div class="row" style="flex-wrap:wrap;gap:6px">
-                <span style="font-weight:700;font-size:14px">${esc(unit.label)}</span>
-                ${unit.protocol ? `<span class="chip chip-muted">${esc(unit.protocol)}</span>` : ''}
-                ${unit.status ? `<span class="chip chip-muted">${esc(unit.status)}</span>` : ''}
-                ${actionBusy ? `<span class="chip active">${esc(unit.action)}</span>` : ''}
-                ${unit.enableRfid ? `<span class="chip chip-success">RFID</span>` : ''}
+                <span style="font-weight:700;font-size:15px">${esc(unit.label)}</span>
+                ${unit.protocol ? `<span class="spool-state-pill">${esc(unit.protocol)}</span>` : ''}
+                ${unit.status ? `<span class="spool-state-pill">${esc(unit.status)}</span>` : ''}
+                ${actionBusy ? `<span class="spool-state-pill is-warn">${esc(unit.action)}</span>` : ''}
+                ${unit.enableRfid ? `<span class="spool-state-pill is-ace">RFID</span>` : ''}
               </div>
               <div class="row" style="gap:8px">
-                ${unit.temp !== null && unit.temp !== undefined ? `<span style="font-weight:600;font-size:12px">${Number(unit.temp).toFixed(1)}°C</span>` : ''}
-                ${unit.humidity !== null && unit.humidity !== undefined ? `<span style="font-weight:600;font-size:12px;color:var(--primary)">${Math.round(Number(unit.humidity))}%</span>` : ''}
+                ${unit.temp !== null && unit.temp !== undefined ? `<span class="spool-state-pill">${Number(unit.temp).toFixed(1)}°C</span>` : ''}
+                ${hasHumidity ? `<span class="spool-state-pill is-ace">${Math.round(Number(unit.humidity))}% RH</span>` : ''}
                 ${actionBusy ? `<button class="btn btn-danger btn-sm" data-ace-stop="${unit.index}">${esc(s.aceStopBtn || 'Stop')}</button>` : ''}
               </div>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px">
+            <div class="filament-grid ace-slot-grid">
               ${slotsHtml}
             </div>
 
-            <div style="border-top:1px solid var(--border);padding-top:8px" class="col-stack">
-              <div class="row-between">
-                <span style="font-weight:700;font-size:13px">${esc(s.aceDryerTitle || 'Sušička filamentu')}</span>
-                ${dryerRunning
-                  ? `<span style="font-weight:600;font-size:12px;color:var(--primary)">${esc(s.dryingLabel || 'Sušení')}: ${unit.dryerTargetTemp}°C • ${esc(s.aceDryerRemaining || 'Zbývá')} ${formatAceRemainSec(unit.dryerRemainSec)}</span>`
-                  : (unit.dryerStatus ? `<span class="subtext">${esc(unit.dryerStatus)}</span>` : '')}
-              </div>
-              <div class="row" style="flex-wrap:wrap;gap:6px">
-                <button class="chip" data-ace-dryer-preset="${unit.index}:45:240">PLA 45°C / 240m</button>
-                <button class="chip" data-ace-dryer-preset="${unit.index}:55:240">PETG 55°C / 240m</button>
-                <button class="chip" data-ace-dryer-preset="${unit.index}:65:360">ABS 65°C / 360m</button>
-              </div>
-              <div class="row" style="flex-wrap:wrap;gap:6px;align-items:flex-end">
-                <label class="field" style="width:92px">
-                  <span class="subtext">${esc(s.aceDryerTemp || 'Teplota (°C)')}</span>
-                  <input type="number" class="input" data-ace-dryer-temp="${unit.index}" value="${esc(String(dTemp))}" min="0" max="120" />
-                </label>
-                <label class="field" style="width:96px">
-                  <span class="subtext">${esc(s.aceDryerDuration || 'Čas (min)')}</span>
-                  <input type="number" class="input" data-ace-dryer-dur="${unit.index}" value="${esc(String(dDur))}" min="1" max="1440" />
-                </label>
-                <button class="btn btn-primary btn-sm" data-ace-dryer-start="${unit.index}">${esc(s.aceDryerStart || 'Spustit sušení')}</button>
-                <button class="btn btn-sm" data-ace-dryer-stop="${unit.index}">${esc(s.aceDryerStop || 'Zastavit sušení')}</button>
-              </div>
-            </div>
+            ${dryerBlockHtml}
           </div>
         `;
       }).join('');
@@ -5937,13 +4671,19 @@
     }
 
     return `
-      <div class="card col-stack">
-        <div class="row-between">
-          <h3 class="card-title">${esc(s.multiAceTitle || 'Multi-ACE / Anycubic ACE Pro')}</h3>
-          ${activeHeadHtml}
+      <div class="col-stack">
+        <div class="card">
+          <div class="row-between">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <h3 class="card-title">${esc(s.multiAceTitle || 'Multi-ACE / Anycubic ACE Pro')}</h3>
+              <button class="btn btn-sm" id="btnRefreshAce" type="button" title="${esc(s.aceRefreshBtn || 'Obnovit stav ACE')}">↻</button>
+              <button class="btn btn-sm" id="btnMultiAceSettings" type="button" title="${esc(s.aceSettingsBtn || 'Nastavení multiACE')}">⚙</button>
+            </div>
+            ${activeHeadHtml}
+          </div>
+          ${orchChips.length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${orchChips.join('')}</div>` : ''}
+          ${changeToolHtml ? `<div style="margin-top:8px">${changeToolHtml}</div>` : ''}
         </div>
-        ${orchChips.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${orchChips.join('')}</div>` : ''}
-        ${changeToolHtml}
         ${unitsHtml}
       </div>
     `;
@@ -5963,6 +4703,7 @@
         <div class="card">
           <div class="row-between">
             <h3 class="card-title">${esc(s.headsAndFilaments || 'Hlavy a filamenty')}</h3>
+            <button class="btn btn-sm" id="btnRefreshHeadsAce" type="button" title="${esc(s.aceRefreshBtn || 'Obnovit stav ACE')}">↻</button>
           </div>
         </div>
         ${p.spoolmanConnected ? `
@@ -5990,8 +4731,11 @@
             const isActive = p.activeExtruder === tool.objectName;
             const extraBadges = [slot.subType, slot.official ? 'RFID' : ''].filter(Boolean).join(' • ');
             const titleText = `${tool.label}${isActive ? ' ★' : ''} • ${slot.material}${extraBadges ? ` (${extraBadges})` : ''}`;
+            const sourcePill = formatToolSourceBadge(s, tool);
+            const chInfo = formatChannelStateInfo(s, tool.channelState);
+            const isUnloadDoing = String(tool.channelState || '').trim().toLowerCase() === 'unload_doing';
             return `
-              <div class="card col-stack head-card ${isActive ? 'active-head' : ''}" data-slot-card="${slotIdx}">
+              <div class="spool-card head-card ${isActive ? 'active-spool active-head' : ''}" data-slot-card="${slotIdx}">
                 <div class="row-between">
                   <div class="row" data-edit-head="${slotIdx}" style="cursor:pointer;flex:1;min-width:0">
                     <span class="head-color-dot" style="background:${esc(slot.colorCss)}"></span>
@@ -6002,6 +4746,14 @@
                   </div>
                   <button class="btn btn-sm" data-edit-head="${slotIdx}" title="${esc(s.edit || 'Upravit')}">✎</button>
                 </div>
+                ${(sourcePill || chInfo.label || tool.channelError) ? `
+                  <div class="row" style="flex-wrap:wrap;gap:6px">
+                    ${sourcePill}
+                    ${chInfo.label ? `<span class="spool-state-pill ${chInfo.cls}">${esc(chInfo.label)}</span>` : ''}
+                    ${tool.channelError ? `<span class="spool-state-pill is-danger">${esc(tool.channelError)}</span>` : ''}
+                  </div>
+                ` : ''}
+                ${isUnloadDoing ? `<div class="unload-doing-banner">⚠ ${esc(s.unloadDoingHint || 'Vysuňte filament ručně z tiskové hlavy!')}</div>` : ''}
                 <div class="row">
                   ${toolheads.length > 1 ? (isActive
                     ? `<button class="btn btn-tonal btn-sm" style="flex:1" id="btnDetachHead">${esc(s.detachHead || 'Odložit hlavu')}</button>`
@@ -6017,6 +4769,18 @@
     `;
 
     const main = document.getElementById('mainContent');
+    const doRefreshAce = async () => {
+      try {
+        const res = await apiJson('/api/printer/refresh-ace', { method: 'POST', body: '{}' });
+        if (res?.printer) {
+          appState.printer = res.printer;
+          renderHeadsTab();
+        }
+      } catch (e) { toast(s.multiAceTitle || 'ACE', e.message, 'error'); }
+    };
+    document.getElementById('btnRefreshAce')?.addEventListener('click', doRefreshAce);
+    document.getElementById('btnMultiAceSettings')?.addEventListener('click', openMultiAceSettingsModal);
+    document.getElementById('btnRefreshHeadsAce')?.addEventListener('click', doRefreshAce);
     document.getElementById('btnPickSpoolman')?.addEventListener('click', async () => {
       try { await apiJson('/api/spoolman/refresh', { method: 'POST', body: '{}' }); } catch {}
       openSpoolmanModal();
@@ -6027,6 +4791,12 @@
     });
     main.querySelectorAll('[data-edit-head]').forEach(el => {
       el.onclick = () => openEditFilamentModal(Number(el.dataset.editHead));
+    });
+    main.querySelectorAll('[data-edit-ace-slot]').forEach(el => {
+      el.onclick = () => {
+        const [u, sl] = String(el.dataset.editAceSlot).split(':').map(Number);
+        openEditAceSlotModal(u, sl);
+      };
     });
     main.querySelectorAll('[data-slot-load]').forEach(b => {
       b.onclick = () => {
@@ -6109,23 +4879,464 @@
     main.querySelectorAll('[data-ace-dryer-stop]').forEach(b => {
       b.onclick = () => sendCmd('ace_stop_dryer', { unit: Number(b.dataset.aceDryerStop) });
     });
+    main.querySelectorAll('[data-ace-dryer-toggle]').forEach(el => {
+      el.onclick = () => {
+        const unit = Number(el.dataset.aceDryerToggle);
+        appState.aceDryerOpen = appState.aceDryerOpen || {};
+        const curOpen = el.getAttribute('aria-expanded') === 'true';
+        appState.aceDryerOpen[unit] = !curOpen;
+        renderHeadsTab();
+      };
+    });
+
+    const readAutoDryVals = (unit) => {
+      const enable = !!main.querySelector(`[data-ace-autodry-en="${unit}"]`)?.checked;
+      const rhStart = parseInt(main.querySelector(`[data-ace-autodry-start="${unit}"]`)?.value || '45', 10) || 45;
+      const rhEnd = parseInt(main.querySelector(`[data-ace-autodry-end="${unit}"]`)?.value || '35', 10) || 35;
+      const temp = parseInt(main.querySelector(`[data-ace-autodry-temp="${unit}"]`)?.value || '50', 10) || 50;
+      const addTime = parseInt(main.querySelector(`[data-ace-autodry-add="${unit}"]`)?.value || '60', 10) || 60;
+      appState.aceAutoDryDrafts[unit] = { enabled: enable, rhStart, rhEnd, temp, addTime };
+      return { unit, enable, rhStart, rhEnd, temp, addTime };
+    };
+    main.querySelectorAll('[data-ace-autodry-start], [data-ace-autodry-end], [data-ace-autodry-temp], [data-ace-autodry-add]').forEach(inp => {
+      inp.oninput = () => {
+        const unit = Number(inp.dataset.aceAutodryStart ?? inp.dataset.aceAutodryEnd ?? inp.dataset.aceAutodryTemp ?? inp.dataset.aceAutodryAdd);
+        readAutoDryVals(unit);
+      };
+    });
+    main.querySelectorAll('[data-ace-autodry-en]').forEach(chk => {
+      chk.onchange = () => {
+        const unit = Number(chk.dataset.aceAutodryEn);
+        sendCmd('ace_set_auto_dry', readAutoDryVals(unit));
+      };
+    });
+    main.querySelectorAll('[data-ace-autodry-save]').forEach(b => {
+      b.onclick = () => {
+        const unit = Number(b.dataset.aceAutodrySave);
+        sendCmd('ace_set_auto_dry', readAutoDryVals(unit));
+      };
+    });
+  }
+
+  async function ensureMultiAceMaterials() {
+    if (appState.multiAceMaterialsLoaded) return appState.multiAceMaterials || { materials: [], db: {} };
+    try {
+      const res = await apiJson('/api/multiace/materials');
+      appState.multiAceMaterials = res || { materials: [], db: {} };
+      appState.multiAceMaterialsLoaded = true;
+    } catch {
+      const mats = appState.printer?.multiAce?.availableMaterials || [];
+      appState.multiAceMaterials = { materials: mats, db: {} };
+    }
+    return appState.multiAceMaterials;
+  }
+
+  function normalizeHexColor(val, fallback = '#3B82F6') {
+    const raw = String(val || '').trim().replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(raw)) return `#${raw.toUpperCase()}`;
+    if (/^[0-9a-fA-F]{8}$/.test(raw)) return `#${raw.slice(0, 6).toUpperCase()}`;
+    return fallback;
+  }
+
+  function openEditAceSlotModal(unitIdx, slotIdx) {
+    const s = S();
+    const p = appState.printer || {};
+    const ma = p.multiAce || {};
+    const unit = (p.aceUnitStates || []).find(u => u.index === unitIdx) || p.aceUnitStates?.[unitIdx];
+    const slot = (unit?.slots || []).find(sl => sl.index === slotIdx) || { index: slotIdx, material: 'PLA', subType: '', brand: '', colorCss: '#3B82F6' };
+    const ejectLocks = new Set(Array.isArray(ma.ejectLockSlots) ? ma.ejectLockSlots : []);
+
+    let selectedMat = (slot.material || 'PLA').trim() || 'PLA';
+    let selectedBrand = (slot.brand || '').trim();
+    let selectedSubType = (slot.subType || '').trim();
+    let selectedColor = normalizeHexColor(slot.colorCss, FILAMENT_PALETTE[slotIdx % FILAMENT_PALETTE.length]);
+    let isLocked = ejectLocks.has(`${unitIdx}:${slotIdx}`);
+
+    const isLightHex = (hex) => {
+      const clean = String(hex || '').replace('#', '');
+      if (clean.length < 6) return false;
+      const r = parseInt(clean.slice(0, 2), 16) || 0;
+      const g = parseInt(clean.slice(2, 4), 16) || 0;
+      const b = parseInt(clean.slice(4, 6), 16) || 0;
+      return (r * 299 + g * 587 + b * 114) / 1000 > 160;
+    };
+
+    const renderBody = () => {
+      const apiMats = (appState.multiAceMaterials?.materials || ma.availableMaterials || []);
+      const matSet = [];
+      const seenMat = new Set();
+      [...MATERIAL_PRESETS.map(m => m[0]), ...apiMats, selectedMat].forEach(m => {
+        const clean = String(m || '').trim();
+        if (clean && !seenMat.has(clean.toUpperCase())) {
+          seenMat.add(clean.toUpperCase());
+          matSet.push(clean);
+        }
+      });
+      const paletteList = FILAMENT_PALETTE.some(h => h.toUpperCase() === selectedColor.toUpperCase())
+        ? FILAMENT_PALETTE
+        : [selectedColor, ...FILAMENT_PALETTE];
+
+      openModal(`
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">${esc(s.aceEditSlotTitle || 'Upravit slot ACE')} • ACE #${unitIdx + 1} #${slotIdx + 1}</h3>
+            <div class="subtext">${esc(s.aceSlotOverrideHint || '')}</div>
+          </div>
+          <button class="btn btn-sm" id="mClose">✕</button>
+        </div>
+        <div class="col-stack">
+          <div>
+            <div class="subtext" style="margin-bottom:6px">${esc(s.material || 'Materiál')}</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              ${matSet.map(mat => `
+                <button type="button" class="chip ${selectedMat.toUpperCase() === mat.toUpperCase() ? 'active' : ''}" data-ace-mat="${esc(mat)}">${esc(mat)}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="row" style="flex-wrap:wrap;gap:8px">
+            <label class="field" style="flex:1;min-width:130px">
+              <span class="subtext">${esc(s.aceCustomMaterialLabel || 'Vlastní materiál')}</span>
+              <input type="text" class="input" id="mAceMatInput" value="${esc(selectedMat)}" placeholder="PLA" />
+            </label>
+            <label class="field" style="flex:1;min-width:130px">
+              <span class="subtext">${esc(s.aceBrandLabel || 'Výrobce / značka')}</span>
+              <input type="text" class="input" id="mAceBrandInput" value="${esc(selectedBrand)}" placeholder="Generic" />
+            </label>
+            <label class="field" style="flex:1;min-width:130px">
+              <span class="subtext">${esc(s.aceSubTypeLabel || 'Podtyp (Basic, Matte...)')}</span>
+              <input type="text" class="input" id="mAceSubInput" value="${esc(selectedSubType)}" placeholder="Basic" />
+            </label>
+          </div>
+          <div>
+            <div class="subtext" style="margin-bottom:6px">${esc(s.color || 'Barva')}</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px;align-items:center">
+              ${paletteList.map(hex => {
+                const isSel = selectedColor.toUpperCase() === hex.toUpperCase();
+                return `<button type="button" class="swatch ${isSel ? 'selected' : ''}" style="background:${esc(hex)};color:${isLightHex(hex) ? '#111' : '#fff'}" data-ace-col="${esc(hex)}">${isSel ? '✓' : ''}</button>`;
+              }).join('')}
+              <input type="color" id="mAceColorPicker" value="${esc(selectedColor)}" style="width:38px;height:34px;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer;padding:2px" />
+              <input type="text" class="input" id="mAceHexInput" value="${esc(selectedColor)}" style="width:96px;font-family:monospace" maxlength="7" />
+            </div>
+          </div>
+          <label class="switch" style="margin:2px 0">
+            <input type="checkbox" id="mAceLockChk" ${isLocked ? 'checked' : ''}/>
+            <span>🔒 ${esc(s.aceEjectLock || 'Zámek vysunutí (Eject Lock)')}</span>
+          </label>
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            ${!isSnapmakerCloudActive() ? `<button type="button" class="btn btn-danger-soft" id="mAceClearOverride">${esc(s.aceClearOverride || 'Zrušit přepis')}</button>` : '<span></span>'}
+            <div class="row">
+              <button type="button" class="btn" id="mCancel">${esc(s.cancel || 'Zrušit')}</button>
+              ${!isSnapmakerCloudActive() ? `<button type="button" class="btn btn-primary" id="mSave">${esc(s.save)}</button>` : ''}
+            </div>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('mClose').onclick = closeModal;
+      document.getElementById('mCancel').onclick = closeModal;
+      document.querySelectorAll('[data-ace-mat]').forEach(b => {
+        b.onclick = () => {
+          selectedMat = b.dataset.aceMat;
+          renderBody();
+        };
+      });
+      document.getElementById('mAceMatInput').oninput = (e) => { selectedMat = e.target.value; };
+      document.getElementById('mAceBrandInput').oninput = (e) => { selectedBrand = e.target.value; };
+      document.getElementById('mAceSubInput').oninput = (e) => { selectedSubType = e.target.value; };
+      document.querySelectorAll('[data-ace-col]').forEach(b => {
+        b.onclick = () => {
+          selectedColor = normalizeHexColor(b.dataset.aceCol, selectedColor);
+          renderBody();
+        };
+      });
+      document.getElementById('mAceColorPicker').oninput = (e) => {
+        selectedColor = normalizeHexColor(e.target.value, selectedColor);
+        const hx = document.getElementById('mAceHexInput');
+        if (hx) hx.value = selectedColor;
+      };
+      document.getElementById('mAceHexInput').oninput = (e) => {
+        const v = String(e.target.value || '').trim();
+        if (/^#?[0-9a-fA-F]{6}$/.test(v)) {
+          selectedColor = normalizeHexColor(v, selectedColor);
+          const pk = document.getElementById('mAceColorPicker');
+          if (pk) pk.value = selectedColor;
+        }
+      };
+      document.getElementById('mAceLockChk').onchange = async (e) => {
+        isLocked = !!e.target.checked;
+        try {
+          const res = await apiJson('/api/multiace/settings', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'eject_lock', unit: unitIdx, slot: slotIdx, lock: isLocked })
+          });
+          if (res?.printer) appState.printer = res.printer;
+        } catch (err) {
+          toast(s.aceEjectLock || 'Eject Lock', err.message, 'error');
+        }
+      };
+      document.getElementById('mAceClearOverride')?.addEventListener('click', async () => {
+        try {
+          const res = await apiJson(`/api/multiace/slot-override/${unitIdx}/${slotIdx}`, { method: 'DELETE' });
+          if (res?.printer) appState.printer = res.printer;
+          closeModal();
+          renderHeadsTab();
+        } catch (err) {
+          toast(s.aceClearOverride || 'Override', err.message, 'error');
+        }
+      });
+      document.getElementById('mSave')?.addEventListener('click', async () => {
+        const cleanHex = normalizeHexColor(document.getElementById('mAceHexInput')?.value || selectedColor, selectedColor);
+        try {
+          const res = await apiJson('/api/multiace/slot-override', {
+            method: 'POST',
+            body: JSON.stringify({
+              unit: unitIdx,
+              slot: slotIdx,
+              material: (selectedMat || 'PLA').trim() || 'PLA',
+              brand: (selectedBrand || '').trim() || 'Generic',
+              subType: (selectedSubType || '').trim() || 'Basic',
+              colorCss: cleanHex
+            })
+          });
+          if (res?.printer) appState.printer = res.printer;
+          closeModal();
+          renderHeadsTab();
+        } catch (err) {
+          toast(s.saveError || 'Save error', err.message, 'error');
+        }
+      });
+    };
+
+    renderBody();
+    ensureMultiAceMaterials().then(() => {
+      if (document.getElementById('mAceMatInput')) renderBody();
+    });
+  }
+
+  function openMultiAceSettingsModal() {
+    const s = S();
+    const renderBody = () => {
+      const p = appState.printer || {};
+      const ma = p.multiAce || {};
+      const units = p.aceUnitStates || [];
+      const unitCount = Math.max(1, units.length || (p.aceUnits?.length || 1));
+      const toolheads = (p.toolheads && p.toolheads.length > 0)
+        ? p.toolheads
+        : [0, 1, 2, 3].map(i => ({ index: i, label: `T${i}` }));
+
+      const currentMode = String(ma.mode || 'multi').toLowerCase();
+      const headAceMap = ma.headAceMap || {};
+      const headFeederMap = ma.headFeederMap || {};
+      const headManualSet = new Set(Array.isArray(ma.headManualList) ? ma.headManualList : []);
+
+      const applySetting = async (payload, closeAfter = false) => {
+        try {
+          const res = await apiJson('/api/multiace/settings', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+          });
+          if (res?.printer) appState.printer = res.printer;
+          toast(s.aceSettingsTitle || 'multiACE', s.aceSavedMsg || 'Saved');
+          if (closeAfter) closeModal();
+          else renderBody();
+          if (appState.tab === 'heads') renderHeadsTab();
+        } catch (err) {
+          toast(s.aceSettingsTitle || 'multiACE', err.message, 'error');
+        }
+      };
+
+      const modesList = [
+        ['normal', s.aceModeNormal || 'Normal'],
+        ['single', s.aceModeSingle || 'Single'],
+        ['head', s.aceModeHead || 'Head'],
+        ['multi', s.aceModeMulti || 'Multi']
+      ];
+      const togglesList = [
+        ['airprint_detection', !!ma.airprintDetection, s.aceToggleAirprint || 'Airprint detection'],
+        ['quad_replenish', !!ma.quadReplenish, s.aceToggleQuadReplenish || 'Quad Replenish'],
+        ['quad_first', !!ma.quadFirst, s.aceToggleQuadFirst || 'Quad First'],
+        ['pa_sync', !!ma.paSync, s.aceTogglePaSync || 'PA Sync'],
+        ['pickup_cleaning', !!ma.pickupCleaning, s.aceTogglePickupCleaning || 'Pickup cleaning'],
+        ['remember_filament', !!ma.rememberFilament, s.aceToggleRememberFilament || 'Remember filament'],
+        ['confirm_commands', !!ma.confirmCommands, s.aceToggleConfirmCommands || 'Confirm commands']
+      ];
+
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">⚙ ${esc(s.aceSettingsTitle || 'Nastavení multiACE')}</h3>
+          <button class="btn btn-sm" id="mClose">✕</button>
+        </div>
+        <div class="col-stack" style="max-height:76vh;overflow:auto;padding-right:4px">
+          <div class="card" style="padding:10px;background:var(--surface-2)">
+            <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(s.aceModeLabel || 'Režim provozu')}</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              ${modesList.map(([mKey, mLbl]) => `
+                <button type="button" class="chip ${currentMode === mKey ? 'active' : ''}" data-ma-mode="${mKey}">${esc(mLbl)}</button>
+              `).join('')}
+            </div>
+            <div class="subtext" style="margin-top:6px">${esc(s.aceModeRebootHint || '')}</div>
+          </div>
+
+          <div class="card" style="padding:10px;background:var(--surface-2)">
+            <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(s.aceHeadWiringTitle || 'Zapojení hlav (T0–T3)')}</div>
+            <div class="col-stack" style="gap:6px">
+              ${toolheads.map(th => {
+                const hIdx = th.index != null ? th.index : 0;
+                const isManual = headManualSet.has(hIdx) || !!th.manual;
+                const isFeeder = !isManual && (!!headFeederMap[String(hIdx)] || !!th.feeder);
+                const mappedAce = (!isManual && !isFeeder)
+                  ? (headAceMap[String(hIdx)] !== undefined ? Number(headAceMap[String(hIdx)]) : (th.aceIndex != null ? Number(th.aceIndex) : -1))
+                  : -1;
+                const aceBtns = [];
+                for (let u = 0; u < unitCount; u++) {
+                  aceBtns.push(`<button type="button" class="chip ${mappedAce === u ? 'active' : ''}" data-ma-head-ace="${hIdx}:${u}">ACE #${u + 1}</button>`);
+                }
+                return `
+                  <div class="row-between" style="flex-wrap:wrap;gap:6px;padding:4px 0;border-bottom:1px solid var(--border)">
+                    <strong style="min-width:38px">${esc(th.label || `T${hIdx}`)}</strong>
+                    <div class="row" style="flex-wrap:wrap;gap:6px">
+                      ${aceBtns.join('')}
+                      <button type="button" class="chip ${isFeeder ? 'active' : ''}" data-ma-head-feeder="${hIdx}:${isFeeder ? 0 : 1}">${esc(s.feederSourceLabel || 'Feeder')}</button>
+                      <button type="button" class="chip ${isManual ? 'active' : ''}" data-ma-head-manual="${hIdx}:${isManual ? 0 : 1}">${esc(s.aceManualHead || 'Ručně')}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="card" style="padding:10px;background:var(--surface-2)">
+            <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(s.aceTogglesTitle || 'Funkce a chování')}</div>
+            <div class="col-stack" style="gap:6px">
+              ${togglesList.map(([tKey, tVal, tLbl]) => `
+                <label class="switch" style="margin:0">
+                  <input type="checkbox" data-ma-toggle="${tKey}" ${tVal ? 'checked' : ''}/>
+                  <span>${esc(tLbl)}</span>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="card" style="padding:10px;background:var(--surface-2)">
+            <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(s.acePurgeTitle || 'Čištění při výměně (Purge)')}</div>
+            <label class="switch" style="margin:0 0 8px 0">
+              <input type="checkbox" id="mMaPurgeMatrix" ${ma.purgeMatrix ? 'checked' : ''}/>
+              <span>${esc(s.acePurgeMatrix || 'Purge matice')}</span>
+            </label>
+            <div class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end">
+              <label class="field" style="width:92px">
+                <span class="subtext">${esc(s.acePurgeScale || 'Měřítko (%)')}</span>
+                <input type="number" class="input" id="mMaPurgeScale" value="${Number(ma.purgeScale || 100)}" min="25" max="200" />
+              </label>
+              <label class="field" style="width:92px">
+                <span class="subtext">${esc(s.acePurgeFloor || 'Minimum (mm)')}</span>
+                <input type="number" class="input" id="mMaPurgeFloor" value="${Number(ma.purgeFloor || 0)}" min="0" max="500" />
+              </label>
+              <label class="field" style="width:92px">
+                <span class="subtext">${esc(s.acePurgeCap || 'Maximum (mm)')}</span>
+                <input type="number" class="input" id="mMaPurgeCap" value="${Number(ma.purgeCap || 0)}" min="0" max="1000" />
+              </label>
+              <button type="button" class="btn btn-primary btn-sm" id="mMaPurgeSave">${esc(s.acePurgeApply || 'Uložit Purge')}</button>
+              <button type="button" class="btn btn-sm" id="mMaPurgeDefaults">${esc(s.acePurgeDefaults || 'Výchozí')}</button>
+            </div>
+          </div>
+
+          <div class="card" style="padding:10px;background:var(--surface-2)">
+            <div style="font-weight:700;font-size:13px;margin-bottom:6px">${esc(s.acePreflightCopiesTitle || 'Preflight kopie')}</div>
+            <div class="row" style="flex-wrap:wrap;gap:10px;align-items:center">
+              <div class="row" style="gap:6px;align-items:center">
+                <span class="subtext">${esc(s.acePreflightMaxCopies || 'Max. kopií')}:</span>
+                ${[1, 2, 3, 4].map(n => `
+                  <button type="button" class="chip ${Number(ma.preflightMaxCopies || 1) === n ? 'active' : ''}" data-ma-copies="${n}">${n}</button>
+                `).join('')}
+              </div>
+              <label class="switch" style="margin:0">
+                <input type="checkbox" id="mMaCopiesStrict" ${ma.preflightCopiesStrict ? 'checked' : ''}/>
+                <span>${esc(s.acePreflightStrict || 'Striktní kontrola')}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="btn" id="mCancel">${esc(s.close || 'Zavřít')}</button>
+          </div>
+        </div>
+      `, true);
+
+      document.getElementById('mClose').onclick = closeModal;
+      document.getElementById('mCancel').onclick = closeModal;
+
+      document.querySelectorAll('[data-ma-mode]').forEach(b => {
+        b.onclick = () => {
+          const targetMode = b.dataset.maMode;
+          const anyLoaded = (p.toolheads || []).some(t => t.filamentLoaded === true);
+          if (anyLoaded && !confirm(s.aceModeLoadedWarn || 'Filament is loaded! Switch mode anyway?')) return;
+          applySetting({ action: 'mode', mode: targetMode });
+        };
+      });
+      document.querySelectorAll('[data-ma-head-ace]').forEach(b => {
+        b.onclick = () => {
+          const [head, ace] = b.dataset.maHeadAce.split(':').map(Number);
+          applySetting({ action: 'head_ace', head, ace });
+        };
+      });
+      document.querySelectorAll('[data-ma-head-feeder]').forEach(b => {
+        b.onclick = () => {
+          const [head, en] = b.dataset.maHeadFeeder.split(':').map(Number);
+          applySetting({ action: 'head_feeder', head, enable: en === 1 });
+        };
+      });
+      document.querySelectorAll('[data-ma-head-manual]').forEach(b => {
+        b.onclick = () => {
+          const [head, en] = b.dataset.maHeadManual.split(':').map(Number);
+          applySetting({ action: 'head_manual', head, enable: en === 1 });
+        };
+      });
+      document.querySelectorAll('[data-ma-toggle]').forEach(chk => {
+        chk.onchange = () => applySetting({ action: 'toggle', key: chk.dataset.maToggle, enable: !!chk.checked });
+      });
+      document.getElementById('mMaPurgeSave').onclick = () => {
+        applySetting({
+          action: 'purge',
+          matrix: !!document.getElementById('mMaPurgeMatrix')?.checked,
+          scale: parseInt(document.getElementById('mMaPurgeScale')?.value || '100', 10) || 100,
+          floor: parseInt(document.getElementById('mMaPurgeFloor')?.value || '0', 10) || 0,
+          cap: parseInt(document.getElementById('mMaPurgeCap')?.value || '0', 10) || 0
+        });
+      };
+      document.getElementById('mMaPurgeDefaults').onclick = () => applySetting({ action: 'purge', defaults: true });
+      document.querySelectorAll('[data-ma-copies]').forEach(b => {
+        b.onclick = () => applySetting({
+          action: 'preflight_copies',
+          max: Number(b.dataset.maCopies),
+          strict: !!document.getElementById('mMaCopiesStrict')?.checked
+        });
+      });
+      document.getElementById('mMaCopiesStrict').onchange = (e) => {
+        applySetting({
+          action: 'preflight_copies',
+          max: Number(ma.preflightMaxCopies || 1),
+          strict: !!e.target.checked
+        });
+      };
+    };
+
+    renderBody();
   }
 
   function openEditFilamentModal(idx) {
     const s = S();
-    const tool = (appState.printer.toolheads || []).find(t => t.index === idx) || appState.printer.toolheads?.[idx];
+    const p = appState.printer || {};
+    const ma = p.multiAce || {};
+    const tool = (p.toolheads || []).find(t => t.index === idx) || p.toolheads?.[idx];
     const cur = resolveHeadFilament(tool, idx);
-    const canEditPrinter = cur.editable !== false;
-    let selectedMat = cur.material || 'PLA';
-    let selectedColor = cur.colorCss || FILAMENT_PALETTE[idx % FILAMENT_PALETTE.length];
+    const aceDriven = !!(tool && tool.aceIndex != null && tool.aceSlot != null && !tool.feeder && !tool.manual && ma.detected);
+    const canEditPrinter = aceDriven || cur.editable !== false;
+    let selectedMat = (cur.material || 'PLA').trim() || 'PLA';
+    let selectedSubType = (cur.subType || '').trim();
+    let selectedVendor = (cur.vendor || '').trim();
+    let selectedColor = normalizeHexColor(cur.colorCss, FILAMENT_PALETTE[idx % FILAMENT_PALETTE.length]);
     let selectedTemp = Number(cur.temp || 210);
-
-    const paletteList = FILAMENT_PALETTE.some(h => h.toUpperCase() === selectedColor.toUpperCase())
-      ? FILAMENT_PALETTE
-      : [selectedColor, ...FILAMENT_PALETTE];
-    const matPresetsList = MATERIAL_PRESETS.some(([m]) => m.toUpperCase() === selectedMat.toUpperCase())
-      ? MATERIAL_PRESETS
-      : [...MATERIAL_PRESETS, [selectedMat, selectedTemp]];
 
     const isLightHex = (hex) => {
       const clean = String(hex || '').replace('#', '');
@@ -6137,27 +5348,61 @@
     };
 
     const renderModalBody = () => {
+      const paletteList = FILAMENT_PALETTE.some(h => h.toUpperCase() === selectedColor.toUpperCase())
+        ? FILAMENT_PALETTE
+        : [selectedColor, ...FILAMENT_PALETTE];
+      const apiMats = (appState.multiAceMaterials?.materials || ma.availableMaterials || []);
+      const matEntries = [];
+      const seenMat = new Set();
+      MATERIAL_PRESETS.forEach(([m, t]) => {
+        seenMat.add(m.toUpperCase());
+        matEntries.push([m, t]);
+      });
+      [...apiMats, selectedMat].forEach(m => {
+        const clean = String(m || '').trim();
+        if (clean && !seenMat.has(clean.toUpperCase())) {
+          seenMat.add(clean.toUpperCase());
+          matEntries.push([clean, defaultTempForMaterial(clean)]);
+        }
+      });
+
       openModal(`
         <div class="card-header">
-          <h3 class="card-title">T${idx} – ${esc(s.material || 'Materiál')}${cur.official ? ' (RFID)' : ''}</h3>
+          <h3 class="card-title">T${idx} – ${esc(s.material || 'Materiál')}${aceDriven ? ` (ACE #${tool.aceIndex + 1} #${tool.aceSlot + 1})` : ''}${cur.official ? ' (RFID)' : ''}</h3>
           <button class="btn btn-sm" id="mClose">✕</button>
         </div>
         <div class="col-stack">
           <div>
             <div class="subtext" style="margin-bottom:6px">${esc(s.material || 'Materiál')}</div>
-            <div class="row">
-              ${matPresetsList.map(([mat, presetTemp]) => `
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              ${matEntries.map(([mat, presetTemp]) => `
                 <button type="button" class="chip ${selectedMat.toUpperCase() === mat.toUpperCase() ? 'active' : ''}" data-m-mat="${esc(mat)}" data-m-ptemp="${presetTemp}" ${canEditPrinter ? '' : 'disabled'}>${esc(mat)}</button>
               `).join('')}
             </div>
           </div>
+          <div class="row" style="flex-wrap:wrap;gap:8px">
+            <label class="field" style="flex:1;min-width:120px">
+              <span class="subtext">${esc(s.aceCustomMaterialLabel || 'Vlastní materiál')}</span>
+              <input type="text" class="input" id="mHeadMatInput" value="${esc(selectedMat)}" ${canEditPrinter ? '' : 'disabled'} />
+            </label>
+            <label class="field" style="flex:1;min-width:120px">
+              <span class="subtext">${esc(s.aceBrandLabel || 'Výrobce / značka')}</span>
+              <input type="text" class="input" id="mHeadVendorInput" value="${esc(selectedVendor)}" placeholder="Generic" ${canEditPrinter ? '' : 'disabled'} />
+            </label>
+            <label class="field" style="flex:1;min-width:120px">
+              <span class="subtext">${esc(s.aceSubTypeLabel || 'Podtyp (Basic, Matte...)')}</span>
+              <input type="text" class="input" id="mHeadSubInput" value="${esc(selectedSubType)}" placeholder="Basic" ${canEditPrinter ? '' : 'disabled'} />
+            </label>
+          </div>
           <div>
             <div class="subtext" style="margin-bottom:6px">${esc(s.color || 'Barva')}</div>
-            <div class="row">
+            <div class="row" style="flex-wrap:wrap;gap:6px;align-items:center">
               ${paletteList.map(hex => {
                 const isSel = selectedColor.toUpperCase() === hex.toUpperCase();
                 return `<button type="button" class="swatch ${isSel ? 'selected' : ''}" style="background:${esc(hex)};color:${isLightHex(hex) ? '#111' : '#fff'}" data-m-col="${esc(hex)}" ${canEditPrinter ? '' : 'disabled'}>${isSel ? '✓' : ''}</button>`;
               }).join('')}
+              <input type="color" id="mHeadColorPicker" value="${esc(selectedColor)}" style="width:38px;height:34px;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer;padding:2px" ${canEditPrinter ? '' : 'disabled'} />
+              <input type="text" class="input" id="mHeadHexInput" value="${esc(selectedColor)}" style="width:96px;font-family:monospace" maxlength="7" ${canEditPrinter ? '' : 'disabled'} />
             </div>
           </div>
           <div>
@@ -6185,24 +5430,49 @@
             renderModalBody();
           };
         });
+        document.getElementById('mHeadMatInput').oninput = (e) => { selectedMat = e.target.value; };
+        document.getElementById('mHeadVendorInput').oninput = (e) => { selectedVendor = e.target.value; };
+        document.getElementById('mHeadSubInput').oninput = (e) => { selectedSubType = e.target.value; };
         document.querySelectorAll('[data-m-col]').forEach(b => {
           b.onclick = () => {
-            selectedColor = b.dataset.mCol;
+            selectedColor = normalizeHexColor(b.dataset.mCol, selectedColor);
             renderModalBody();
           };
         });
+        document.getElementById('mHeadColorPicker').oninput = (e) => {
+          selectedColor = normalizeHexColor(e.target.value, selectedColor);
+          const hx = document.getElementById('mHeadHexInput');
+          if (hx) hx.value = selectedColor;
+        };
+        document.getElementById('mHeadHexInput').oninput = (e) => {
+          const v = String(e.target.value || '').trim();
+          if (/^#?[0-9a-fA-F]{6}$/.test(v)) {
+            selectedColor = normalizeHexColor(v, selectedColor);
+            const pk = document.getElementById('mHeadColorPicker');
+            if (pk) pk.value = selectedColor;
+          }
+        };
       }
       document.getElementById('mTempRange').oninput = (e) => {
         selectedTemp = Number(e.target.value);
         document.getElementById('mTempLbl').textContent = `${selectedTemp} °C`;
       };
       document.getElementById('mSave').onclick = async () => {
+        const cleanHex = normalizeHexColor(document.getElementById('mHeadHexInput')?.value || selectedColor, selectedColor);
         try {
           const res = await apiJson('/api/filaments', {
             method: 'POST',
-            body: JSON.stringify({ index: idx, material: selectedMat, colorCss: selectedColor, temp: selectedTemp })
+            body: JSON.stringify({
+              index: idx,
+              material: (selectedMat || 'PLA').trim() || 'PLA',
+              subType: (selectedSubType || '').trim(),
+              vendor: (selectedVendor || '').trim(),
+              colorCss: cleanHex,
+              temp: selectedTemp
+            })
           });
           appState.filaments = res.filaments;
+          if (res?.printer) appState.printer = res.printer;
           closeModal();
           renderHeadsTab();
         } catch (e) {
@@ -6212,6 +5482,9 @@
     };
 
     renderModalBody();
+    ensureMultiAceMaterials().then(() => {
+      if (document.getElementById('mHeadMatInput')) renderModalBody();
+    });
   }
 
   // ---- Tab 5: History & Energy ----
@@ -6304,8 +5577,12 @@
     const s = S();
     const profId = appState.activeProfile?.id || '';
     const page = appState.fwPage || 'firmware-config';
+    const cams = appState.printer?.webcams || [];
+    const guiCam = cams.find(c => c.isRemoteScreen && (String(c.streamUrl || '').toLowerCase().includes('/screen') || String(c.name || '').toLowerCase() === 'gui'))
+      || cams.find(c => c.isRemoteScreen);
+    const screenPath = guiCam ? resolveWebRemoteScreenPath(guiCam) : '/screen/';
     const src = page === 'screen'
-      ? `/proxy/screen/${encodeURIComponent(profId)}/screen/`
+      ? `/proxy/screen/${encodeURIComponent(profId)}${screenPath.startsWith('/') ? screenPath : '/' + screenPath}`
       : `/proxy/fw/${encodeURIComponent(profId)}/firmware-config/`;
 
     document.getElementById('mainContent').innerHTML = `
@@ -6341,6 +5618,16 @@
     const editing = profiles.find(p => p.id === editId) || null;
     const eCfg = appState.energySettings || {};
 
+    const sc = appState.snapmakerCloud;
+    const activeRegionSpec = (sc.regions && sc.regions[sc.region]) || { webLoginUrl: sc.region === 'cn' ? 'https://id.snapmaker.cn?from=orca' : 'https://id.snapmaker.com?from=orca' };
+    const connModeOf = (p) => {
+      const m = String(p?.connection_mode || '').toLowerCase();
+      if (m === 'lan' || m === 'cf' || m === 'snapmaker') return m;
+      return p?.use_remote ? 'cf' : 'lan';
+    };
+    const connModeLabel = (m) => m === 'cf' ? 'CF' : (m === 'snapmaker' ? 'SM Cloud' : 'LAN');
+    const editingConnMode = editing ? connModeOf(editing) : 'lan';
+
     document.getElementById('mainContent').innerHTML = `
       <div class="grid-2">
         <div class="col-stack">
@@ -6350,16 +5637,23 @@
               <button class="btn btn-sm btn-primary" id="btnNewProfile">${esc(s.addProfile)}</button>
             </div>
             <div class="col-stack" style="margin-bottom:14px">
-              ${profiles.map(p => `
+              ${profiles.map(p => {
+                const pm = connModeOf(p);
+                const epParts = [];
+                if (p.host) epParts.push(`${p.host}:${p.port}`);
+                if (p.remote_url) epParts.push(`CF: ${p.remote_url}`);
+                if (p.snapmaker_sn) epParts.push(`SM: ${p.snapmaker_sn}`);
+                return `
                 <div class="file-row">
                   <div class="file-meta">
-                    <div class="file-name">${esc(p.name)} ${p.id === cfg.activeProfileId ? `<span class="chip active">${esc(s.activeLabel)}</span>` : ''}</div>
-                    <div class="subtext">${esc(p.host)}:${esc(p.port)} ${p.remote_url ? '• CF: ' + esc(p.remote_url) : ''}</div>
+                    <div class="file-name">${esc(p.name)} <span class="badge">${esc(connModeLabel(pm))}</span> ${p.id === cfg.activeProfileId ? `<span class="chip active">${esc(s.activeLabel)}</span>` : ''}</div>
+                    <div class="subtext">${esc(epParts.join(' • ') || '—')}</div>
                   </div>
                   <button class="btn btn-sm" data-edit-prof="${esc(p.id)}">${esc(s.edit)}</button>
                   <button class="btn btn-sm btn-danger-soft" data-del-prof="${esc(p.id)}">✕</button>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
 
             <form id="frmProfile" class="col-stack">
@@ -6374,10 +5668,20 @@
                 <div class="field"><label>Cloudflare / Remote URL</label><input class="input" id="pfRemoteUrl" value="${esc(editing?.remote_url || '')}" placeholder="https://printer.domena.cz"/></div>
                 <div class="field"><label>Bearer / CF Token</label><input class="input" id="pfToken" type="password" value="${esc(editing?.remote_token || '')}"/></div>
               </div>
-              <label class="switch">
-                <input type="checkbox" id="pfUseRemote" ${editing?.use_remote ? 'checked' : ''}/>
-                <span>${esc(s.useRemoteLabel)}</span>
-              </label>
+              <div class="row">
+                <div class="field"><label>${esc(s.connectionModeLabel || 'Connection mode')}</label>
+                  <select class="select" id="pfConnectionMode">
+                    <option value="lan" ${editingConnMode === 'lan' ? 'selected' : ''}>${esc(s.connectionModeLan || 'LAN (local network)')}</option>
+                    <option value="cf" ${editingConnMode === 'cf' ? 'selected' : ''}>${esc(s.connectionModeCf || 'Cloudflare / Remote URL')}</option>
+                    <option value="snapmaker" ${editingConnMode === 'snapmaker' ? 'selected' : ''}>${esc(s.connectionModeSnapmaker || 'Snapmaker Cloud (MQTT)')}</option>
+                  </select>
+                </div>
+                <div class="field"><label>${esc(s.snapmakerSnLabel || 'Snapmaker SN')}</label><input class="input" id="pfSnapmakerSn" value="${esc(editing?.snapmaker_sn || '')}" placeholder="SN / Serial"/></div>
+              </div>
+              <div class="row">
+                <div class="field"><label>${esc(s.snapmakerDeviceIdLabel || 'Device ID')}</label><input class="input" id="pfSnapmakerDeviceId" value="${esc(editing?.snapmaker_device_id || '')}" placeholder="auto"/></div>
+                <div class="field"><label>${esc(s.snapmakerDeviceNameLabel || 'Device name')}</label><input class="input" id="pfSnapmakerDeviceName" value="${esc(editing?.snapmaker_device_name || '')}" placeholder="Snapmaker U1"/></div>
+              </div>
               <div class="row">
                 <div class="field"><label>${esc(s.fallbackCamUrl)}</label><input class="input" id="pfCamUrl" value="${esc(editing?.cam_url || '')}"/></div>
                 <div class="field" style="max-width:190px"><label>${esc(s.webrtcModeLabel)}</label>
@@ -6406,6 +5710,103 @@
                 <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
               </div>
             </form>
+          </div>
+
+          <div class="card col-stack">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">${esc(s.snapmakerCloudTitle || 'Snapmaker Cloud (U1)')}</h3>
+                <div class="subtext">${esc(s.snapmakerCloudDesc || 'Remote control for Snapmaker U1 via Snapmaker Cloud and AWS IoT MQTT.')}</div>
+              </div>
+              <span class="chip ${sc.signedIn ? 'chip-success' : 'chip-muted'}">${sc.signedIn ? esc((s.snapmakerSignedIn || 'Signed in') + (sc.email ? ': ' + sc.email : '')) : esc(s.snapmakerSignedOut || 'Signed out')}</span>
+            </div>
+            ${sc.error ? `<div class="banner-error">${esc(sc.error)}</div>` : ''}
+            ${!sc.signedIn ? `
+              <div class="row">
+                <div class="field" style="max-width:240px">
+                  <label>${esc(s.snapmakerRegionLabel || 'Region')}</label>
+                  <select class="select" id="smRegion">
+                    <option value="global" ${sc.region === 'global' ? 'selected' : ''}>${esc(s.snapmakerRegionGlobal || 'Global (id.snapmaker.com)')}</option>
+                    <option value="cn" ${sc.region === 'cn' ? 'selected' : ''}>${esc(s.snapmakerRegionCn || 'China (api.snapmaker.cn)')}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="row" style="flex-wrap:wrap;gap:6px">
+                <button type="button" class="chip ${sc.authTab === 'password' ? 'active' : ''}" data-sm-auth-tab="password">${esc(s.snapmakerAuthPassword || 'Email + password')}</button>
+                <button type="button" class="chip ${sc.authTab === 'code' ? 'active' : ''}" data-sm-auth-tab="code">${esc(s.snapmakerAuthCode || 'Email code (OTP / Google)')}</button>
+                <button type="button" class="chip ${sc.authTab === 'token' ? 'active' : ''}" data-sm-auth-tab="token">${esc(s.snapmakerAuthToken || 'Web token')}</button>
+              </div>
+              ${sc.authTab === 'password' ? `
+                <form id="frmSmPassword" class="col-stack">
+                  <div class="row">
+                    <div class="field"><label>${esc(s.snapmakerEmailLabel || 'Email')}</label><input class="input" type="email" id="smEmail" value="${esc(sc.emailDraft || sc.email || '')}" required/></div>
+                    <div class="field"><label>${esc(s.snapmakerPasswordLabel || 'Password')}</label><input class="input" type="password" id="smPassword" required/></div>
+                  </div>
+                  <div class="row" style="justify-content:flex-end">
+                    <button type="submit" class="btn btn-primary" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerLoginBtn || 'Sign in')}</button>
+                  </div>
+                </form>
+              ` : ''}
+              ${sc.authTab === 'code' ? `
+                <form id="frmSmCode" class="col-stack">
+                  <div class="subtext">${esc(s.snapmakerCodeHint || 'For Google-linked or passwordless accounts, request a verification code by email.')}</div>
+                  <div class="row">
+                    <div class="field"><label>${esc(s.snapmakerEmailLabel || 'Email')}</label><input class="input" type="email" id="smEmail" value="${esc(sc.emailDraft || sc.email || '')}" required/></div>
+                    <div class="field" style="flex:0 0 auto;align-self:flex-end">
+                      <button type="button" class="btn btn-tonal" id="btnSmSendCode" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerSendCode || 'Send code')}</button>
+                    </div>
+                  </div>
+                  ${sc.codeSent ? `<div class="subtext" style="color:var(--success)">${esc(s.snapmakerCodeSent || 'Verification code sent to email')}</div>` : ''}
+                  <div class="row">
+                    <div class="field"><label>${esc(s.snapmakerCodeLabel || 'Verification code')}</label><input class="input" id="smCode" placeholder="123456" autocomplete="one-time-code"/></div>
+                    <div class="field" style="flex:0 0 auto;align-self:flex-end">
+                      <button type="submit" class="btn btn-primary" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerLoginBtn || 'Sign in')}</button>
+                    </div>
+                  </div>
+                </form>
+              ` : ''}
+              ${sc.authTab === 'token' ? `
+                <form id="frmSmToken" class="col-stack">
+                  <div class="subtext">${esc(s.snapmakerTokenHint || 'Open Snapmaker login in your browser, sign in (including Google), and paste the token or full URL.')}</div>
+                  <div class="row" style="flex-wrap:wrap">
+                    <a class="btn btn-sm btn-tonal" href="${esc(activeRegionSpec.webLoginUrl)}" target="_blank" rel="noopener">${esc(s.snapmakerOpenWebLogin || 'Open Snapmaker login ↗')}</a>
+                  </div>
+                  <div class="field"><label>${esc(s.snapmakerWebTokenLabel || 'Web token / URL')}</label><input class="input" id="smWebToken" placeholder="token=... / eyJ..." required/></div>
+                  <div class="row" style="justify-content:flex-end">
+                    <button type="submit" class="btn btn-primary" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerLoginBtn || 'Sign in')}</button>
+                  </div>
+                </form>
+              ` : ''}
+            ` : `
+              <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                <div class="subtext">${esc((s.snapmakerRegionLabel || 'Region') + ': ' + String(sc.region || 'global').toUpperCase())}${sc.email ? ' • ' + esc(sc.email) : ''}</div>
+                <div class="row" style="gap:8px">
+                  <button type="button" class="btn btn-sm btn-tonal" id="btnSmRefreshDevices" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerRefreshDevices || 'Refresh printers')}</button>
+                  <button type="button" class="btn btn-sm btn-danger-soft" id="btnSmLogout" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerLogoutBtn || 'Sign out')}</button>
+                </div>
+              </div>
+              <div class="col-stack" style="border-top:1px solid var(--border);padding-top:10px;gap:8px">
+                <div style="font-weight:600;font-size:13px">${esc(s.snapmakerDevicesTitle || 'Account printers')}</div>
+                ${sc.busy && !sc.devicesLoaded
+                  ? `<div class="subtext">${esc(s.loadingPrinters || 'Loading printers...')}</div>`
+                  : (sc.devices || []).length === 0
+                    ? `<div class="subtext">${esc(s.snapmakerNoDevices || 'No printers found in this account.')}</div>`
+                    : (sc.devices || []).map((d, idx) => `
+                      <div class="file-row">
+                        <div class="file-meta">
+                          <div class="file-name">
+                            <span class="status-dot ${d.online ? 'online' : 'offline'}" style="margin-right:6px"></span>
+                            ${esc(d.name || d.model || d.sn)}
+                            ${d.model ? `<span class="badge">${esc(d.model)}</span>` : ''}
+                          </div>
+                          <div class="subtext">SN: ${esc(d.sn)} • ${esc(d.online ? (s.onlineLabel || 'Online') : (s.offlineLabel || 'Offline'))}</div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-primary" data-sm-bind="${idx}" ${sc.busy ? 'disabled' : ''}>${esc(s.snapmakerBindBtn || 'Bind to profile & switch')}</button>
+                      </div>
+                    `).join('')
+                }
+              </div>
+            `}
           </div>
         </div>
 
@@ -6440,6 +5841,32 @@
               <input type="checkbox" id="stAutoLanCf" ${cfg.autoSwitchLanCf ? 'checked' : ''}/>
               <span>${esc(s.autoLanCfLabel)}</span>
             </label>
+            <div class="subtext">${esc(s.autoLanCfSnapmakerNote || 'Applies only to LAN and Cloudflare; explicit Snapmaker Cloud mode is never overridden automatically.')}</div>
+            <div class="col-stack" style="border-top:1px solid var(--border);padding-top:10px;gap:8px">
+              <label class="switch">
+                <input type="checkbox" id="stMultiacePreflight" ${cfg.multiacePreflight ? 'checked' : ''}/>
+                <span>${esc(s.multiacePreflightLabel || 'multiACE preflight před tiskem')}</span>
+              </label>
+              <div class="subtext">${esc(s.multiacePreflightDesc || 'Ověří a namapuje filamenty G-codu vůči živým slotům a feederům přes multiACE API.')}</div>
+              <div class="row">
+                <div class="field">
+                  <label>${esc(s.multiaceSelectLabel || 'Výběr slotů (multiace_select)')}</label>
+                  <select class="select" id="stMultiaceSelect" ${cfg.multiacePreflight ? '' : 'disabled'}>
+                    <option value="auto" ${(cfg.multiaceSelect || 'auto') === 'auto' ? 'selected' : ''}>${esc(s.multiaceSelectAuto || 'auto')}</option>
+                    <option value="on_mismatch" ${cfg.multiaceSelect === 'on_mismatch' ? 'selected' : ''}>${esc(s.multiaceSelectOnMismatch || 'on_mismatch')}</option>
+                    <option value="manual" ${cfg.multiaceSelect === 'manual' ? 'selected' : ''}>${esc(s.multiaceSelectManual || 'manual')}</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>${esc(s.multiaceToleranceLabel || 'Tolerance barev (multiace_tolerance)')}</label>
+                  <select class="select" id="stMultiaceTolerance" ${cfg.multiacePreflight ? '' : 'disabled'}>
+                    <option value="exact" ${(cfg.multiaceTolerance || 'exact') === 'exact' ? 'selected' : ''}>${esc(s.multiaceToleranceExact || 'exact')}</option>
+                    <option value="near" ${cfg.multiaceTolerance === 'near' ? 'selected' : ''}>${esc(s.multiaceToleranceNear || 'near')}</option>
+                    <option value="material" ${cfg.multiaceTolerance === 'material' ? 'selected' : ''}>${esc(s.multiaceToleranceMaterial || 'material')}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
             <div class="row">
               <div class="field"><label>MQTT Broker Host</label><input class="input" id="stMqttHost" value="${esc(cfg.mqtt?.host || '')}"/></div>
               <div class="field" style="max-width:100px"><label>Port</label><input class="input" id="stMqttPort" value="${esc(cfg.mqtt?.port || '1883')}"/></div>
@@ -6453,9 +5880,6 @@
               <div class="field"><label>${esc(s.currencyLabel)}</label><input class="input" id="stCurrency" value="${esc(eCfg.currency || 'Kč')}"/></div>
               <div class="field"><label>${esc(s.estWattsLabel)}</label><input class="input" type="number" id="stEstWatts" value="${eCfg.estimatedAvgWatts ?? 150}"/></div>
               <div class="field"><label>${esc(s.wattLimitLabel)}</label><input class="input" type="number" id="stMaxWatts" value="${eCfg.maxWattsAlert ?? 0}"/></div>
-            </div>
-            <div class="field"><label>${esc(s.orcaBinaryPath || 'OrcaSlicer CLI path (optional)')}</label>
-              <input class="input" id="stOrcaSlicerPath" value="${esc(cfg.orcaSlicerPath || '')}" placeholder="orca-slicer"/>
             </div>
             <div class="row" style="justify-content:flex-end">
               <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
@@ -6538,7 +5962,7 @@
             <div class="row" style="flex-wrap:wrap">
               ${Object.entries(WEB_THEME_PRESETS).map(([pid, p]) => `
                 <button type="button" class="chip ${(appState.theme?.presetId || 'default') === pid ? 'active' : ''}" data-quick-preset="${esc(pid)}">
-                  <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(p.vars['--primary'])};border:1px solid rgba(255,255,255,0.3)"></span>
+                  <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(p.vars['--primary'])};border:1px solid var(--border)"></span>
                   ${esc(p.name)}
                 </button>
               `).join('')}
@@ -6613,10 +6037,14 @@
           vars: Object.assign({}, preset.vars),
           customCss: appState.theme?.customCss || ''
         };
-        const res = await apiJson('/api/theme', { method: 'POST', body: JSON.stringify(nextTheme) });
-        applyBootstrap(res);
-        toast(S().themeSaved || 'Web theme saved', preset.name, 'success');
-        renderSettingsTab();
+        try {
+          const res = await apiJson('/api/theme', { method: 'POST', body: JSON.stringify(nextTheme) });
+          applyBootstrap(res);
+          toast(S().themeSaved || 'Web theme saved', preset.name, 'success');
+          renderSettingsTab();
+        } catch (err) {
+          toast(S().saveError || 'Chyba uložení tématu', err.message, 'error');
+        }
       };
     });
     document.getElementById('btnOpenSystemUpdates').onclick = openSystemAndUpdatesModal;
@@ -6630,64 +6058,146 @@
     document.querySelectorAll('[data-del-prof]').forEach(b => {
       b.onclick = async () => {
         if (!confirm(S().confirmDelProfile || 'Delete this profile?')) return;
-        const res = await apiJson(`/api/profiles/${encodeURIComponent(b.dataset.delProf)}`, { method: 'DELETE' });
-        applyBootstrap(res);
-        appState.editingProfileId = null;
-        renderChrome();
-        renderSettingsTab();
+        try {
+          const res = await apiJson(`/api/profiles/${encodeURIComponent(b.dataset.delProf)}`, { method: 'DELETE' });
+          applyBootstrap(res);
+          appState.editingProfileId = null;
+          renderChrome();
+          renderSettingsTab();
+        } catch (err) {
+          toast(S().deleteError || 'Chyba smazání profilu', err.message, 'error');
+        }
       };
     });
 
     document.getElementById('frmProfile').onsubmit = async (e) => {
       e.preventDefault();
+      const nameVal = document.getElementById('pfName').value.trim();
+      const hostVal = document.getElementById('pfHost').value.trim();
+      const portVal = document.getElementById('pfPort').value.trim();
+      const remoteUrlVal = document.getElementById('pfRemoteUrl').value.trim();
+      const connMode = document.getElementById('pfConnectionMode')?.value || 'lan';
+      const snVal = document.getElementById('pfSnapmakerSn')?.value.trim() || '';
+      const devIdVal = document.getElementById('pfSnapmakerDeviceId')?.value.trim() || '';
+      const devNameVal = document.getElementById('pfSnapmakerDeviceName')?.value.trim() || '';
+      if (!nameVal) {
+        toast(S().profileValidationTitle || 'Neplatný profil', S().profileNameRequired || 'Zadejte název tiskárny.', 'warning');
+        return;
+      }
+      if (!hostVal && !remoteUrlVal && !snVal) {
+        toast(S().profileValidationTitle || 'Neplatný profil', S().profileEndpointRequiredExtended || 'Zadejte LAN IP/Host, Remote URL nebo Snapmaker SN.', 'warning');
+        return;
+      }
+      if (connMode === 'cf' && !remoteUrlVal) {
+        toast(S().profileValidationTitle || 'Neplatný profil', S().profileCfUrlRequired || 'Pro režim Cloudflare zadejte Remote URL.', 'warning');
+        return;
+      }
+      if (connMode === 'snapmaker' && !snVal) {
+        toast(S().profileValidationTitle || 'Neplatný profil', S().profileSnapmakerSnRequired || 'Pro režim Snapmaker Cloud zadejte Snapmaker SN.', 'warning');
+        return;
+      }
+      if (portVal) {
+        const portNum = Number(portVal);
+        if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+          toast(S().profileValidationTitle || 'Neplatný port', S().profilePortInvalid || 'Port musí být číslo 1–65535.', 'warning');
+          return;
+        }
+      }
       const body = {
         id: document.getElementById('pfId').value,
-        name: document.getElementById('pfName').value,
-        host: document.getElementById('pfHost').value,
-        port: document.getElementById('pfPort').value,
-        remote_url: document.getElementById('pfRemoteUrl').value,
-        remote_token: document.getElementById('pfToken').value,
-        use_remote: document.getElementById('pfUseRemote').checked,
-        cam_url: document.getElementById('pfCamUrl').value,
+        name: nameVal,
+        host: hostVal,
+        port: portVal || '7125',
+        remote_url: remoteUrlVal,
+        remote_token: document.getElementById('pfToken').value.trim(),
+        connection_mode: connMode,
+        use_remote: connMode === 'cf',
+        snapmaker_sn: snVal,
+        snapmaker_device_id: devIdVal,
+        snapmaker_device_name: devNameVal,
+        cam_url: document.getElementById('pfCamUrl').value.trim(),
         cam_mode: document.getElementById('pfCamMode').value,
         power_mode: document.getElementById('pfPowerMode').value,
-        shelly_host: document.getElementById('pfShellyHost').value,
-        shelly_remote_url: document.getElementById('pfShellyRemote').value,
-        mqtt_prefix: document.getElementById('pfMqttPrefix').value
+        shelly_host: document.getElementById('pfShellyHost').value.trim(),
+        shelly_remote_url: document.getElementById('pfShellyRemote').value.trim(),
+        mqtt_prefix: document.getElementById('pfMqttPrefix').value.trim()
       };
-      const res = await apiJson('/api/profiles/save', { method: 'POST', body: JSON.stringify(body) });
-      applyBootstrap(res);
-      appState.editingProfileId = res.activeProfile?.id || null;
-      toast(S().profileSaved || 'Profile saved', body.name, 'success');
-      renderChrome();
-      renderSettingsTab();
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await apiJson('/api/profiles/save', { method: 'POST', body: JSON.stringify(body) });
+        applyBootstrap(res);
+        appState.editingProfileId = res.activeProfile?.id || null;
+        toast(S().profileSaved || 'Profile saved', body.name, 'success');
+        renderChrome();
+        renderSettingsTab();
+      } catch (err) {
+        toast(S().saveError || 'Chyba uložení profilu', err.message, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     };
+
+    document.getElementById('pfConnectionMode')?.addEventListener('change', (e) => {
+      if (e.target.value === 'snapmaker') {
+        const snEl = document.getElementById('pfSnapmakerSn');
+        const idEl = document.getElementById('pfSnapmakerDeviceId');
+        const nameEl = document.getElementById('pfSnapmakerDeviceName');
+        const devs = appState.snapmakerCloud?.devices || [];
+        if (snEl && !snEl.value.trim() && devs.length === 1) {
+          const d = devs[0];
+          snEl.value = d.sn || '';
+          if (idEl && !idEl.value.trim()) idEl.value = d.id || '';
+          if (nameEl && !nameEl.value.trim()) nameEl.value = d.name || d.model || '';
+        }
+      }
+    });
+
+    document.getElementById('stMultiacePreflight')?.addEventListener('change', (e) => {
+      const on = !!e.target.checked;
+      const selEl = document.getElementById('stMultiaceSelect');
+      const tolEl = document.getElementById('stMultiaceTolerance');
+      if (selEl) selEl.disabled = !on;
+      if (tolEl) tolEl.disabled = !on;
+    });
 
     document.getElementById('frmGlobalSettings').onsubmit = async (e) => {
       e.preventDefault();
       const body = {
         language: document.getElementById('stLang').value,
-        snapshotIntervalMs: Number(document.getElementById('stSnapMs').value),
+        snapshotIntervalMs: Number(document.getElementById('stSnapMs').value) || 600,
         autoSwitchLanCf: document.getElementById('stAutoLanCf').checked,
+        multiacePreflight: !!document.getElementById('stMultiacePreflight')?.checked,
+        multiaceSelect: document.getElementById('stMultiaceSelect')?.value || 'auto',
+        multiaceTolerance: document.getElementById('stMultiaceTolerance')?.value || 'exact',
         mqtt: {
-          host: document.getElementById('stMqttHost').value,
-          port: document.getElementById('stMqttPort').value,
-          user: document.getElementById('stMqttUser').value,
+          host: document.getElementById('stMqttHost').value.trim(),
+          port: document.getElementById('stMqttPort').value.trim() || '1883',
+          user: document.getElementById('stMqttUser').value.trim(),
           pass: document.getElementById('stMqttPass').value
         },
         energySettings: {
-          pricePerKwh: Number(document.getElementById('stPrice').value),
-          currency: document.getElementById('stCurrency').value,
-          estimatedAvgWatts: Number(document.getElementById('stEstWatts').value),
-          maxWattsAlert: Number(document.getElementById('stMaxWatts').value)
-        },
-        orcaSlicerPath: document.getElementById('stOrcaSlicerPath')?.value.trim() || ''
+          pricePerKwh: Number(document.getElementById('stPrice').value) || 0,
+          currency: document.getElementById('stCurrency').value.trim() || 'Kč',
+          estimatedAvgWatts: Number(document.getElementById('stEstWatts').value) || 0,
+          maxWattsAlert: Number(document.getElementById('stMaxWatts').value) || 0
+        }
       };
-      const res = await apiJson('/api/settings', { method: 'POST', body: JSON.stringify(body) });
-      applyBootstrap(res);
-      toast(S().settingsSaved || 'Settings saved', '', 'success');
-      renderChrome();
-      renderSettingsTab();
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await apiJson('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+        applyBootstrap(res);
+        invalidateSlicerTranslationCaches();
+        loadSlicerState(false);
+        toast(S().settingsSaved || 'Settings saved', '', 'success');
+        renderChrome();
+        renderSettingsTab();
+      } catch (err) {
+        toast(S().saveError || 'Chyba uložení nastavení', err.message, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     };
 
     const saveDashCards = async (nextCards) => {
@@ -6777,6 +6287,8 @@
           body: JSON.stringify({ fileName: f.name, content: text, activate: true })
         });
         applyBootstrap(res);
+        invalidateSlicerTranslationCaches();
+        loadSlicerState(false);
         toast(S().languagePackSaved || 'Jazykový balíček uložen', f.name, 'success');
         renderChrome();
         renderSettingsTab();
@@ -6794,6 +6306,8 @@
           body: JSON.stringify({ language: code })
         });
         applyBootstrap(res);
+        invalidateSlicerTranslationCaches();
+        loadSlicerState(false);
         renderChrome();
         renderSettingsTab();
       };
@@ -6804,6 +6318,8 @@
         const code = btn.dataset.delLang;
         const res = await apiJson(`/api/languages/${encodeURIComponent(code)}`, { method: 'DELETE' });
         applyBootstrap(res);
+        invalidateSlicerTranslationCaches();
+        loadSlicerState(false);
         toast(S().languagePackDeleted || 'Language pack deleted', code, 'info');
         renderChrome();
         renderSettingsTab();
@@ -6817,6 +6333,12 @@
         const text = await f.text();
         const res = await apiJson('/api/backup/import', { method: 'POST', body: text });
         applyBootstrap(res);
+        if (res.config?.slicerMode) {
+          const sm = res.config.slicerMode === 'full' ? 'full' : 'quick';
+          appState.slicer.mode = sm;
+          try { localStorage.setItem('kc_slicer_mode', sm); } catch (_) {}
+        }
+        invalidateSlicerTranslationCaches();
         toast(S().backupRestored || 'Backup restored', `${appState.config.profiles.length} ${S().profilesCountWord || 'profiles'}`, 'success');
         renderChrome();
         renderSettingsTab();
@@ -6883,6 +6405,209 @@
         toast(S().pluginDeleted || 'Plugin deleted', id, 'info');
         renderChrome();
         renderSettingsTab();
+      };
+    });
+
+    const loadSnapmakerDevices = async (forceToast = false) => {
+      const scState = appState.snapmakerCloud;
+      if (!scState.signedIn || scState.busy) return;
+      scState.busy = true;
+      scState.error = '';
+      if (appState.tab === 'settings') renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'devices' })
+        });
+        if (res.snapmakerCloud) applyBootstrap({ snapmakerCloud: res.snapmakerCloud });
+        scState.devices = Array.isArray(res.devices) ? res.devices : [];
+        scState.devicesLoaded = true;
+        if (forceToast) toast('Snapmaker Cloud', `${scState.devices.length} ${S().profilesCountWord || 'devices'}`, 'info');
+      } catch (err) {
+        scState.error = err.message;
+        scState.devicesLoaded = true;
+      } finally {
+        scState.busy = false;
+        if (appState.tab === 'settings') renderSettingsTab();
+      }
+    };
+
+    if (sc.signedIn && !sc.devicesLoaded && !sc.busy) {
+      loadSnapmakerDevices(false);
+    }
+
+    document.getElementById('smRegion')?.addEventListener('change', (e) => {
+      sc.region = e.target.value || 'global';
+      sc._regionTouched = true;
+      renderSettingsTab();
+    });
+    document.getElementById('smEmail')?.addEventListener('input', (e) => {
+      sc.emailDraft = e.target.value;
+    });
+    document.querySelectorAll('[data-sm-auth-tab]').forEach(btn => {
+      btn.onclick = () => {
+        sc.authTab = btn.dataset.smAuthTab || 'password';
+        sc.error = '';
+        renderSettingsTab();
+      };
+    });
+
+    document.getElementById('frmSmPassword')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('smEmail')?.value.trim() || '';
+      const password = document.getElementById('smPassword')?.value || '';
+      sc.emailDraft = email;
+      sc.busy = true;
+      sc.error = '';
+      renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'login_password', region: sc.region, email, password })
+        });
+        applyBootstrap(res);
+        sc.devicesLoaded = false;
+        toast('Snapmaker Cloud', S().snapmakerSignedIn || 'Signed in', 'success');
+        renderChrome();
+      } catch (err) {
+        sc.error = err.message;
+      } finally {
+        sc.busy = false;
+        renderSettingsTab();
+      }
+    });
+
+    document.getElementById('btnSmSendCode')?.addEventListener('click', async () => {
+      const email = document.getElementById('smEmail')?.value.trim() || '';
+      if (!email) {
+        sc.error = S().snapmakerEmailLabel || 'Email required';
+        renderSettingsTab();
+        return;
+      }
+      sc.emailDraft = email;
+      sc.busy = true;
+      sc.error = '';
+      renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'send_code', region: sc.region, email })
+        });
+        if (res.snapmakerCloud) applyBootstrap({ snapmakerCloud: res.snapmakerCloud });
+        sc.codeSent = true;
+        toast('Snapmaker Cloud', S().snapmakerCodeSent || 'Code sent', 'success');
+      } catch (err) {
+        sc.error = err.message;
+      } finally {
+        sc.busy = false;
+        renderSettingsTab();
+      }
+    });
+
+    document.getElementById('frmSmCode')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('smEmail')?.value.trim() || '';
+      const code = document.getElementById('smCode')?.value.trim() || '';
+      sc.emailDraft = email;
+      sc.busy = true;
+      sc.error = '';
+      renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'login_code', region: sc.region, email, code })
+        });
+        applyBootstrap(res);
+        sc.devicesLoaded = false;
+        sc.codeSent = false;
+        toast('Snapmaker Cloud', S().snapmakerSignedIn || 'Signed in', 'success');
+        renderChrome();
+      } catch (err) {
+        sc.error = err.message;
+      } finally {
+        sc.busy = false;
+        renderSettingsTab();
+      }
+    });
+
+    document.getElementById('frmSmToken')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const token = document.getElementById('smWebToken')?.value.trim() || '';
+      sc.busy = true;
+      sc.error = '';
+      renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'login_token', region: sc.region, token })
+        });
+        applyBootstrap(res);
+        sc.devicesLoaded = false;
+        toast('Snapmaker Cloud', S().snapmakerSignedIn || 'Signed in', 'success');
+        renderChrome();
+      } catch (err) {
+        sc.error = err.message;
+      } finally {
+        sc.busy = false;
+        renderSettingsTab();
+      }
+    });
+
+    document.getElementById('btnSmRefreshDevices')?.addEventListener('click', () => loadSnapmakerDevices(true));
+
+    document.getElementById('btnSmLogout')?.addEventListener('click', async () => {
+      sc.busy = true;
+      sc.error = '';
+      renderSettingsTab();
+      try {
+        const res = await apiJson('/api/snapmaker-cloud', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'logout' })
+        });
+        applyBootstrap(res);
+        sc.devices = [];
+        sc.devicesLoaded = false;
+        sc.codeSent = false;
+        renderChrome();
+      } catch (err) {
+        sc.error = err.message;
+      } finally {
+        sc.busy = false;
+        renderSettingsTab();
+      }
+    });
+
+    document.querySelectorAll('[data-sm-bind]').forEach(btn => {
+      btn.onclick = async () => {
+        const dev = (sc.devices || [])[Number(btn.dataset.smBind)];
+        if (!dev) return;
+        sc.busy = true;
+        sc.error = '';
+        renderSettingsTab();
+        try {
+          const res = await apiJson('/api/snapmaker-cloud', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'bind_profile',
+              profileId: editing?.id || appState.activeProfile?.id || '',
+              sn: dev.sn,
+              deviceId: dev.id || '',
+              deviceName: dev.name || dev.model || 'Snapmaker U1',
+              switchMode: true
+            })
+          });
+          applyBootstrap(res);
+          appState.editingProfileId = res.activeProfile?.id || null;
+          appState.camMode = null;
+          appState.activeCamKey = '';
+          toast(S().snapmakerBoundToast || 'Profile switched to Snapmaker Cloud', dev.name || dev.sn, 'success');
+          renderChrome();
+        } catch (err) {
+          sc.error = err.message;
+        } finally {
+          sc.busy = false;
+          renderSettingsTab();
+        }
       };
     });
   }
@@ -7071,18 +6796,26 @@
         }
       };
       document.getElementById('btnTdReset').onclick = async () => {
-        const res = await apiJson('/api/theme/reset', { method: 'POST', body: '{}' });
-        applyBootstrap(res);
-        toast(S().themeResetDone || 'Design obnoven na výchozí', '', 'info');
-        closeModal();
-        renderSettingsTab();
+        try {
+          const res = await apiJson('/api/theme/reset', { method: 'POST', body: '{}' });
+          applyBootstrap(res);
+          toast(S().themeResetDone || 'Design obnoven na výchozí', '', 'info');
+          closeModal();
+          renderSettingsTab();
+        } catch (err) {
+          toast(S().saveError || 'Chyba resetu tématu', err.message, 'error');
+        }
       };
       document.getElementById('btnTdSave').onclick = async () => {
-        const res = await apiJson('/api/theme', { method: 'POST', body: JSON.stringify(draft) });
-        applyBootstrap(res);
-        toast(S().themeSaved || 'Design webu uložen', '', 'success');
-        closeModal();
-        renderSettingsTab();
+        try {
+          const res = await apiJson('/api/theme', { method: 'POST', body: JSON.stringify(draft) });
+          applyBootstrap(res);
+          toast(S().themeSaved || 'Design webu uložen', '', 'success');
+          closeModal();
+          renderSettingsTab();
+        } catch (err) {
+          toast(S().saveError || 'Chyba uložení tématu', err.message, 'error');
+        }
       };
     };
 
@@ -7194,6 +6927,7 @@
                 }).join('')}
               </div>
             ` : ''}
+            ${!isSnapmakerCloudActive() ? `
             <div class="col-stack">
               <div style="font-weight:700;font-size:14px">${esc(s.logsTitle || 'Klipper / Moonraker Logs')}</div>
               <div class="row">
@@ -7213,6 +6947,7 @@
                 </div>
               ` : ''}
             </div>
+            ` : ''}
             ${(stats.services && stats.services.length > 0) ? `
               <div class="col-stack">
                 <div style="font-weight:700;font-size:14px">${esc(s.servicesTitle || 'Services')}</div>
@@ -7393,12 +7128,15 @@
       document.getElementById('fleetList').innerHTML = items.map(it => {
         const p = it.profile;
         const pct = Math.round((it.progress || 0) * 100);
+        const mode = it.connectionMode || p.connection_mode || (p.use_remote ? 'cf' : 'lan');
+        const modeLbl = mode === 'cf' ? 'CF' : (mode === 'snapmaker' ? 'SM Cloud' : 'LAN');
         return `
           <div class="card row-between" style="cursor:pointer" data-fleet-pick="${esc(p.id)}">
             <div>
               <div class="row">
                 <span class="status-dot ${it.online ? 'online' : 'offline'}"></span>
                 <strong>${esc(p.name)}</strong>
+                <span class="badge">${esc(modeLbl)}</span>
                 ${p.id === appState.activeProfile?.id ? `<span class="chip active">${esc(s.activeLabel || 'Active')}</span>` : ''}
               </div>
               <div class="subtext" style="margin-top:4px">
@@ -7416,7 +7154,6 @@
         el.onclick = async () => {
           const data = await apiJson('/api/profiles/select', { method: 'POST', body: JSON.stringify({ id: el.dataset.fleetPick }) });
           applyBootstrap(data);
-          appState.slicer.initialized = false;
           closeModal();
           renderChrome();
           renderActiveTab(true);
@@ -7424,6 +7161,5331 @@
       });
     } catch (e) {
       document.getElementById('fleetList').innerHTML = `<div class="banner-error">${esc(e.message)}</div>`;
+    }
+  }
+
+  // ---- Embedded OrcaSlicer Tab ----
+  function slicerStageSize(interactive = false) {
+    const stage = document.getElementById('slicerStage');
+    if (!stage) return interactive ? { w: 720, h: 440 } : { w: 960, h: 560 };
+    const rect = stage.getBoundingClientRect();
+    const dpr = interactive ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    let w = Math.max(320, Math.min(1600, Math.round((rect.width || 800) * dpr)));
+    let h = Math.max(240, Math.min(1000, Math.round((rect.height || 500) * dpr)));
+    if (interactive && appState.slicer.state?.previewShown) {
+      const capScale = Math.min(1, 840 / w, 520 / h);
+      if (capScale < 1) {
+        w = Math.max(320, Math.round(w * capScale));
+        h = Math.max(240, Math.round(h * capScale));
+      }
+    }
+    return { w, h };
+  }
+
+  function slicerStageCoords(rect, clientX, clientY, size) {
+    const rw = Math.max(1, rect.width || 1);
+    const rh = Math.max(1, rect.height || 1);
+    const sx = size.w / rw;
+    const sy = size.h / rh;
+    return {
+      px: (clientX - rect.left) * sx,
+      py: (clientY - rect.top) * sy,
+      sx,
+      sy
+    };
+  }
+
+  async function applyViewportJpegResponse(res, fallbackVer = null) {
+    const sl = appState.slicer;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const oldUrl = sl.vpBlobUrl;
+    sl.vpBlobUrl = url;
+    const hdrVer = Number(res.headers.get('X-Viewport-Version') || '');
+    if (Number.isFinite(hdrVer) && hdrVer > 0) sl.vpLastVer = hdrVer;
+    else if (fallbackVer != null) sl.vpLastVer = fallbackVer;
+    const hdrOv = res.headers.get('X-Viewport-Overlay');
+    if (hdrOv) {
+      try { sl.overlay = JSON.parse(decodeURIComponent(hdrOv)); } catch (_) {}
+    }
+    const img = document.getElementById('slicerStageImg');
+    if (img) {
+      img.src = url;
+      img.classList.remove('hidden');
+    }
+    renderSlicerOverlayDom();
+    if (oldUrl) {
+      setTimeout(() => URL.revokeObjectURL(oldUrl), 250);
+    }
+  }
+
+  async function fetchViewportFrame(interactive = false) {
+    const sl = appState.slicer;
+    if (!sl.state?.ready || appState.tab !== 'slicer') return;
+    if (sl.vpFetching) {
+      sl.vpPending = true;
+      sl.vpPendingInteractive = !!sl.vpPendingInteractive && interactive;
+      return;
+    }
+    sl.vpFetching = true;
+    sl.vpPending = false;
+    try {
+      const { w, h } = slicerStageSize(interactive);
+      const ver = sl.state.viewportVersion || 0;
+      const q = interactive ? 68 : 82;
+      const res = await fetch(`/api/slicer/viewport/frame?w=${w}&h=${h}&q=${q}&interactive=${interactive ? 1 : 0}&v=${ver}&t=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        await applyViewportJpegResponse(res, ver);
+      }
+    } catch (_) {
+    } finally {
+      sl.vpFetching = false;
+      if (sl.vpPending) {
+        const nextInt = !!sl.vpPendingInteractive;
+        sl.vpPending = false;
+        sl.vpPendingInteractive = false;
+        fetchViewportFrame(nextInt);
+      }
+    }
+  }
+
+  function scheduleSettleFrame(delayMs = 180) {
+    const sl = appState.slicer;
+    if (sl.vpSettleTimer) clearTimeout(sl.vpSettleTimer);
+    sl.vpSettleTimer = setTimeout(() => {
+      sl.vpSettleTimer = null;
+      if (appState.tab === 'slicer' && sl.state?.ready) {
+        fetchViewportFrame(false);
+      }
+    }, delayMs);
+  }
+
+  async function sendVpFrameAction(payload, opts = {}) {
+    const sl = appState.slicer;
+    const interactive = opts.interactive !== false;
+    const skipState = opts.skipState !== false;
+    const settleMs = opts.settleMs ?? (interactive ? 180 : 0);
+    const sz = (payload.w && payload.h) ? { w: payload.w, h: payload.h } : slicerStageSize(interactive);
+    const body = {
+      ...payload,
+      w: sz.w,
+      h: sz.h,
+      returnFrame: true,
+      interactive,
+      skipState,
+      q: interactive ? 68 : 82
+    };
+    const res = await fetch('/api/slicer/viewport/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      let msg = txt;
+      try { msg = JSON.parse(txt).error || txt; } catch (_) {}
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+    const ct = res.headers.get('Content-Type') || '';
+    if (ct.includes('image/jpeg')) {
+      await applyViewportJpegResponse(res);
+      if (settleMs > 0) scheduleSettleFrame(settleMs);
+      return { jpeg: true };
+    }
+    const data = await res.json();
+    if (data?.state) sl.state = data.state;
+    if (data?.overlay) sl.overlay = data.overlay;
+    if (settleMs > 0) scheduleSettleFrame(settleMs);
+    return data;
+  }
+
+  function renderSlicerOverlayDom() {
+    const sl = appState.slicer;
+    const box = document.getElementById('slStageOverlay');
+    if (!box) return;
+    const ov = sl.overlay || sl.state?.overlay;
+    if (!ov) { box.innerHTML = ''; return; }
+    const st = sl.state || {};
+    const scale = Math.min(window.devicePixelRatio || 1, 1.5);
+    const plates = Array.isArray(ov.plates) ? ov.plates : [];
+    const curPlate = Number(ov.current ?? st.currentPlate ?? 0);
+    const labels = Array.isArray(ov.labels) ? ov.labels : [];
+    const measures = Array.isArray(ov.measure) ? ov.measure : [];
+    const preview = !!st.previewShown;
+
+    let html = '';
+    for (let i = 0; i < plates.length; i++) {
+      const p = plates[i];
+      if (!p || !Array.isArray(p.number)) continue;
+      const px = Math.max(8, Number(p.icon_px) || 16);
+      const x = Number(p.number[0]) / scale;
+      const y = (Number(p.number[1]) - px * 0.6) / scale;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const numTxt = String(i + 1).padStart(2, '0');
+      const nmTxt = p.name_text ? ` · ${esc(p.name_text)}` : '';
+      html += `<div class="slicer-ov-plate ${i === curPlate ? 'active' : ''}" data-ov-plate="${i}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px"><span>${numTxt}${nmTxt}</span><span class="sl-ov-plate-cfg" data-ov-plate-cfg="${i}" title="${esc(S().slicerPlateSettings || 'Plate Settings')}">⚙</span></div>`;
+    }
+    if (!preview) {
+      for (let i = 0; i < labels.length; i++) {
+        const l = labels[i];
+        if (!l || !Array.isArray(l.at)) continue;
+        const lx = Number(l.at[0]) / scale;
+        const ly = Number(l.at[1]) / scale;
+        if (!Number.isFinite(lx) || !Number.isFinite(ly)) continue;
+        html += `<div class="slicer-ov-label ${l.selected ? 'selected' : ''}" style="left:${lx.toFixed(1)}px;top:${ly.toFixed(1)}px">${esc(l.text || '')}</div>`;
+      }
+      if (st.activeGizmo === 'Measure' || st.activeGizmo === 'Assemble') {
+        for (let i = 0; i < measures.length; i++) {
+          const m = measures[i];
+          if (!m) continue;
+          const mx = Number(m.x) / scale;
+          const my = Number(m.y) / scale;
+          if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
+          html += `<div class="slicer-ov-measure ${m.editable ? 'editable' : ''}" ${m.editable ? `data-ov-meas-idx="${i}"` : ''} style="left:${mx.toFixed(1)}px;top:${my.toFixed(1)}px">${esc(m.text || '')}${m.editable ? ' ✎' : ''}</div>`;
+        }
+      }
+    }
+    box.innerHTML = html;
+    box.querySelectorAll('[data-ov-plate]').forEach(el => {
+      el.onclick = async (e) => {
+        if (e.target.closest('.sl-ov-plate-cfg')) return;
+        await slicerPost('/api/slicer/project/action', { action: 'plate_select', plate: Number(el.dataset.ovPlate) });
+        renderSlicerTab(true);
+      };
+    });
+    box.querySelectorAll('.sl-ov-plate-cfg').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        openSlicerPlateDialog(Number(el.dataset.ovPlateCfg));
+      };
+    });
+    box.querySelectorAll('[data-ov-meas-idx]').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const item = measures[Number(el.dataset.ovMeasIdx)];
+        if (item) openSlicerScaleAllModal(item);
+      };
+    });
+  }
+
+  function scheduleViewportFrame(delayMs = 20) {
+    const sl = appState.slicer;
+    if (sl.frameTimer) clearTimeout(sl.frameTimer);
+    sl.frameTimer = setTimeout(() => {
+      sl.frameTimer = null;
+      fetchViewportFrame(false);
+    }, delayMs);
+  }
+
+  async function slicerPost(path, body = {}) {
+    const data = await apiJson(path, { method: 'POST', body: JSON.stringify(body) });
+    if (data && data.state && typeof data.state === 'object') {
+      appState.slicer.state = data.state;
+    } else if (data && typeof data.ready === 'boolean') {
+      appState.slicer.state = data;
+    }
+    return data;
+  }
+
+  async function loadSlicerState(autoInit = false) {
+    const langQ = `lang=${encodeURIComponent(effectiveWebLang())}`;
+    try {
+      const st = await apiJson(`/api/slicer/state?${langQ}`);
+      appState.slicer.state = st;
+      if (autoInit && st.available && !st.ready && !st.starting && !st.startupError) {
+        apiJson(`/api/slicer/init?${langQ}`, { method: 'POST', body: '{}' })
+          .then(res => {
+            appState.slicer.state = res;
+            if (appState.tab === 'slicer') renderSlicerTab(true);
+          })
+          .catch(() => {});
+      }
+    } catch (e) {
+      toast(S().slicerTitle || 'OrcaSlicer', e.message, 'error');
+    }
+    if (appState.tab === 'slicer') renderSlicerTab(true);
+  }
+
+  async function ensureSlicerAssets() {
+    const sl = appState.slicer;
+    const st = sl.state;
+    if (!st?.ready) return;
+    const webLang = effectiveWebLang();
+    const langKey = st.languageKey || webLang || 'en';
+    const langQ = `lang=${encodeURIComponent(webLang)}`;
+    try {
+      if (!sl.schema || sl.schemaLang !== langKey) {
+        sl.schema = await apiJson(`/api/slicer/schema?${langQ}`);
+        sl.schemaLang = langKey;
+      }
+      if (!sl.layout || sl.layoutLang !== langKey) {
+        sl.layout = await apiJson(`/api/slicer/layout?${langQ}`);
+        sl.layoutLang = langKey;
+      }
+    } catch (_) {}
+  }
+
+  async function promoteFullOrcaToExpertIfNeeded(cfgObj) {
+    const sl = appState.slicer;
+    if (sl.mode !== 'full' || sl.userPickedMode || sl.autoPromotedExpert) return false;
+    if (!cfgObj || Number(cfgObj.mode ?? 2) >= 2) return false;
+    sl.autoPromotedExpert = true;
+    try {
+      const r = await apiJson('/api/slicer/mode', { method: 'POST', body: JSON.stringify({ mode: 'expert' }) });
+      if (r.state) sl.state = r.state;
+      sl.fullConfigKey = '';
+      sl.quickConfig = null;
+      sl.fullConfig = null;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function loadSlicerConfig(type, obj = null, vol = -1, range = null) {
+    const sl = appState.slicer;
+    const st = sl.state;
+    if (!st?.ready) return null;
+    const langKey = st.languageKey || 'en';
+    const rangeKey = Array.isArray(range) && range.length === 2 ? `${range[0]}:${range[1]}` : '';
+    const key = `${type}|${obj ?? -1}|${vol ?? -1}|${rangeKey}|${langKey}|${st.modeVersion || 0}`;
+    if (obj == null && type === 'print' && sl.quickConfig && sl.fullConfigKey === key) {
+      return sl.quickConfig;
+    }
+    if (sl.fullConfig && sl.fullConfigKey === key) {
+      return sl.fullConfig;
+    }
+    try {
+      const q = new URLSearchParams({ type });
+      if (obj != null && obj >= 0) {
+        q.set('obj', String(obj));
+        q.set('vol', String(vol ?? -1));
+        if (rangeKey) q.set('range', JSON.stringify(range));
+      }
+      const cfg = await apiJson(`/api/slicer/config?${q.toString()}`);
+      sl.fullConfig = cfg;
+      sl.fullConfigKey = key;
+      if (obj == null && type === 'print') sl.quickConfig = cfg;
+      return cfg;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function loadPresetList(type, force = false) {
+    const sl = appState.slicer;
+    if (!sl.state?.ready) return [];
+    if (!force && Array.isArray(sl.presetLists[type]) && sl.presetLists[type].length > 0) {
+      return sl.presetLists[type];
+    }
+    try {
+      const res = await apiJson(`/api/slicer/presets?type=${encodeURIComponent(type)}`);
+      sl.presetLists[type] = res.items || [];
+      return sl.presetLists[type];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function slicerValue(cfg, key, idx = 0) {
+    if (!cfg?.values) return '';
+    const v = cfg.values[key];
+    if (v === undefined || v === null) return '';
+    if (Array.isArray(v)) {
+      if (v.length === 0) return '';
+      return String(v[Math.max(0, Math.min(idx, v.length - 1))] ?? '');
+    }
+    return String(v);
+  }
+
+  function slicerIsEnabled(cfg, key, idx = 0) {
+    const en = cfg?.enabled || {};
+    if (`${key}#${idx}` in en) return !!en[`${key}#${idx}`];
+    if (key in en) return !!en[key];
+    return true;
+  }
+
+  function slicerIsVisible(cfg, key, idx = 0) {
+    const vis = cfg?.visible || {};
+    if (`${key}#${idx}` in vis) return !!vis[`${key}#${idx}`];
+    if (key in vis) return !!vis[key];
+    return true;
+  }
+
+  function slicerIsDirty(cfg, key, idx = 0) {
+    const arr = cfg?.dirty || [];
+    return arr.includes(key) || arr.includes(`${key}#${idx}`);
+  }
+
+  function slicerIsSysDiff(cfg, key, idx = 0) {
+    const arr = cfg?.sys_diff || [];
+    return arr.includes(key) || arr.includes(`${key}#${idx}`);
+  }
+
+  function slicerPrinterSummarySig() {
+    const p = appState.printer || {};
+    const ace = (p.aceUnitStates || []).map(u => `${u.index}:${u.status}:${(u.slots || []).map(s => `${s.index}:${s.status}:${s.material}:${s.colorCss}`).join(',')}`).join(';');
+    const heads = (p.toolheads || []).map(t => `${t.index}:${t.filamentMaterial}:${t.filamentColorCss}`).join(';');
+    return `${ace}|${heads}`;
+  }
+
+  function slicerViewSig(st) {
+    const sl = appState.slicer;
+    const rng = sl.selectedRange ? `${sl.selectedRange[0]}:${sl.selectedRange[1]}` : '';
+    return `${slicerConfigSig(st)}|${sl.mode}|${sl.widePanel ? 1 : 0}|${sl.showPrinterBar ? 1 : 0}|${sl.fullTab}|${sl.fullPageIdx.print}|${sl.fullPageIdx.filament}|${sl.fullPageIdx.printer}|${sl.fullPageIdx.object}|${sl.extruderIdx}|${sl.selectedObj?.obj ?? -1}|${sl.selectedObj?.vol ?? -1}|${sl.objectLayerMode ? 1 : 0}|${rng}|${sl.gizmoTab}|${sl.gizmoCoords}|${sl.uniformScale ? 1 : 0}|${sl.gizmoFolded ? 1 : 0}|${sl.sectionOpen ? 1 : 0}|${sl.openMenu}|${sl.singleSidedScale ? 1 : 0}|${sl.imexGhost ? 'g' : ''}|${slicerPrinterSummarySig()}`;
+  }
+
+  function slicerConfigSig(st) {
+    if (!st) return 'none';
+    const p = st.presets || {};
+    const pr = st.project || {};
+    const fils = (p.filaments || []).map(f => `${f.name}:${f.color}:${f.dirty}`).join(',');
+    const sel = (pr.selection || []).map(x => `${x.obj}:${x.inst}:${x.vol}`).join(',');
+    const objs = (pr.objects || []).map(o => `${o.name}:${o.extruder}:${o.printable !== false}:${(o.instances || []).length}:${(o.volumes || []).map(v => `${v.name}:${v.extruder}`).join(',')}:${(o.layer_ranges || []).length}`).join(';');
+    const prev = st.preview || {};
+    const prevLegendSig = (prev.legend?.sections || []).map(sec =>
+      `${(sec.rows || []).map(r => `${r.visible !== false ? 1 : 0}:${(r.cols || [])[0] || ''}`).join(',')};${(sec.pairs || []).map(p2 => p2.join('=')).join(',')}`
+    ).join('#');
+    return [
+      st.available, st.ready, st.starting, st.startupError || '',
+      st.hasObjects, st.currentPlate, st.canExport, st.previewShown,
+      st.slicing, st.syncBusy, st.modeVersion, st.languageKey,
+      st.activeGizmo || '', st.gizmoRevision || 0, !!st.cutEditing,
+      !!st.assembleView, !!st.assemblePartMode, !!st.assembleAvailable,
+      p.printer?.name, p.printer?.dirty, p.process?.name, p.process?.dirty, fils,
+      (pr.plates || []).length, objs, sel,
+      st.sliceResult?.state || '', st.sliceResult?.time || 0, st.sliceResult?.weight || 0,
+      (prev.layers || []).length, (prev.layer_range || []).join(','), prev.view_type ?? '', prevLegendSig,
+      (st.sliceWarnings || []).length,
+      (st.asks || []).length, JSON.stringify(st.viewOptions || {}),
+      JSON.stringify(st.cloud || {}), JSON.stringify(st.cloudConflict || null)
+    ].join('|');
+  }
+
+  function handleSlicerAsk(asks) {
+    if (!Array.isArray(asks) || asks.length === 0) return;
+    const ask = asks[0];
+    if (!ask || appState.slicer.askShownId === ask.id) return;
+    appState.slicer.askShownId = ask.id;
+    const req = ask.request || {};
+    const kind = req.kind || 'message';
+    const s = S();
+
+    const reply = async (answer) => {
+      appState.slicer.askShownId = null;
+      closeModal();
+      try {
+        await apiJson('/api/slicer/ask/reply', {
+          method: 'POST',
+          body: JSON.stringify({ id: ask.id, answer })
+        });
+      } catch (_) {}
+    };
+
+    if (kind === 'message') {
+      const buttons = Array.isArray(req.buttons) ? req.buttons : [{ id: 4, label: 'OK' }];
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(req.caption || 'OrcaSlicer')}</h3></div>
+        <p style="white-space:pre-wrap;line-height:1.45">${esc(req.message || '')}</p>
+        <div class="row" style="justify-content:flex-end;margin-top:14px">
+          ${buttons.map(b => `<button class="btn ${b.id === 4 || b.id === 2 ? 'btn-primary' : ''}" data-ask-btn="${b.id}" type="button">${esc(b.label || 'OK')}</button>`).join('')}
+        </div>
+      `);
+      document.querySelectorAll('[data-ask-btn]').forEach(btn => {
+        btn.onclick = () => reply({ id: Number(btn.dataset.askBtn), dsa: false });
+      });
+      return;
+    }
+
+    if (kind === 'step_mesh') {
+      openModal(`
+        <div class="card-header"><h3 class="card-title">STEP Import</h3></div>
+        <div class="col-stack">
+          <div class="field"><label>Linear Deflection (0.001–0.1)</label><input class="input" id="askStepLin" type="number" step="0.001" value="${esc(req.linear ?? 0.003)}"></div>
+          <div class="field"><label>Angle Deflection (0.01–1.0)</label><input class="input" id="askStepAng" type="number" step="0.01" value="${esc(req.angle ?? 0.5)}"></div>
+          <label class="row"><input type="checkbox" id="askStepSplit" ${req.split ? 'checked' : ''}><span>Split compound objects</span></label>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:14px">
+          <button class="btn" id="askStepCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="askStepOk" type="button">OK</button>
+        </div>
+      `);
+      document.getElementById('askStepCancel').onclick = () => reply({ ok: false });
+      document.getElementById('askStepOk').onclick = () => reply({
+        ok: true,
+        linear: Number(document.getElementById('askStepLin').value) || 0.003,
+        angle: Number(document.getElementById('askStepAng').value) || 0.5,
+        split: !!document.getElementById('askStepSplit').checked,
+        save_default: false,
+        dsa: false
+      });
+      return;
+    }
+
+    if (kind === 'unsaved_changes') {
+      const opts = Array.isArray(req.options) ? req.options : [];
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(req.preset || 'Unsaved changes')}</h3></div>
+        <div class="col-stack" style="max-height:280px;overflow:auto">
+          ${opts.map(o => `<div class="slicer-param-row"><span class="slicer-param-label">${esc(o.label || o.key)}</span><span class="subtext">${esc(o.old)} → ${esc(o.new)}</span></div>`).join('')}
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:14px">
+          <button class="btn" id="askUcCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-danger" id="askUcDiscard" type="button">${esc(s.slicerDiscardChanges || 'Discard')}</button>
+          ${req.can_transfer ? `<button class="btn btn-primary" id="askUcTransfer" type="button">Transfer</button>` : ''}
+        </div>
+      `, true);
+      const keys = opts.map(o => o.key);
+      document.getElementById('askUcCancel').onclick = () => reply({ action: 'cancel', selected: keys, name: req.preset || '' });
+      document.getElementById('askUcDiscard').onclick = () => reply({ action: 'discard', selected: keys, name: req.preset || '' });
+      const trBtn = document.getElementById('askUcTransfer');
+      if (trBtn) trBtn.onclick = () => reply({ action: 'transfer', selected: keys, name: req.preset || '' });
+      return;
+    }
+
+    reply({});
+  }
+
+  function openSlicerZipModal(zipData) {
+    const s = S();
+    const entries = zipData.entries || [];
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(s.slicerZipTitle || 'Select models from ZIP')}</h3>
+        <button class="btn btn-sm" id="zipClose" type="button">✕</button>
+      </div>
+      <div class="col-stack" style="max-height:320px;overflow:auto">
+        ${entries.map((e, i) => `
+          <label class="row" style="padding:4px 0">
+            <input type="checkbox" class="zip-entry-cb" value="${esc(e)}" ${i === 0 ? 'checked' : ''}>
+            <span>${esc(e)}</span>
+          </label>
+        `).join('')}
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px">
+        <button class="btn" id="zipCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+        <button class="btn btn-primary" id="zipImportBtn" type="button">${esc(s.slicerImportSelected || 'Import selected')}</button>
+      </div>
+    `);
+    document.getElementById('zipClose').onclick = closeModal;
+    document.getElementById('zipCancel').onclick = closeModal;
+    document.getElementById('zipImportBtn').onclick = async () => {
+      const picked = [...document.querySelectorAll('.zip-entry-cb:checked')].map(el => el.value);
+      if (picked.length === 0) return;
+      closeModal();
+      try {
+        await slicerPost('/api/slicer/zip/import', { path: zipData.path, entries: picked });
+        renderSlicerTab(true);
+      } catch (e) {
+        toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error');
+      }
+    };
+  }
+
+  function openSlicerCodeModal(title, currentVal, onSave) {
+    const s = S();
+    openModal(`
+      <div class="card-header">
+        <h3 class="card-title">${esc(title)}</h3>
+        <button class="btn btn-sm" id="codeClose" type="button">✕</button>
+      </div>
+      <textarea class="textarea" id="slicerCodeArea" style="min-height:260px;font-family:ui-monospace,monospace;font-size:12px">${esc(currentVal || '')}</textarea>
+      <div class="row" style="justify-content:flex-end;margin-top:12px">
+        <button class="btn" id="codeCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+        <button class="btn btn-primary" id="codeSave" type="button">${esc(s.save || 'Save')}</button>
+      </div>
+    `, true);
+    document.getElementById('codeClose').onclick = closeModal;
+    document.getElementById('codeCancel').onclick = closeModal;
+    document.getElementById('codeSave').onclick = () => {
+      const val = document.getElementById('slicerCodeArea').value;
+      closeModal();
+      onSave(val);
+    };
+  }
+
+  async function uploadSlicerFiles(fileList) {
+    const s = S();
+    if (!fileList || fileList.length === 0) return;
+    for (const file of fileList) {
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      try {
+        const res = await apiJson('/api/slicer/import', { method: 'POST', body: fd });
+        if (res.zip) {
+          openSlicerZipModal(res);
+          return;
+        }
+        if (res.state) {
+          appState.slicer.state = res.state;
+        }
+      } catch (e) {
+        toast(s.slicerTitle || 'OrcaSlicer', `${file.name}: ${e.message}`, 'error');
+      }
+    }
+    appState.slicer.fullConfigKey = '';
+    renderSlicerTab(true);
+  }
+
+  async function setSlicerOption(type, key, value, index = null, obj = null, vol = -1, range = null) {
+    const sl = appState.slicer;
+    try {
+      const payload = { type, key, value };
+      if (index !== null && index >= 0) payload.index = index;
+      if (obj !== null && obj >= 0) {
+        payload.obj = obj;
+        payload.vol = vol ?? -1;
+        if (Array.isArray(range) && range.length === 2) payload.range = range;
+      }
+      const res = await apiJson('/api/slicer/config/set', { method: 'POST', body: JSON.stringify(payload) });
+      if (res.config) {
+        sl.fullConfig = res.config;
+        if (obj == null && type === 'print') sl.quickConfig = res.config;
+      }
+      if (res.state) sl.state = res.state;
+      renderSlicerTab(true);
+    } catch (e) {
+      toast(S().slicerTitle || 'OrcaSlicer', e.message, 'error');
+    }
+  }
+
+  async function resetSlicerOption(type, key, to = 'saved', obj = null, vol = -1, range = null) {
+    const sl = appState.slicer;
+    try {
+      const payload = { type, key, to };
+      if (obj !== null && obj >= 0) {
+        payload.obj = obj;
+        payload.vol = vol ?? -1;
+        if (Array.isArray(range) && range.length === 2) payload.range = range;
+      }
+      const res = await apiJson('/api/slicer/config/reset', { method: 'POST', body: JSON.stringify(payload) });
+      if (res.config) {
+        sl.fullConfig = res.config;
+        if (obj == null && type === 'print') sl.quickConfig = res.config;
+      }
+      if (res.state) sl.state = res.state;
+      renderSlicerTab(true);
+    } catch (e) {
+      toast(S().slicerTitle || 'OrcaSlicer', e.message, 'error');
+    }
+  }
+
+  function extractSlicerSummaryPairs(st, s) {
+    const pairs = [];
+    const secs = st.preview?.legend?.sections || [];
+    for (const sec of secs) {
+      for (const pr of (sec.pairs || [])) {
+        if (Array.isArray(pr) && pr.length >= 2 && pr[0] && pr[1]) {
+          pairs.push([String(pr[0]).replace(/:$/, ''), String(pr[1])]);
+        }
+      }
+    }
+    if (pairs.length === 0 && st.sliceResult?.state === 'done') {
+      const sr = st.sliceResult;
+      const tSec = Number(sr.time ?? sr.print_time_total_sec ?? 0);
+      const wG = Number(sr.weight ?? sr.total_weight ?? 0);
+      const filM = Number(sr.filament_m ?? 0);
+      const cost = Number(sr.cost ?? 0);
+      if (tSec > 0) {
+        pairs.push([s.slicerPrintTime || 'Print time', formatDuration(tSec)]);
+      }
+      if (wG > 0 || filM > 0) {
+        const txt = filM > 0 && wG > 0 ? `${filM.toFixed(2)} m · ${wG.toFixed(2)} g` : wG > 0 ? `${wG.toFixed(2)} g` : `${filM.toFixed(2)} m`;
+        pairs.push([s.slicerFilamentUsed || 'Filament', txt]);
+      }
+      if (cost > 0) {
+        pairs.push([s.slicerCost || 'Cost', cost.toFixed(2)]);
+      }
+    }
+    return pairs;
+  }
+
+  function resolveSlicerOptionDef(schema, layout, opt) {
+    const customDefs = layout?.custom_defs || {};
+    if (opt.custom_def && Object.keys(opt.custom_def).length > 0) {
+      return { ...opt.custom_def, ...(customDefs[opt.key] || {}) };
+    }
+    return schema?.[opt.key] || customDefs[opt.key] || null;
+  }
+
+  function resolveSlicerIdx(opt, extruder) {
+    if (opt.idx == null) return 0;
+    if (opt.idx === 'extruder_idx') return extruder;
+    const n = Number(opt.idx);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  const SLICER_MODE_RANK = { simple: 0, advanced: 1, expert: 2, develop: 3 };
+  const SLICER_MODE_NAMES = ['simple', 'advanced', 'expert', 'develop'];
+
+  function expandLayoutLines(lines, lists) {
+    const out = [];
+    for (const l of (lines || [])) {
+      if (l.expand && Array.isArray(l.template)) {
+        const keys = lists?.[l.expand] || [];
+        for (const k of keys) {
+          for (const t of l.template) {
+            out.push({ ...t, option: k });
+          }
+        }
+      } else {
+        out.push(l);
+      }
+    }
+    return out;
+  }
+
+  function buildSlicerRowModel(line, cfg, schema, layout, extruder, search) {
+    if (!line) return null;
+    if (line.separator) {
+      return search ? null : { sep: true };
+    }
+    const mode = cfg.mode ?? 2;
+    if (line.custom) {
+      const ck = line.custom;
+      if (ck === 'widget:Modes' && slicerValue(cfg, 'is_imex', 0) !== '1') return null;
+      const d = schema?.[ck] || layout?.custom_defs?.[ck] || null;
+      if (d && (SLICER_MODE_RANK[d.mode || 'simple'] ?? 0) > mode) return null;
+      if (!slicerIsVisible(cfg, ck, 0)) return null;
+      const label = line.label || cfg.labels?.[ck] || d?.label || ck;
+      const tooltip = line.tooltip || d?.tooltip || '';
+      if (search) {
+        const hay = `${label} ${ck} ${tooltip}`.toLowerCase();
+        if (!hay.includes(search.toLowerCase())) return null;
+      }
+      return { customKey: ck, label, tooltip, customDef: d, dirty: slicerIsDirty(cfg, ck, 0) };
+    }
+    const shown = (o) => {
+      const d = resolveSlicerOptionDef(schema, layout, o);
+      if (!d) return false;
+      const rank = SLICER_MODE_RANK[d.mode || 'simple'] ?? 0;
+      if (rank > mode) return false;
+      if (!(o.key in (cfg.values || {})) && !o.custom_def && !(o.key in (layout?.custom_defs || {}))) return false;
+      return slicerIsVisible(cfg, o.key, resolveSlicerIdx(o, extruder));
+    };
+
+    let options = [];
+    let label = '';
+    let tooltip = '';
+    let overrideFlag = false;
+
+    if (Array.isArray(line.options)) {
+      options = line.options.filter(shown);
+      if (options.length === 0) return null;
+      label = line.label || '';
+      tooltip = line.tooltip || (line.tooltip_of && schema?.[line.tooltip_of]?.tooltip) || '';
+    } else if (line.option) {
+      const opt = { key: line.option, idx: line.idx ?? null, custom_def: line.custom_def || null, overrides: line };
+      if (!shown(opt)) return null;
+      const d = resolveSlicerOptionDef(schema, layout, opt);
+      options = [opt];
+      label = line.label || cfg.labels?.[opt.key] || d?.label || d?.full_label || opt.key;
+      tooltip = line.tooltip || d?.tooltip || '';
+      overrideFlag = !!line.override;
+    } else {
+      return null;
+    }
+
+    if (search) {
+      const q = search.toLowerCase().trim();
+      const aliases = {
+        'počet stěn': 'wall_loops',
+        'pocet sten': 'wall_loops',
+        'stěny': 'wall_loops',
+        'steny': 'wall_loops',
+        'vzor výplně': 'sparse_infill_pattern',
+        'vzor vypln': 'sparse_infill_pattern',
+        'typ výplně': 'sparse_infill_pattern',
+        'typ vypln': 'sparse_infill_pattern',
+        'hustota výplně': 'sparse_infill_density',
+        'vrstva': 'layer_height'
+      };
+      const extraKeys = Object.entries(aliases)
+        .filter(([k]) => q.includes(k) || k.includes(q))
+        .map(([, v]) => v);
+      const hay = `${label} ${tooltip} ${options.map(o => `${o.key} ${schema?.[o.key]?.label || ''} ${schema?.[o.key]?.full_label || ''} ${schema?.[o.key]?.tooltip || ''}`).join(' ')}`.toLowerCase();
+      const extraMatch = extraKeys.some(ek => options.some(o => o.key.includes(ek)));
+      if (!hay.includes(q) && !extraMatch) return null;
+    }
+    return { options, label, tooltip, overrideFlag };
+  }
+
+  function buildSlicerVisiblePages(tabType, cfg, schema, layout, extruder, isObjectTarget) {
+    if (!cfg || !layout) return [];
+    const flavor = slicerValue(cfg, 'gcode_flavor', 0);
+    const marlin = ['marlin', 'marlin2', 'klipper', 'reprapfirmware', 'repetier'].includes(flavor);
+    const basePages = layout[tabType] || [];
+    const pages = isObjectTarget
+      ? [{
+          title: 'Frequent',
+          rawTitle: 'Frequent',
+          groups: [{
+            title: '',
+            lines: ['layer_height', 'sparse_infill_density', 'wall_loops', 'enable_support'].map(k => ({ option: k }))
+          }]
+        }, ...basePages]
+      : basePages;
+    return pages.filter(p => {
+      if (p.marlin_only && !marlin) return false;
+      return (p.groups || []).some(g =>
+        expandLayoutLines(g.lines, layout.lists).some(ln => {
+          const r = buildSlicerRowModel(ln, cfg, schema, layout, extruder, '');
+          return r && !r.sep;
+        })
+      );
+    });
+  }
+
+  function renderSlicerParamControlHtml(opt, cfg, schema, layout, extruder, showSubLabel = false) {
+    const d = resolveSlicerOptionDef(schema, layout, opt) || {};
+    const idx = resolveSlicerIdx(opt, extruder);
+    const raw = cfg.values?.[opt.key];
+    const isVec = Array.isArray(raw);
+    const setIdx = isVec ? idx : -1;
+    const val = slicerValue(cfg, opt.key, idx) || (d.default ?? '');
+    const isNil = val === 'nil';
+    const disabled = !slicerIsEnabled(cfg, opt.key, idx) || !!d.readonly || isNil;
+    const disAttr = disabled ? 'disabled' : '';
+    const type = d.type || '';
+    const gui = opt.overrides?.gui_type || d.gui_type || '';
+    const side = opt.overrides?.sidetext || d.sidetext || '';
+    const dataAttrs = `data-opt-key="${esc(opt.key)}" data-opt-idx="${setIdx}"`;
+    const subLbl = showSubLabel ? (opt.overrides?.label || d.label || opt.key) : '';
+    const wrap = (ctrlHtml) => showSubLabel
+      ? `<div class="slicer-multi-opt"><span class="slicer-multi-opt-label">${esc(subLbl)}</span><div class="row" style="gap:4px">${ctrlHtml}</div></div>`
+      : ctrlHtml;
+
+    if (type === 'bool' || type === 'bools') {
+      const checked = val === '1' || val === 'true';
+      return wrap(`<input type="checkbox" class="sl-opt-bool" ${dataAttrs} ${checked ? 'checked' : ''} ${disAttr}>`);
+    }
+
+    if (type === 'enum' || type === 'enums') {
+      const allVals = d.enum_values || [];
+      const labels = d.enum_labels && d.enum_labels.length ? d.enum_labels : allVals;
+      const allowed = cfg.enums?.[opt.key];
+      const opts = allVals.map((v, i) => ({ v, l: labels[i] ?? v }))
+        .filter(it => !Array.isArray(allowed) || allowed.includes(it.v));
+      return wrap(`
+        <select class="select sl-opt-select" ${dataAttrs} ${disAttr}>
+          ${opts.map(it => `<option value="${esc(it.v)}" ${it.v === val ? 'selected' : ''}>${esc(it.l)}</option>`).join('')}
+        </select>
+        ${side ? `<span class="slicer-unit">${esc(side)}</span>` : ''}
+      `);
+    }
+
+    if (gui === 'i_enum_open' || gui === 'f_enum_open' || gui === 'select_open') {
+      const allVals = d.enum_values || [];
+      const labels = d.enum_labels && d.enum_labels.length ? d.enum_labels : allVals;
+      return wrap(`
+        <div class="row" style="gap:4px;flex-wrap:nowrap">
+          ${allVals.length > 0 ? `
+            <select class="select sl-opt-open-sel" ${dataAttrs} ${disAttr} style="width:28px;min-width:28px;padding:4px 2px" title="▾">
+              <option value="">▾</option>
+              ${allVals.map((v, i) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(labels[i] ?? v)}</option>`).join('')}
+            </select>
+          ` : ''}
+          <input class="input sl-opt-input" ${dataAttrs} data-opt-vec="0" value="${esc(isNil ? 'N/A' : val)}" ${disAttr} style="max-width:118px">
+          ${side ? `<span class="slicer-unit">${esc(side)}</span>` : ''}
+        </div>
+      `);
+    }
+
+    if (gui === 'plugin_picker') {
+      const items = Array.isArray(raw) ? raw.filter(Boolean) : [];
+      return wrap(`
+        <div class="col-stack" style="gap:4px;width:100%">
+          ${items.map((nm, pIdx) => `
+            <div class="row" style="gap:4px">
+              <span class="chip" style="flex:1">${esc(nm)}</span>
+              <button class="btn btn-sm sl-plugin-rem" data-plugin-key="${esc(opt.key)}" data-plugin-idx="${pIdx}" ${disAttr} type="button">✕</button>
+            </div>
+          `).join('')}
+          <button class="btn btn-sm sl-plugin-add" data-plugin-key="${esc(opt.key)}" ${disAttr} type="button">+ ${esc(S().slicerAddModel || 'Add')}</button>
+        </div>
+      `);
+    }
+
+    if (gui === 'plugin_config') {
+      let cnt = 0;
+      try { const a = JSON.parse(val || '[]'); if (Array.isArray(a)) cnt = a.length; } catch (_) {}
+      return wrap(`<button class="btn btn-sm sl-plugin-cfg" ${dataAttrs} data-opt-val="${esc(val)}" ${disAttr} type="button">${esc(S().slicerConfigure || 'Configure')}${cnt ? ` (${cnt})` : '…'}</button>`);
+    }
+
+    if (gui === 'color' || opt.key.endsWith('_colour') || opt.key.endsWith('_color')) {
+      const hex = /^#[0-9a-fA-F]{6}/.test(val) ? val.slice(0, 7) : '#009688';
+      return wrap(`
+        <label class="slicer-color-btn" style="background:${esc(hex)}">
+          <input type="color" class="sl-opt-color" ${dataAttrs} value="${esc(hex)}" ${disAttr}>
+        </label>
+      `);
+    }
+
+    const isCode = !!(opt.overrides?.is_code || d.is_code || d.multiline || opt.overrides?.multiline);
+    if (isCode) {
+      const preview = String(val || '').trim();
+      return wrap(`
+        <div class="col-stack" style="gap:4px;width:100%">
+          <div class="slicer-code-preview sl-opt-code" ${dataAttrs} data-opt-label="${esc(opt.overrides?.label || d.label || opt.key)}" data-opt-val="${esc(val)}">${esc(preview || '—')}</div>
+        </div>
+      `);
+    }
+
+    const dispVal = (isVec && opt.idx == null && (type === 'points' || type === 'point' || type === 'point3'))
+      ? raw.join(', ')
+      : (isNil ? 'N/A' : val);
+
+    return wrap(`
+      <input class="input sl-opt-input" ${dataAttrs} data-opt-vec="${isVec && opt.idx == null && (type === 'points' || type === 'point' || type === 'point3') ? '1' : '0'}" value="${esc(dispVal)}" ${disAttr}>
+      ${side ? `<span class="slicer-unit">${esc(side)}</span>` : ''}
+    `);
+  }
+
+  async function openSlicerPrefsModal() {
+    const s = S();
+    let st;
+    try {
+      st = await apiJson('/api/slicer/prefs');
+    } catch (e) {
+      toast(s.slicerPrefsBtn || 'Preferences', e.message, 'error');
+      return;
+    }
+    let activeTab = 0;
+    const render = () => {
+      const tabs = st.tabs || [];
+      if (activeTab >= tabs.length) activeTab = 0;
+      const curTab = tabs[activeTab] || { items: [] };
+      const rowsHtml = (curTab.items || []).map((it, idx) => {
+        const kind = it.kind || '';
+        const key = it.key || '';
+        if (kind === 'title') {
+          return `<div class="slicer-group-title" style="margin-top:8px">${esc(it.label || '')}</div>`;
+        }
+        let ctrl = '';
+        if (kind === 'checkbox' || kind === 'darkmode') {
+          const on = it.value === 'true' || it.value === '1' || it.value === true;
+          ctrl = `<input type="checkbox" class="sl-pref-check" data-pref-idx="${idx}" ${on ? 'checked' : ''}>`;
+        } else if (kind === 'combobox' || kind === 'language' || kind === 'loglevel') {
+          const opts = it.options || [];
+          const vals = it.values || [];
+          const cur = String(it.value ?? '');
+          ctrl = `<select class="select sl-pref-sel" data-pref-idx="${idx}">` + opts.map((op, i) => {
+            const v = kind === 'language' ? op.value : (vals[i] ?? String(i));
+            const l = kind === 'language' ? op.label : op;
+            const sel = v === cur || (kind === 'loglevel' && String(i) === cur);
+            return `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
+          }).join('') + `</select>`;
+        } else if (kind === 'backup' || kind === 'auto_reslice') {
+          ctrl = `
+            <div class="row" style="gap:6px">
+              <input type="checkbox" class="sl-pref-check" data-pref-idx="${idx}" ${it.value ? 'checked' : ''}>
+              <input class="input sl-pref-interval" data-pref-idx="${idx}" value="${esc(it.interval ?? '')}" style="width:76px" ${it.value ? '' : 'disabled'}>
+              ${it.side ? `<span class="slicer-unit">${esc(it.side)}</span>` : ''}
+            </div>
+          `;
+        } else if (kind === 'button') {
+          ctrl = `<button class="btn btn-sm sl-pref-btn" data-pref-idx="${idx}" type="button">${esc(it.button || 'OK')}</button>`;
+        } else {
+          ctrl = `<div class="row" style="gap:4px"><input class="input sl-pref-input" data-pref-idx="${idx}" value="${esc(it.value ?? '')}" style="max-width:160px">${it.side ? `<span class="slicer-unit">${esc(it.side)}</span>` : ''}</div>`;
+        }
+        return `
+          <div class="slicer-param-row" title="${esc(it.tooltip || '')}">
+            <div class="slicer-param-label">${esc(it.label || key)}</div>
+            <div class="slicer-param-ctrl">${ctrl}</div>
+          </div>
+        `;
+      }).join('');
+
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(st.title || s.slicerPrefsBtn || 'Preferences')}</h3>
+          <button class="btn btn-sm" id="slPrefClose" type="button">✕</button>
+        </div>
+        <div class="slicer-pref-layout">
+          <div class="col-stack" style="gap:4px">
+            ${tabs.map((t, i) => `<button class="btn btn-sm ${i === activeTab ? 'btn-primary' : ''}" data-pref-tab="${i}" type="button" style="justify-content:flex-start">${esc(t.tab || `Tab ${i + 1}`)}</button>`).join('')}
+          </div>
+          <div class="col-stack" style="max-height:58vh;overflow:auto;gap:4px">${rowsHtml}</div>
+        </div>
+      `, true);
+
+      document.getElementById('slPrefClose').onclick = closeModal;
+      document.querySelectorAll('[data-pref-tab]').forEach(el => {
+        el.onclick = () => { activeTab = Number(el.dataset.prefTab); render(); };
+      });
+      const sendPref = async (payload) => {
+        try {
+          const res = await apiJson('/api/slicer/prefs', { method: 'POST', body: JSON.stringify(payload) });
+          if (res.prefs) st = res.prefs;
+          if (res.state) appState.slicer.state = res.state;
+          if (payload.kind === 'language') {
+            invalidateSlicerTranslationCaches();
+          } else {
+            appState.slicer.fullConfigKey = '';
+          }
+          render();
+          if (appState.tab === 'slicer') renderSlicerTab(true);
+        } catch (e) {
+          toast(s.slicerPrefsBtn || 'Preferences', e.message, 'error');
+        }
+      };
+      document.querySelectorAll('.sl-pref-check').forEach(el => {
+        el.onchange = () => {
+          const it = curTab.items[Number(el.dataset.prefIdx)];
+          if (!it) return;
+          if (it.kind === 'darkmode') sendPref({ kind: 'darkmode', value: el.checked ? '1' : '0' });
+          else if (it.kind === 'backup' || it.kind === 'auto_reslice') sendPref({ kind: it.kind, value: el.checked });
+          else sendPref({ key: it.key, value: el.checked });
+        };
+      });
+      document.querySelectorAll('.sl-pref-sel').forEach(el => {
+        el.onchange = () => {
+          const it = curTab.items[Number(el.dataset.prefIdx)];
+          if (!it) return;
+          if (it.kind === 'language' || it.kind === 'loglevel') sendPref({ kind: it.kind, value: el.value });
+          else sendPref({ key: it.key, value: el.value });
+        };
+      });
+      document.querySelectorAll('.sl-pref-input').forEach(el => {
+        el.onchange = () => {
+          const it = curTab.items[Number(el.dataset.prefIdx)];
+          if (!it) return;
+          sendPref({ key: it.key, value: el.value.replace(',', '.') });
+        };
+      });
+      document.querySelectorAll('.sl-pref-interval').forEach(el => {
+        el.onchange = () => {
+          const it = curTab.items[Number(el.dataset.prefIdx)];
+          if (!it) return;
+          sendPref({ kind: it.kind, interval: el.value.replace(/\D+/g, '') });
+        };
+      });
+      document.querySelectorAll('.sl-pref-btn').forEach(el => {
+        el.onclick = () => {
+          const it = curTab.items[Number(el.dataset.prefIdx)];
+          if (!it) return;
+          const payload = { kind: 'button' };
+          if (it.clear) payload.clear = it.clear;
+          if (it.erase) payload.erase = it.erase;
+          sendPref(payload);
+        };
+      });
+    };
+    render();
+  }
+
+  async function openSlicerHostModal() {
+    const s = S();
+    let st;
+    try {
+      st = await apiJson('/api/slicer/printhost', { method: 'POST', body: JSON.stringify({ action: 'open' }) });
+    } catch (e) {
+      toast(s.slicerHostBtn || 'Host', e.message, 'error');
+      return;
+    }
+    const render = () => {
+      const fields = (st.fields || []).filter(f => f.shown !== false);
+      const btns = st.buttons || {};
+      const showTest = btns.test?.shown !== false;
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(st.title || s.slicerHostBtn || 'Printer Connection')}</h3>
+          <button class="btn btn-sm" id="slHostCloseX" type="button">✕</button>
+        </div>
+        <div class="col-stack" style="max-height:60vh;overflow:auto;gap:8px">
+          <div class="field">
+            <label>${esc(st.name_label || 'Physical printer')}</label>
+            <input class="input" id="slHostName" value="${esc(st.name || '')}">
+          </div>
+          ${st.valid ? `<div class="banner-warn">${esc(st.valid)}</div>` : ''}
+          ${fields.map((f, i) => {
+            const dis = f.enabled === false ? 'disabled' : '';
+            if (f.kind === 'choice') {
+              const opts = f.options || [];
+              return `<div class="slicer-param-row"><span class="slicer-param-label">${esc(f.label || f.key)}</span><select class="select sl-host-fld" data-host-idx="${i}" ${dis}>${opts.map((o, oi) => `<option value="${oi}" ${oi === Number(f.value) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+            }
+            if (f.kind === 'check') {
+              return `<label class="slicer-param-row"><span class="slicer-param-label">${esc(f.label || f.key)}</span><input type="checkbox" class="sl-host-fld" data-host-idx="${i}" ${f.value ? 'checked' : ''} ${dis}></label>`;
+            }
+            return `<div class="slicer-param-row"><span class="slicer-param-label">${esc(f.label || f.key)}</span><input class="input sl-host-fld" data-host-idx="${i}" value="${esc(f.value ?? '')}" ${dis} style="max-width:240px"></div>`;
+          }).join('')}
+        </div>
+        <div class="row-between" style="margin-top:12px">
+          <div class="row" style="gap:6px">
+            ${showTest ? `<button class="btn btn-sm" id="slHostTest" type="button">${esc(btns.test?.label || 'Test')}</button>` : ''}
+          </div>
+          <div class="row" style="gap:6px">
+            <button class="btn" id="slHostCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+            <button class="btn btn-primary" id="slHostOk" type="button" ${btns.ok?.enabled === false ? 'disabled' : ''}>${esc(btns.ok?.label || 'OK')}</button>
+          </div>
+        </div>
+      `, true);
+      const doClose = async (ok) => {
+        try {
+          const r = await apiJson('/api/slicer/printhost', { method: 'POST', body: JSON.stringify({ action: ok ? 'ok' : 'close' }) });
+          if (r.state) appState.slicer.state = r.state;
+        } catch (_) {}
+        closeModal();
+        if (appState.tab === 'slicer') renderSlicerTab(true);
+      };
+      document.getElementById('slHostCloseX').onclick = () => doClose(false);
+      document.getElementById('slHostCancel').onclick = () => doClose(false);
+      document.getElementById('slHostOk').onclick = () => doClose(true);
+      const setField = async (key, value) => {
+        try {
+          st = await apiJson('/api/slicer/printhost', { method: 'POST', body: JSON.stringify({ action: 'set', key, value }) });
+          render();
+        } catch (e) { toast(s.slicerHostBtn || 'Host', e.message, 'error'); }
+      };
+      document.getElementById('slHostName').onchange = (e) => setField('name', e.target.value);
+      document.querySelectorAll('.sl-host-fld').forEach(el => {
+        el.onchange = () => {
+          const f = fields[Number(el.dataset.hostIdx)];
+          if (!f) return;
+          const val = f.kind === 'check' ? el.checked : (f.kind === 'choice' ? Number(el.value) : el.value);
+          setField(f.key, val);
+        };
+      });
+      const testBtn = document.getElementById('slHostTest');
+      if (testBtn) {
+        testBtn.onclick = async () => {
+          try {
+            await apiJson('/api/slicer/printhost', { method: 'POST', body: JSON.stringify({ action: 'test' }) });
+            toast(s.slicerHostBtn || 'Host', 'OK', 'success');
+          } catch (e) { toast(s.slicerHostBtn || 'Host', e.message, 'error'); }
+        };
+      }
+    };
+    render();
+  }
+
+  async function openSlicerCalibModal(kind) {
+    const s = S();
+    let form;
+    const values = {};
+    let enabledMap = {};
+    try {
+      form = await apiJson('/api/slicer/calib', { method: 'POST', body: JSON.stringify({ action: 'dialog', kind }) });
+      for (const f of (form.fields || [])) {
+        if (f.key !== undefined) values[f.key] = f.value;
+      }
+      if (kind === 'pa') {
+        const up = await apiJson('/api/slicer/calib', { method: 'POST', body: JSON.stringify({ action: 'update', kind, values }) });
+        Object.assign(values, up.values || {});
+        enabledMap = up.enabled || {};
+      }
+    } catch (e) {
+      toast(s.slicerCalibBtn || 'Calibration', e.message, 'error');
+      return;
+    }
+    const render = () => {
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(form.title || s.slicerCalibBtn || 'Calibration')}</h3>
+          <button class="btn btn-sm" id="slCalibClose" type="button">✕</button>
+        </div>
+        <div class="col-stack" style="max-height:60vh;overflow:auto;gap:8px">
+          ${(form.fields || []).map((f, idx) => {
+            const k = f.key;
+            const dis = (k && enabledMap[k] === false) ? 'disabled' : '';
+            if (f.kind === 'note') return `<div class="subtext">${esc(f.label || '')}</div>`;
+            if (f.kind === 'check') {
+              return `<label class="slicer-param-row"><span class="slicer-param-label">${esc(f.label || k)}</span><input type="checkbox" class="sl-cal-fld" data-cal-idx="${idx}" ${values[k] ? 'checked' : ''} ${dis}></label>`;
+            }
+            if (f.kind === 'radio') {
+              const opts = f.options || [];
+              return `<div class="col-stack" style="gap:4px"><strong>${esc(f.label || k)}</strong><div class="row" style="flex-wrap:wrap;gap:10px">${opts.map((o, oi) => `<label class="row" style="gap:4px"><input type="radio" name="cal_${esc(k)}" class="sl-cal-rad" data-cal-key="${esc(k)}" value="${oi}" ${Number(values[k]) === oi ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div></div>`;
+            }
+            return `<div class="slicer-param-row"><span class="slicer-param-label">${esc(f.label || k)}</span><div class="row" style="gap:4px"><input class="input sl-cal-fld" data-cal-idx="${idx}" value="${esc(values[k] ?? '')}" ${dis} style="max-width:140px">${f.unit ? `<span class="slicer-unit">${esc(f.unit)}</span>` : ''}</div></div>`;
+          }).join('')}
+        </div>
+        <div class="row-between" style="margin-top:12px">
+          ${form.wiki ? `<a class="btn btn-sm" href="${esc(form.wiki)}" target="_blank" rel="noopener">${esc(form.wiki_label || 'Wiki')} ↗</a>` : '<span></span>'}
+          <div class="row" style="gap:6px">
+            <button class="btn" id="slCalibCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+            <button class="btn btn-primary" id="slCalibRun" type="button">${esc(form.ok || 'OK')}</button>
+          </div>
+        </div>
+      `, true);
+      document.getElementById('slCalibClose').onclick = closeModal;
+      document.getElementById('slCalibCancel').onclick = closeModal;
+      document.querySelectorAll('.sl-cal-fld').forEach(el => {
+        el.onchange = () => {
+          const f = form.fields[Number(el.dataset.calIdx)];
+          if (!f) return;
+          values[f.key] = f.kind === 'check' ? el.checked : el.value;
+        };
+      });
+      document.querySelectorAll('.sl-cal-rad').forEach(el => {
+        el.onchange = async () => {
+          const k = el.dataset.calKey;
+          values[k] = Number(el.value);
+          if ((kind === 'pa' && (k === 'method' || k === 'extruder_type')) || (kind === 'temp' && k === 'filament_type')) {
+            try {
+              const up = await apiJson('/api/slicer/calib', { method: 'POST', body: JSON.stringify({ action: 'update', kind, values }) });
+              Object.assign(values, up.values || {});
+              enabledMap = up.enabled || {};
+              render();
+            } catch (_) {}
+          }
+        };
+      });
+      document.getElementById('slCalibRun').onclick = async () => {
+        try {
+          const r = await apiJson('/api/slicer/calib', { method: 'POST', body: JSON.stringify({ action: 'run', kind, values }) });
+          if (r.state) appState.slicer.state = r.state;
+          closeModal();
+          renderSlicerTab(true);
+        } catch (e) { toast(s.slicerCalibBtn || 'Calibration', e.message, 'error'); }
+      };
+    };
+    render();
+  }
+
+  async function openSlicerCloudModal() {
+    const s = S();
+    const sl = appState.slicer;
+    let cloudState = sl.state?.cloud || {};
+    let conflict = sl.state?.cloudConflict || null;
+    let loginData = null;
+    let busy = false;
+    let errText = '';
+    let infoText = '';
+    let emailVal = '';
+    let passVal = '';
+    let mfaStep = false;
+    let mfaCode = '';
+    let cbVal = '';
+
+    try {
+      const stRes = await apiJson('/api/slicer/cloud');
+      if (stRes.state) sl.state = stRes.state;
+      cloudState = stRes.cloud || stRes.state?.cloud || {};
+      conflict = stRes.cloudConflict || stRes.state?.cloudConflict || null;
+      if (!cloudState.logged_in) {
+        loginData = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'login_start' }) });
+        if (loginData.state) sl.state = loginData.state;
+      }
+    } catch (e) {
+      toast(s.slicerCloudTitle || 'Orca Cloud', e.message, 'error');
+      return;
+    }
+
+    const cancelPendingLogin = async () => {
+      if (!cloudState.logged_in) {
+        try { await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'login_cancel' }) }); } catch (_) {}
+      }
+      closeModal();
+    };
+
+    const syncLocalPresetsAfterCloud = (res) => {
+      if (res?.state) sl.state = res.state;
+      cloudState = res?.cloud || res?.state?.cloud || cloudState;
+      conflict = res?.cloudConflict ?? res?.state?.cloudConflict ?? null;
+      sl.presetLists = {};
+      sl.fullConfigKey = '';
+    };
+
+    const render = () => {
+      const loggedIn = !!cloudState.logged_in;
+      const oauthUrls = loginData?.oauthUrls || {};
+      const providers = [
+        ['google', 'Google'],
+        ['github', 'GitHub'],
+        ['apple', 'Apple'],
+        ['facebook', 'Facebook']
+      ].filter(([k]) => !!oauthUrls[k]);
+
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">☁ ${esc(s.slicerCloudTitle || 'Orca Cloud — Profile Sync')}</h3>
+          <button class="btn btn-sm" id="slCloudModalClose" type="button" ${busy ? 'disabled' : ''}>✕</button>
+        </div>
+        <div class="col-stack" style="gap:10px">
+          <div class="subtext">${esc(s.slicerCloudScopeNote || '')}</div>
+          ${errText ? `<div class="banner-error">${esc(errText)}</div>` : ''}
+          ${infoText ? `<div class="banner-info">${esc(infoText)}</div>` : ''}
+          ${conflict ? `
+            <div class="banner-warn col-stack" style="gap:8px">
+              <strong>${esc(s.slicerCloudConflictTitle || 'Orca Cloud Sync Conflict')}</strong>
+              <div>${esc(conflict.text || '')}</div>
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm btn-primary" id="slCloudModalPull" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCloudPull || 'Pull from cloud')}</button>
+                <button class="btn btn-sm btn-danger" id="slCloudModalPush" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCloudPush || 'Force push local')}</button>
+              </div>
+            </div>
+          ` : ''}
+
+          ${loggedIn ? `
+            <div class="card-inset row-between" style="gap:10px;flex-wrap:wrap">
+              <div class="row" style="gap:10px">
+                ${cloudState.avatar && /^https?:\/\//i.test(cloudState.avatar) ? `<img src="${esc(cloudState.avatar)}" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover">` : ''}
+                <div class="col-stack" style="gap:2px">
+                  <strong>${esc(cloudState.name || cloudState.user_id || 'Orca Cloud')}</strong>
+                  <span class="subtext">${esc(s.slicerCloudConnected || 'Signed in')}${cloudState.user_id ? ` • ${esc(cloudState.user_id)}` : ''}</span>
+                </div>
+              </div>
+              <span class="chip chip-success">${esc(s.slicerCloudConnected || 'Signed in')}</span>
+            </div>
+
+            <label class="row" style="gap:8px;cursor:pointer">
+              <input type="checkbox" id="slCloudAutoSyncChk" ${cloudState.sync ? 'checked' : ''} ${busy ? 'disabled' : ''}>
+              <span>${esc(s.slicerCloudAutoSync || 'Auto-sync user presets')}</span>
+            </label>
+
+            <div class="row-between" style="gap:8px;flex-wrap:wrap;margin-top:4px">
+              <button class="btn btn-danger" id="slCloudLogoutBtn" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCloudLogout || 'Sign out')}</button>
+              <button class="btn btn-primary" id="slCloudSyncNowBtn" type="button" ${busy ? 'disabled' : ''}>${busy ? (s.loading || '...') : (s.slicerCloudSyncNow || 'Sync now')}</button>
+            </div>
+          ` : `
+            ${mfaStep ? `
+              <div class="card-inset col-stack" style="gap:8px">
+                <div class="field">
+                  <label>${esc(s.slicerCloudMfaCode || '2FA Code (TOTP)')}</label>
+                  <input class="input" id="slCloudMfaInput" type="text" inputmode="numeric" autocomplete="one-time-code" value="${esc(mfaCode)}" placeholder="123456" ${busy ? 'disabled' : ''}>
+                </div>
+                <div class="row-between" style="gap:8px">
+                  <button class="btn" id="slCloudMfaBackBtn" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerBack || 'Back')}</button>
+                  <button class="btn btn-primary" id="slCloudMfaSubmitBtn" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCloudMfaVerify || 'Verify 2FA Code')}</button>
+                </div>
+              </div>
+            ` : `
+              <form id="slCloudEmailForm" class="card-inset col-stack" style="gap:8px">
+                <div class="field">
+                  <label>${esc(s.slicerCloudEmail || 'Email')}</label>
+                  <input class="input" id="slCloudEmailInput" type="email" autocomplete="username" value="${esc(emailVal)}" ${busy ? 'disabled' : ''}>
+                </div>
+                <div class="field">
+                  <label>${esc(s.slicerCloudPassword || 'Password')}</label>
+                  <input class="input" id="slCloudPassInput" type="password" autocomplete="current-password" value="${esc(passVal)}" ${busy ? 'disabled' : ''}>
+                </div>
+                <div class="row" style="justify-content:flex-end">
+                  <button class="btn btn-primary" id="slCloudEmailBtn" type="submit" ${busy ? 'disabled' : ''}>${busy ? (s.loading || '...') : (s.slicerCloudSignInEmail || 'Sign in with Email')}</button>
+                </div>
+              </form>
+
+              ${providers.length ? `
+                <div class="card-inset col-stack" style="gap:8px">
+                  <strong>${esc(s.slicerCloudOAuthTitle || 'Or sign in via browser (OAuth)')}</strong>
+                  <div class="subtext">${esc(s.slicerCloudOAuthStep1 || '')}</div>
+                  <div class="row" style="gap:6px;flex-wrap:wrap">
+                    ${providers.map(([k, lbl]) => `<button class="btn btn-sm sl-cloud-oauth-btn" data-oauth-url="${esc(oauthUrls[k])}" type="button" ${busy ? 'disabled' : ''}>${esc(lbl)} ↗</button>`).join('')}
+                  </div>
+                  <div class="subtext">${esc(s.slicerCloudOAuthStep2 || '')}</div>
+                  <div class="row" style="gap:6px">
+                    <input class="input" id="slCloudCbInput" type="text" style="flex:1" value="${esc(cbVal)}" placeholder="${esc(s.slicerCloudCallbackPlaceholder || 'http://localhost:.../callback?code=...')}" ${busy ? 'disabled' : ''}>
+                    <button class="btn btn-sm btn-primary" id="slCloudCbBtn" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCloudCompleteLogin || 'Complete sign-in')}</button>
+                  </div>
+                </div>
+              ` : ''}
+            `}
+          `}
+        </div>
+      `, true);
+
+      document.getElementById('slCloudModalClose').onclick = cancelPendingLogin;
+
+      if (conflict) {
+        const resolveModalConflict = async (mode) => {
+          busy = true; errText = ''; render();
+          try {
+            const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'conflict', id: conflict.id, mode }) });
+            syncLocalPresetsAfterCloud(res);
+            busy = false; render(); renderSlicerTab(true);
+          } catch (e) { busy = false; errText = e.message; render(); }
+        };
+        const pullBtn = document.getElementById('slCloudModalPull');
+        const pushBtn = document.getElementById('slCloudModalPush');
+        if (pullBtn) pullBtn.onclick = () => resolveModalConflict(0);
+        if (pushBtn) pushBtn.onclick = () => resolveModalConflict(1);
+      }
+
+      if (loggedIn) {
+        document.getElementById('slCloudAutoSyncChk').onchange = async (ev) => {
+          busy = true; errText = ''; render();
+          try {
+            const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'set_auto_sync', enabled: !!ev.target.checked }) });
+            syncLocalPresetsAfterCloud(res);
+            busy = false; render(); renderSlicerTab(true);
+          } catch (e) { busy = false; errText = e.message; render(); }
+        };
+        document.getElementById('slCloudSyncNowBtn').onclick = async () => {
+          busy = true; errText = ''; infoText = ''; render();
+          try {
+            const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'sync' }) });
+            syncLocalPresetsAfterCloud(res);
+            infoText = 'OK';
+            busy = false; render(); renderSlicerTab(true);
+          } catch (e) { busy = false; errText = e.message; render(); }
+        };
+        document.getElementById('slCloudLogoutBtn').onclick = async () => {
+          busy = true; errText = ''; infoText = ''; render();
+          try {
+            const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'logout' }) });
+            syncLocalPresetsAfterCloud(res);
+            loginData = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'login_start' }) });
+            busy = false; render(); renderSlicerTab(true);
+          } catch (e) { busy = false; errText = e.message; render(); }
+        };
+      } else if (mfaStep) {
+        const mfaIn = document.getElementById('slCloudMfaInput');
+        mfaIn.oninput = () => { mfaCode = mfaIn.value; };
+        document.getElementById('slCloudMfaBackBtn').onclick = () => { mfaStep = false; mfaCode = ''; errText = ''; render(); };
+        document.getElementById('slCloudMfaSubmitBtn').onclick = async () => {
+          mfaCode = mfaIn.value.trim();
+          busy = true; errText = ''; render();
+          try {
+            const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'login_mfa', code: mfaCode }) });
+            syncLocalPresetsAfterCloud(res);
+            if (!cloudState.logged_in) throw new Error('Přihlášení nebylo dokončeno');
+            mfaStep = false; busy = false;
+            toast('Orca Cloud', cloudState.name || s.slicerCloudConnected || 'OK', 'success');
+            render(); renderSlicerTab(true);
+          } catch (e) { busy = false; errText = e.message; render(); }
+        };
+      } else {
+        const emailEl = document.getElementById('slCloudEmailInput');
+        const passEl = document.getElementById('slCloudPassInput');
+        const cbEl = document.getElementById('slCloudCbInput');
+        if (emailEl) emailEl.oninput = () => { emailVal = emailEl.value; };
+        if (passEl) passEl.oninput = () => { passVal = passEl.value; };
+        if (cbEl) cbEl.oninput = () => { cbVal = cbEl.value; };
+
+        const formEl = document.getElementById('slCloudEmailForm');
+        if (formEl) {
+          formEl.onsubmit = async (ev) => {
+            ev.preventDefault();
+            emailVal = (emailEl?.value || '').trim();
+            passVal = passEl?.value || '';
+            busy = true; errText = ''; infoText = ''; render();
+            try {
+              const res = await apiJson('/api/slicer/cloud', {
+                method: 'POST',
+                body: JSON.stringify({ action: 'login_password', email: emailVal, password: passVal })
+              });
+              if (res.mfaRequired) {
+                mfaStep = true;
+                busy = false;
+                render();
+                return;
+              }
+              syncLocalPresetsAfterCloud(res);
+              if (!cloudState.logged_in) throw new Error('Přihlášení do Orca Cloud nebylo potvrzeno');
+              passVal = '';
+              busy = false;
+              toast('Orca Cloud', cloudState.name || s.slicerCloudConnected || 'OK', 'success');
+              render(); renderSlicerTab(true);
+            } catch (e) {
+              busy = false; errText = e.message; render();
+            }
+          };
+        }
+
+        document.querySelectorAll('.sl-cloud-oauth-btn').forEach(btn => {
+          btn.onclick = () => {
+            const url = btn.dataset.oauthUrl;
+            if (url) window.open(url, '_blank', 'noopener');
+          };
+        });
+
+        const cbBtn = document.getElementById('slCloudCbBtn');
+        if (cbBtn) {
+          cbBtn.onclick = async () => {
+            cbVal = (cbEl?.value || '').trim();
+            if (!cbVal) return;
+            busy = true; errText = ''; infoText = ''; render();
+            try {
+              const res = await apiJson('/api/slicer/cloud', {
+                method: 'POST',
+                body: JSON.stringify({ action: 'login_callback', callbackUrl: cbVal })
+              });
+              syncLocalPresetsAfterCloud(res);
+              if (!cloudState.logged_in) {
+                throw new Error(res.httpStatus ? `OAuth callback HTTP ${res.httpStatus}` : 'OAuth přihlášení se nepodařilo dokončit');
+              }
+              cbVal = '';
+              busy = false;
+              toast('Orca Cloud', cloudState.name || s.slicerCloudConnected || 'OK', 'success');
+              render(); renderSlicerTab(true);
+            } catch (e) {
+              busy = false; errText = e.message; render();
+            }
+          };
+        }
+      }
+    };
+    render();
+  }
+
+  async function openSlicerWizardModal() {
+    const s = S();
+    const sl = appState.slicer;
+    let prof = null;
+    try {
+      const r = await apiJson('/api/slicer/wizard', { method: 'POST', body: JSON.stringify({ action: 'open_models' }) });
+      prof = r.profile || {};
+    } catch (e) {
+      toast(s.slicerWizardTitle || 'Printer Profiles', e.message, 'error');
+      return;
+    }
+
+    const selected = new Set();
+    const seedSelection = (models) => {
+      for (const m of (models || [])) {
+        if (String(m.nozzle_selected || '').trim() !== '' && m.model) {
+          selected.add(m.model);
+        }
+      }
+    };
+    seedSelection(prof.model);
+
+    let activeVendor = 'ALL';
+    let searchQ = '';
+    let busy = false;
+    let noticeMsg = '';
+
+    const cancelWizard = async () => {
+      closeModal();
+      try {
+        const r = await apiJson('/api/slicer/wizard', { method: 'POST', body: JSON.stringify({ action: 'cancel' }) });
+        if (r.state) sl.state = r.state;
+      } catch (_) {}
+    };
+
+    const render = () => {
+      const allModels = Array.isArray(prof?.model) ? prof.model : [];
+      const vendorsMap = new Map();
+      for (const m of allModels) {
+        const v = m.vendor || 'Other';
+        if (!vendorsMap.has(v)) vendorsMap.set(v, []);
+        vendorsMap.get(v).push(m);
+      }
+      const vendors = Array.from(vendorsMap.keys()).sort((a, b) => a.localeCompare(b));
+      const q = searchQ.trim().toLowerCase();
+      const filtered = allModels.filter(m => {
+        if (activeVendor !== 'ALL' && (m.vendor || 'Other') !== activeVendor) return false;
+        if (!q) return true;
+        return `${m.vendor || ''} ${m.name || ''} ${m.model || ''}`.toLowerCase().includes(q);
+      });
+
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(s.slicerWizardTitle || 'Install & Download Printer Profiles')}</h3>
+          <button class="btn btn-sm" id="slWizClose" type="button">✕</button>
+        </div>
+        <div class="col-stack" style="gap:10px">
+          ${noticeMsg ? `<div class="banner-info">${esc(noticeMsg)}</div>` : ''}
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <input class="input" id="slWizSearch" style="flex:1;min-width:180px" placeholder="${esc(s.slicerSearchSettings || 'Search...')}" value="${esc(searchQ)}">
+            <select class="select" id="slWizVendorSel" style="max-width:220px">
+              <option value="ALL" ${activeVendor === 'ALL' ? 'selected' : ''}>${esc(s.filterAll || 'All')} (${vendors.length})</option>
+              ${vendors.map(v => `<option value="${esc(v)}" ${activeVendor === v ? 'selected' : ''}>${esc(v)} (${vendorsMap.get(v).length})</option>`).join('')}
+            </select>
+            <button class="btn btn-sm" id="slWizCheckBtn" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerCheckNewPrinters || 'Download / Check new printers')}</button>
+          </div>
+          <div class="col-stack" style="max-height:52vh;overflow:auto;gap:4px;border:1px solid var(--border);border-radius:10px;padding:8px">
+            ${filtered.length === 0 ? `<span class="subtext">${esc(s.slicerNoMatchingSettings || 'No matching printers')}</span>` : filtered.map((m, idx) => {
+              const checked = selected.has(m.model);
+              return `
+                <label class="slicer-filament-row" style="cursor:pointer;${checked ? 'border-color:var(--primary);background:var(--primary-bg)' : ''}">
+                  <input type="checkbox" class="sl-wiz-cb" data-wiz-idx="${idx}" ${checked ? 'checked' : ''} ${busy ? 'disabled' : ''}>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:600">${esc(m.name || m.model)}</div>
+                    <div class="subtext">${esc(m.vendor || '')}${m.nozzle_selected ? ` • ${esc(m.nozzle_selected)} mm` : ''}</div>
+                  </div>
+                </label>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div class="row-between" style="margin-top:12px">
+          <span class="subtext">${esc(s.slicerWizardSelectedCount || 'Selected')}: <strong>${selected.size}</strong></span>
+          <div class="row" style="gap:6px">
+            <button class="btn" id="slWizCancel" type="button" ${busy ? 'disabled' : ''}>${esc(s.cancel || 'Cancel')}</button>
+            <button class="btn btn-primary" id="slWizInstallBtn" type="button" ${busy || selected.size === 0 ? 'disabled' : ''}>${esc(s.slicerWizardInstall || 'Install selected')} (${selected.size})</button>
+          </div>
+        </div>
+      `, true);
+
+      document.getElementById('slWizClose').onclick = cancelWizard;
+      document.getElementById('slWizCancel').onclick = cancelWizard;
+      const sInp = document.getElementById('slWizSearch');
+      if (sInp) {
+        sInp.oninput = (e) => {
+          searchQ = e.target.value;
+          render();
+          const el = document.getElementById('slWizSearch');
+          if (el) { el.focus(); el.setSelectionRange(searchQ.length, searchQ.length); }
+        };
+      }
+      const vSel = document.getElementById('slWizVendorSel');
+      if (vSel) {
+        vSel.onchange = (e) => { activeVendor = e.target.value; render(); };
+      }
+      document.querySelectorAll('.sl-wiz-cb').forEach(el => {
+        el.onchange = () => {
+          const item = filtered[Number(el.dataset.wizIdx)];
+          if (!item?.model) return;
+          if (el.checked) selected.add(item.model);
+          else selected.delete(item.model);
+          const cntEl = document.getElementById('slWizInstallBtn');
+          if (cntEl) {
+            cntEl.disabled = busy || selected.size === 0;
+            cntEl.textContent = `${s.slicerWizardInstall || 'Install selected'} (${selected.size})`;
+          }
+          const parent = el.closest('.slicer-filament-row');
+          if (parent) {
+            parent.style.borderColor = el.checked ? 'var(--primary)' : '';
+            parent.style.background = el.checked ? 'var(--primary-bg)' : '';
+          }
+        };
+      });
+      document.getElementById('slWizCheckBtn').onclick = async () => {
+        busy = true;
+        noticeMsg = s.loading || 'Checking...';
+        render();
+        try {
+          const r = await apiJson('/api/slicer/wizard', { method: 'POST', body: JSON.stringify({ action: 'check_new_printers' }) });
+          if (r.profile) {
+            prof = r.profile;
+            seedSelection(prof.model);
+          }
+          const nt = r.notice || {};
+          if (nt.error) noticeMsg = nt.error;
+          else if (Array.isArray(nt.vendors) && nt.vendors.length > 0) noticeMsg = `OK: ${nt.vendors.join(', ')}`;
+          else noticeMsg = 'OK';
+        } catch (err) {
+          noticeMsg = err.message;
+        } finally {
+          busy = false;
+          render();
+        }
+      };
+      document.getElementById('slWizInstallBtn').onclick = async () => {
+        if (selected.size === 0) return;
+        busy = true;
+        render();
+        try {
+          const r = await apiJson('/api/slicer/wizard', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'save_models', models: Array.from(selected), finishImmediately: true })
+          });
+          if (r.state) sl.state = r.state;
+          sl.presetLists = {};
+          sl.fullConfigKey = '';
+          closeModal();
+          toast(s.slicerWizardTitle || 'OrcaSlicer', `${selected.size} OK`, 'success');
+          renderSlicerTab(true);
+        } catch (err) {
+          busy = false;
+          noticeMsg = err.message;
+          render();
+        }
+      };
+    };
+    render();
+  }
+
+  async function openSlicerCreatePrinterModal() {
+    const s = S();
+    const sl = appState.slicer;
+    let initData;
+    try {
+      initData = await apiJson('/api/slicer/create-printer', { method: 'POST', body: JSON.stringify({ action: 'open' }) });
+    } catch (e) {
+      toast(s.slicerCreatePrinterTitle || 'Create Printer', e.message, 'error');
+      return;
+    }
+
+    const kd = initData.klipperDefaults || {};
+    const printers = initData.printers || [];
+    const vendors = initData.vendors || [];
+    const modelsMap = initData.models || {};
+    const nozzles = initData.nozzles || ['0.4'];
+
+    let page = 1;
+    let busy = false;
+    let errText = '';
+    let newPrinter = true;
+    let vendor = vendors[0] || '';
+    let model = (modelsMap[vendor] || [])[0] || '';
+    let customPrinter = false;
+    let customVendor = 'Klipper';
+    let customModel = kd.name || 'Klipper Printer';
+    let existingPrinter = printers[0] || '';
+    const kdNozzle = parseFloat(kd.nozzle || '0.4') || 0.4;
+    const matchNozzle = nozzles.find(n => Math.abs((parseFloat(n) || 0) - kdNozzle) < 0.02);
+    let nozzle = matchNozzle || nozzles[0] || '0.4';
+    let customNozzle = !matchNozzle;
+    let nozzleValue = String(kd.nozzle || '0.4');
+    let bedX = String(kd.bedX || 220);
+    let bedY = String(kd.bedY || 220);
+    let originX = String(kd.originX ?? 0);
+    let originY = String(kd.originY ?? 0);
+    let height = String(kd.height || 250);
+
+    let p2 = null;
+    const chosenFils = new Set();
+    const chosenProcs = new Set();
+
+    const closeAll = async () => {
+      closeModal();
+      try { await apiJson('/api/slicer/create-printer', { method: 'POST', body: JSON.stringify({ action: 'close' }) }); } catch (_) {}
+    };
+
+    const updateP2 = (res) => {
+      p2 = res;
+      const validF = new Set((res.filaments || []).map(x => x.name));
+      const validP = new Set((res.processes || []).map(x => x.name));
+      for (const f of Array.from(chosenFils)) if (!validF.has(f)) chosenFils.delete(f);
+      for (const p of Array.from(chosenProcs)) if (!validP.has(p)) chosenProcs.delete(p);
+    };
+
+    const render = () => {
+      const vendorModels = modelsMap[vendor] || [];
+      openModal(`
+        <div class="card-header">
+          <h3 class="card-title">${esc(s.slicerCreatePrinterTitle || 'Create Printer / Nozzle')}</h3>
+          <button class="btn btn-sm" id="slCpClose" type="button">✕</button>
+        </div>
+        <div class="col-stack" style="max-height:62vh;overflow:auto;gap:10px">
+          ${errText ? `<div class="banner-error">${esc(errText)}</div>` : ''}
+          ${page === 1 ? `
+            ${kd.name ? `
+              <div class="row-between card-inset">
+                <span class="subtext">Klipper: <strong>${esc(kd.name)}</strong> (${esc(kd.bedX)}×${esc(kd.bedY)}×${esc(kd.height)} mm)</span>
+                <button class="btn btn-sm" id="slCpFillKlipper" type="button">${esc(s.slicerCreateKlipperPrinter || 'From Klipper')}</button>
+              </div>
+            ` : ''}
+            <div class="row" style="gap:14px">
+              <label class="row" style="gap:6px"><input type="radio" name="slCpType" value="printer" ${newPrinter ? 'checked' : ''}><span>${esc(s.slicerCreatePrinterTitle || 'New Printer')}</span></label>
+              <label class="row" style="gap:6px"><input type="radio" name="slCpType" value="nozzle" ${!newPrinter ? 'checked' : ''}><span>${esc(s.slicerNozzle || 'Nozzle')}</span></label>
+            </div>
+            ${!newPrinter ? `
+              <div class="field">
+                <label>${esc(s.slicerPrinter || 'Printer')}</label>
+                <select class="select" id="slCpExisting">${printers.map(p => `<option value="${esc(p)}" ${p === existingPrinter ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+              </div>
+            ` : `
+              ${customPrinter ? `
+                <div class="row" style="gap:8px">
+                  <div class="field" style="flex:1"><label>${esc(s.slicerCustomVendor || 'Custom vendor')}</label><input class="input" id="slCpCustVendor" value="${esc(customVendor)}"></div>
+                  <div class="field" style="flex:1"><label>${esc(s.slicerCustomModel || 'Custom model')}</label><input class="input" id="slCpCustModel" value="${esc(customModel)}"></div>
+                </div>
+              ` : `
+                <div class="row" style="gap:8px">
+                  <div class="field" style="flex:1"><label>${esc(s.slicerSelectVendor || 'Vendor')}</label><select class="select" id="slCpVendor">${vendors.map(v => `<option value="${esc(v)}" ${v === vendor ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+                  <div class="field" style="flex:1"><label>${esc(s.slicerSelectModel || 'Model')}</label><select class="select" id="slCpModel">${vendorModels.map(m => `<option value="${esc(m)}" ${m === model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
+                </div>
+              `}
+              <label class="row" style="gap:6px"><input type="checkbox" id="slCpCustCheck" ${customPrinter ? 'checked' : ''}><span>${esc(s.slicerCustomPrinterCheck || "Can't find my printer model (custom)")}</span></label>
+            `}
+            <div class="row" style="gap:8px;align-items:flex-end">
+              ${customNozzle ? `
+                <div class="field" style="flex:1"><label>${esc(s.slicerNozzle || 'Nozzle')} (mm)</label><input class="input" id="slCpNozVal" value="${esc(nozzleValue)}"></div>
+              ` : `
+                <div class="field" style="flex:1"><label>${esc(s.slicerNozzle || 'Nozzle')}</label><select class="select" id="slCpNozSel">${nozzles.map(n => `<option value="${esc(n)}" ${n === nozzle ? 'selected' : ''}>${esc(n)} mm</option>`).join('')}</select></div>
+              `}
+              <label class="row" style="gap:6px;padding-bottom:8px"><input type="checkbox" id="slCpCustNoz" ${customNozzle ? 'checked' : ''}><span>${esc(s.slicerShapeCustom || 'Custom')}</span></label>
+            </div>
+            ${newPrinter ? `
+              <div class="grid-3">
+                <div class="field"><label>${esc(s.slicerSizeX || 'Bed X')} (mm)</label><input class="input" id="slCpBedX" value="${esc(bedX)}"></div>
+                <div class="field"><label>${esc(s.slicerSizeY || 'Bed Y')} (mm)</label><input class="input" id="slCpBedY" value="${esc(bedY)}"></div>
+                <div class="field"><label>Max Z (mm)</label><input class="input" id="slCpHeight" value="${esc(height)}"></div>
+                <div class="field"><label>${esc(s.slicerOriginX || 'Origin X')} (mm)</label><input class="input" id="slCpOrgX" value="${esc(originX)}"></div>
+                <div class="field"><label>${esc(s.slicerOriginY || 'Origin Y')} (mm)</label><input class="input" id="slCpOrgY" value="${esc(originY)}"></div>
+              </div>
+            ` : ''}
+          ` : `
+            <div class="row" style="gap:8px">
+              <div class="field" style="flex:1">
+                <label>${esc(s.slicerCloneFrom || 'Clone presets from')}</label>
+                <select class="select" id="slCpP2Vendor" ${busy ? 'disabled' : ''}>${(p2?.preset_vendors || []).map(v => `<option value="${esc(v)}" ${v === p2?.preset_vendor ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+              </div>
+              <div class="field" style="flex:1">
+                <label>${esc(s.slicerSelectModel || 'Model')}</label>
+                <select class="select" id="slCpP2Model" ${busy ? 'disabled' : ''}>${(p2?.preset_models || []).map(m => `<option value="${esc(m)}" ${m === p2?.preset_model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+              </div>
+            </div>
+            <label class="row" style="gap:6px"><input type="checkbox" id="slCpFromTpl" ${p2?.from_template ? 'checked' : ''} ${!p2?.template_enabled || busy ? 'disabled' : ''}><span>Template</span></label>
+            <div class="col-stack" style="gap:6px">
+              <div class="row-between">
+                <strong>${esc(s.slicerFilaments || 'Filaments')} (${(p2?.filaments || []).length})</strong>
+                <div class="row" style="gap:6px">
+                  <button class="btn btn-sm" id="slCpFilAll" type="button">${esc(s.slicerSelectAll || 'All')}</button>
+                  <button class="btn btn-sm" id="slCpFilNone" type="button">${esc(s.slicerDeselectAll || 'None')}</button>
+                </div>
+              </div>
+              <div class="col-stack" style="max-height:150px;overflow:auto;gap:3px;border:1px solid var(--border);border-radius:8px;padding:6px">
+                ${(p2?.filaments || []).map(f => `<label class="row" style="gap:6px"><input type="checkbox" class="sl-cp-fil" value="${esc(f.name)}" ${chosenFils.has(f.name) ? 'checked' : ''}><span>${esc(f.name)}</span></label>`).join('')}
+              </div>
+            </div>
+            <div class="col-stack" style="gap:6px">
+              <div class="row-between">
+                <strong>${esc(s.slicerProcessProfile || 'Processes')} (${(p2?.processes || []).length})</strong>
+                <div class="row" style="gap:6px">
+                  <button class="btn btn-sm" id="slCpProcAll" type="button">${esc(s.slicerSelectAll || 'All')}</button>
+                  <button class="btn btn-sm" id="slCpProcNone" type="button">${esc(s.slicerDeselectAll || 'None')}</button>
+                </div>
+              </div>
+              <div class="col-stack" style="max-height:150px;overflow:auto;gap:3px;border:1px solid var(--border);border-radius:8px;padding:6px">
+                ${(p2?.processes || []).map(p => `<label class="row" style="gap:6px"><input type="checkbox" class="sl-cp-proc" value="${esc(p.name)}" ${chosenProcs.has(p.name) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}
+              </div>
+            </div>
+          `}
+        </div>
+        <div class="row-between" style="margin-top:12px">
+          <div>${page === 2 ? `<button class="btn" id="slCpBack" type="button" ${busy ? 'disabled' : ''}>${esc(s.slicerBack || 'Back')}</button>` : ''}</div>
+          <div class="row" style="gap:6px">
+            <button class="btn" id="slCpCancel" type="button" ${busy ? 'disabled' : ''}>${esc(s.cancel || 'Cancel')}</button>
+            <button class="btn btn-primary" id="slCpOk" type="button" ${busy ? 'disabled' : ''}>${esc(page === 1 ? (s.slicerNext || 'Next') : (s.save || 'Create'))}</button>
+          </div>
+        </div>
+      `, true);
+
+      document.getElementById('slCpClose').onclick = closeAll;
+      document.getElementById('slCpCancel').onclick = closeAll;
+
+      if (page === 1) {
+        const readP1 = () => {
+          customVendor = document.getElementById('slCpCustVendor')?.value ?? customVendor;
+          customModel = document.getElementById('slCpCustModel')?.value ?? customModel;
+          nozzleValue = document.getElementById('slCpNozVal')?.value ?? nozzleValue;
+          bedX = document.getElementById('slCpBedX')?.value ?? bedX;
+          bedY = document.getElementById('slCpBedY')?.value ?? bedY;
+          originX = document.getElementById('slCpOrgX')?.value ?? originX;
+          originY = document.getElementById('slCpOrgY')?.value ?? originY;
+          height = document.getElementById('slCpHeight')?.value ?? height;
+        };
+        document.getElementById('slCpFillKlipper')?.addEventListener('click', () => {
+          newPrinter = true;
+          customPrinter = true;
+          customVendor = 'Klipper';
+          customModel = kd.name || 'Klipper Printer';
+          bedX = String(kd.bedX || 220);
+          bedY = String(kd.bedY || 220);
+          originX = String(kd.originX ?? 0);
+          originY = String(kd.originY ?? 0);
+          height = String(kd.height || 250);
+          render();
+        });
+        document.querySelectorAll('input[name="slCpType"]').forEach(r => {
+          r.onchange = () => { readP1(); newPrinter = r.value === 'printer'; render(); };
+        });
+        document.getElementById('slCpExisting')?.addEventListener('change', (e) => { existingPrinter = e.target.value; });
+        document.getElementById('slCpVendor')?.addEventListener('change', (e) => {
+          vendor = e.target.value;
+          model = (modelsMap[vendor] || [])[0] || '';
+          render();
+        });
+        document.getElementById('slCpModel')?.addEventListener('change', (e) => { model = e.target.value; });
+        document.getElementById('slCpCustCheck')?.addEventListener('change', (e) => { readP1(); customPrinter = e.target.checked; render(); });
+        document.getElementById('slCpNozSel')?.addEventListener('change', (e) => { nozzle = e.target.value; });
+        document.getElementById('slCpCustNoz')?.addEventListener('change', (e) => { readP1(); customNozzle = e.target.checked; render(); });
+        document.getElementById('slCpOk').onclick = async () => {
+          readP1();
+          errText = '';
+          busy = true;
+          render();
+          try {
+            const r = await apiJson('/api/slicer/create-printer', {
+              method: 'POST',
+              body: JSON.stringify({
+                action: 'page1',
+                type: newPrinter ? 'printer' : 'nozzle',
+                vendor, model,
+                custom_printer: customPrinter,
+                custom_vendor: customVendor,
+                custom_model: customModel,
+                printer: existingPrinter,
+                nozzle,
+                custom_nozzle: customNozzle,
+                nozzle_value: nozzleValue,
+                bed_x: bedX, bed_y: bedY,
+                origin_x: originX, origin_y: originY,
+                height,
+                bed_model: '', bed_texture: ''
+              })
+            });
+            busy = false;
+            if (r.closed) {
+              if (r.state) sl.state = r.state;
+              sl.presetLists = {};
+              sl.fullConfigKey = '';
+              closeModal();
+              renderSlicerTab(true);
+            } else if (r.ok) {
+              updateP2(r);
+              page = 2;
+              render();
+            } else {
+              errText = r.error || 'Error';
+              render();
+            }
+          } catch (err) {
+            busy = false;
+            errText = err.message;
+            render();
+          }
+        };
+      } else {
+        const callP2 = async (extra) => {
+          busy = true;
+          errText = '';
+          render();
+          try {
+            const r = await apiJson('/api/slicer/create-printer', { method: 'POST', body: JSON.stringify({ action: 'page2', ...extra }) });
+            updateP2(r);
+          } catch (err) {
+            errText = err.message;
+          } finally {
+            busy = false;
+            render();
+          }
+        };
+        document.getElementById('slCpBack').onclick = () => { page = 1; errText = ''; render(); };
+        document.getElementById('slCpP2Vendor')?.addEventListener('change', (e) => callP2({ vendor: e.target.value }));
+        document.getElementById('slCpP2Model')?.addEventListener('change', (e) => callP2({ model: e.target.value }));
+        document.getElementById('slCpFromTpl')?.addEventListener('change', (e) => callP2({ from_template: e.target.checked }));
+        document.querySelectorAll('.sl-cp-fil').forEach(el => {
+          el.onchange = () => { if (el.checked) chosenFils.add(el.value); else chosenFils.delete(el.value); };
+        });
+        document.querySelectorAll('.sl-cp-proc').forEach(el => {
+          el.onchange = () => { if (el.checked) chosenProcs.add(el.value); else chosenProcs.delete(el.value); };
+        });
+        document.getElementById('slCpFilAll').onclick = () => { (p2?.filaments || []).forEach(f => chosenFils.add(f.name)); render(); };
+        document.getElementById('slCpFilNone').onclick = () => { chosenFils.clear(); render(); };
+        document.getElementById('slCpProcAll').onclick = () => { (p2?.processes || []).forEach(p => chosenProcs.add(p.name)); render(); };
+        document.getElementById('slCpProcNone').onclick = () => { chosenProcs.clear(); render(); };
+        document.getElementById('slCpOk').onclick = async () => {
+          busy = true;
+          errText = '';
+          render();
+          try {
+            const r = await apiJson('/api/slicer/create-printer', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'create', filaments: Array.from(chosenFils), processes: Array.from(chosenProcs) })
+            });
+            busy = false;
+            if (r.ok) {
+              if (r.state) sl.state = r.state;
+              sl.presetLists = {};
+              sl.fullConfigKey = '';
+              closeModal();
+              renderSlicerTab(true);
+            } else if (r.page1) {
+              page = 1;
+              errText = r.error || 'Error';
+              render();
+            } else {
+              errText = r.error || 'Error';
+              render();
+            }
+          } catch (err) {
+            busy = false;
+            errText = err.message;
+            render();
+          }
+        };
+      }
+    };
+    render();
+  }
+
+  async function openSlicerBedShapeModal(cfg, onSave) {
+    const s = S();
+    let bsStrings = {};
+    try { bsStrings = await apiJson('/api/slicer/custom/bedshape'); } catch (_) {}
+    const pts = (Array.isArray(cfg.values?.printable_area) ? cfg.values.printable_area : []).map(p => {
+      const sp = String(p).split('x');
+      return sp.length === 2 ? [Number(sp[0]), Number(sp[1])] : null;
+    }).filter(p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    const minX = pts.length ? Math.min(...pts.map(p => p[0])) : 0;
+    const maxX = pts.length ? Math.max(...pts.map(p => p[0])) : 220;
+    const minY = pts.length ? Math.min(...pts.map(p => p[1])) : 0;
+    const maxY = pts.length ? Math.max(...pts.map(p => p[1])) : 220;
+    const isRect = pts.length === 4 && pts.every((p, idx) => {
+      const nxt = pts[(idx + 1) % 4];
+      return Math.abs(p[0] - nxt[0]) < 1e-3 || Math.abs(p[1] - nxt[1]) < 1e-3;
+    });
+    const radii = pts.map(p => Math.hypot(p[0], p[1]));
+    const isCircle = !isRect && pts.length > 4 && radii.every(r => Math.abs(r - radii[0]) < 1e-2 * Math.max(1, radii[0]));
+    let shape = isRect ? 0 : isCircle ? 1 : 2;
+    let sx = +(maxX - minX).toFixed(3), sy = +(maxY - minY).toFixed(3);
+    let ox = +(-minX).toFixed(3), oy = +(-minY).toFixed(3);
+    let dia = +(maxX - minX).toFixed(3);
+    let customTxt = pts.map(p => `${p[0]}x${p[1]}`).join(', ');
+    const fmt = (n) => Number.isFinite(n) ? String(Number(n.toFixed(3))) : '0';
+    const outline = () => {
+      if (shape === 0) {
+        const x0 = -(Number(ox) || 0), y0 = -(Number(oy) || 0), w = Number(sx) || 0, h = Number(sy) || 0;
+        return [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]];
+      }
+      if (shape === 1) {
+        const r = (Number(dia) || 0) / 2;
+        return Array.from({ length: 64 }, (_, k) => {
+          const a = (2 * Math.PI * k) / 64;
+          return [r * Math.cos(a), r * Math.sin(a)];
+        });
+      }
+      return customTxt.split(',').map(t => t.trim().split('x')).map(xy => [Number(xy[0]), Number(xy[1])]).filter(xy => Number.isFinite(xy[0]) && Number.isFinite(xy[1]));
+    };
+    const render = () => {
+      const o = outline();
+      let svg = '';
+      if (o.length >= 3) {
+        const bx0 = Math.min(0, ...o.map(p => p[0])), bx1 = Math.max(0, ...o.map(p => p[0]));
+        const by0 = Math.min(0, ...o.map(p => p[1])), by1 = Math.max(0, ...o.map(p => p[1]));
+        const k = Math.min(220 / Math.max(1, bx1 - bx0), 220 / Math.max(1, by1 - by0));
+        const mx = (x) => 130 + (x - (bx0 + bx1) / 2) * k;
+        const my = (y) => 130 - (y - (by0 + by1) / 2) * k;
+        const poly = o.map(p => `${mx(p[0]).toFixed(1)},${my(p[1]).toFixed(1)}`).join(' ');
+        const oxp = mx(0).toFixed(1), oyp = my(0).toFixed(1);
+        svg = `<svg viewBox="0 0 260 260" style="width:100%;max-width:250px;height:230px;background:var(--canvas-bg);border:1px solid var(--border);border-radius:8px">
+          <polygon points="${poly}" fill="color-mix(in srgb,var(--primary) 18%,transparent)" stroke="var(--primary)" stroke-width="2"/>
+          <line x1="${oxp}" y1="${oyp}" x2="${Number(oxp) + 24}" y2="${oyp}" stroke="#ef4444" stroke-width="2"/>
+          <line x1="${oxp}" y1="${oyp}" x2="${oxp}" y2="${Number(oyp) - 24}" stroke="#22c55e" stroke-width="2"/>
+        </svg>`;
+      }
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(bsStrings.title || s.slicerBedShape || 'Bed Shape')}</h3><button class="btn btn-sm" id="slBsClose" type="button">✕</button></div>
+        <div class="row" style="align-items:flex-start;gap:14px;flex-wrap:wrap">
+          <div class="col-stack" style="flex:1;min-width:210px;gap:8px">
+            <div class="slicer-chips-row">
+              <button class="btn btn-sm ${shape === 0 ? 'btn-primary' : ''}" data-bs-shape="0" type="button">${esc(bsStrings.rectangle || s.slicerShapeRect || 'Rectangle')}</button>
+              <button class="btn btn-sm ${shape === 1 ? 'btn-primary' : ''}" data-bs-shape="1" type="button">${esc(bsStrings.circle || s.slicerShapeCircle || 'Circle')}</button>
+              <button class="btn btn-sm ${shape === 2 ? 'btn-primary' : ''}" data-bs-shape="2" type="button">${esc(bsStrings.custom || s.slicerShapeCustom || 'Custom')}</button>
+            </div>
+            ${shape === 0 ? `
+              <div class="slicer-param-row"><span class="slicer-param-label">${esc(s.slicerSizeX || 'Size X')} (mm)</span><input class="input" id="bsSx" value="${esc(sx)}" style="max-width:110px"></div>
+              <div class="slicer-param-row"><span class="slicer-param-label">${esc(s.slicerSizeY || 'Size Y')} (mm)</span><input class="input" id="bsSy" value="${esc(sy)}" style="max-width:110px"></div>
+              <div class="slicer-param-row"><span class="slicer-param-label">${esc(s.slicerOriginX || 'Origin X')} (mm)</span><input class="input" id="bsOx" value="${esc(ox)}" style="max-width:110px"></div>
+              <div class="slicer-param-row"><span class="slicer-param-label">${esc(s.slicerOriginY || 'Origin Y')} (mm)</span><input class="input" id="bsOy" value="${esc(oy)}" style="max-width:110px"></div>
+            ` : shape === 1 ? `
+              <div class="slicer-param-row"><span class="slicer-param-label">${esc(s.slicerDiameter || 'Diameter')} (mm)</span><input class="input" id="bsDia" value="${esc(dia)}" style="max-width:110px"></div>
+            ` : `
+              <textarea class="textarea" id="bsCustom" style="min-height:110px;font-family:ui-monospace,monospace;font-size:12px">${esc(customTxt)}</textarea>
+            `}
+          </div>
+          <div style="flex:0 0 auto">${svg}</div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px;gap:6px">
+          <button class="btn" id="slBsCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="slBsOk" type="button">OK</button>
+        </div>
+      `, true);
+      document.getElementById('slBsClose').onclick = closeModal;
+      document.getElementById('slBsCancel').onclick = closeModal;
+      document.querySelectorAll('[data-bs-shape]').forEach(el => {
+        el.onclick = () => { shape = Number(el.dataset.bsShape); render(); };
+      });
+      const bindVal = (id, fn) => { const el = document.getElementById(id); if (el) el.onchange = (e) => { fn(e.target.value); render(); }; };
+      bindVal('bsSx', v => { sx = Number(v) || 0; });
+      bindVal('bsSy', v => { sy = Number(v) || 0; });
+      bindVal('bsOx', v => { ox = Number(v) || 0; });
+      bindVal('bsOy', v => { oy = Number(v) || 0; });
+      bindVal('bsDia', v => { dia = Number(v) || 0; });
+      bindVal('bsCustom', v => { customTxt = v; });
+      document.getElementById('slBsOk').onclick = () => {
+        const finalPts = outline();
+        if (finalPts.length >= 3) {
+          onSave(finalPts.map(p => `${fmt(p[0])}x${fmt(p[1])}`));
+        }
+        closeModal();
+      };
+    };
+    render();
+  }
+
+  async function openSlicerCompatibleModal(key, cfg, onSave) {
+    const s = S();
+    const pType = key === 'compatible_printers' ? 'printer' : 'print';
+    let names = [];
+    try {
+      const res = await apiJson(`/api/slicer/presets?type=${encodeURIComponent(pType)}&all=true`);
+      names = (res.items || []).filter(it => !it.default).map(it => it.name);
+    } catch (_) {}
+    const cur = new Set(Array.isArray(cfg.values?.[key]) ? cfg.values[key] : []);
+    let all = cur.size === 0;
+    let q = '';
+    const render = () => {
+      const shown = names.filter(n => !q || n.toLowerCase().includes(q.toLowerCase()));
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(key === 'compatible_printers' ? (s.slicerPrinter || 'Compatible printers') : (s.slicerProcessProfile || 'Compatible profiles'))}</h3><button class="btn btn-sm" id="slCompClose" type="button">✕</button></div>
+        <label class="row" style="margin-bottom:8px"><input type="checkbox" id="slCompAll" ${all ? 'checked' : ''}><span>${esc(s.slicerCompatibleAll || 'All')}</span></label>
+        <input class="input" id="slCompSearch" placeholder="${esc(s.slicerSearchSettings || 'Search...')}" value="${esc(q)}" style="margin-bottom:8px">
+        <div class="col-stack" style="max-height:46vh;overflow:auto;gap:4px">
+          ${shown.map(n => `<label class="row" style="padding:3px 0"><input type="checkbox" class="sl-comp-cb" value="${esc(n)}" ${cur.has(n) ? 'checked' : ''} ${all ? 'disabled' : ''}><span>${esc(n)}</span></label>`).join('')}
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px;gap:6px">
+          <button class="btn" id="slCompCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="slCompOk" type="button">OK</button>
+        </div>
+      `, true);
+      document.getElementById('slCompClose').onclick = closeModal;
+      document.getElementById('slCompCancel').onclick = closeModal;
+      document.getElementById('slCompAll').onchange = (e) => { all = e.target.checked; render(); };
+      document.getElementById('slCompSearch').oninput = (e) => {
+        q = e.target.value;
+        render();
+        const el = document.getElementById('slCompSearch');
+        if (el) { el.focus(); el.setSelectionRange(q.length, q.length); }
+      };
+      document.querySelectorAll('.sl-comp-cb').forEach(el => {
+        el.onchange = () => { if (el.checked) cur.add(el.value); else cur.delete(el.value); };
+      });
+      document.getElementById('slCompOk').onclick = () => {
+        closeModal();
+        onSave(all ? [] : Array.from(cur));
+      };
+    };
+    render();
+  }
+
+  function openSlicerRammingModal(rawVal, onSave) {
+    const s = S();
+    const parts = String(rawVal || '').split('|');
+    const head = (parts[0] || '').trim().split(/\s+/).map(Number).filter(Number.isFinite);
+    let width = Math.max(10, Math.min(300, Math.round(head[0] || 100)));
+    let spacing = Math.max(10, Math.min(300, Math.round(head[1] || 100)));
+    let timeSec = Math.max(0, head.length - 2) * 0.25;
+    const rawPts = (parts[1] || '').trim().split(/\s+/).map(Number).filter(Number.isFinite);
+    const handles = [];
+    for (let i = 0; i + 1 < rawPts.length; i += 2) handles.push([rawPts[i], rawPts[i + 1]]);
+    if (handles.length === 0) handles.push([0, 0], [Math.max(0.5, timeSec || 2), 10]);
+
+    const evalSpline = (x) => {
+      const pts = handles.filter((p, idx) => idx === 0 || p[0] <= timeSec).sort((a, b) => a[0] - b[0]);
+      if (pts.length < 2) return 0;
+      if (x <= pts[0][0]) return Math.max(0, Math.min(60, pts[0][1]));
+      if (x >= pts[pts.length - 1][0]) return Math.max(0, Math.min(60, pts[pts.length - 1][1]));
+      let i = 0;
+      while (i + 1 < pts.length && pts[i + 1][0] < x) i++;
+      const dx = Math.max(1e-4, pts[i + 1][0] - pts[i][0]);
+      const t = (x - pts[i][0]) / dx;
+      return Math.max(0, Math.min(60, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t));
+    };
+    const render = () => {
+      const steps = Math.max(0, Math.round(timeSec / 0.25));
+      const speeds = Array.from({ length: steps }, (_, j) => +((evalSpline(j * 0.25) + evalSpline((j + 1) * 0.25)) / 2).toFixed(2));
+      const vol = timeSec <= 0 ? 0 : Math.round(speeds.reduce((a, b) => a + b * 0.25, 0));
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(s.slicerRammingTitle || 'Ramming Customization')}</h3><button class="btn btn-sm" id="slRamClose" type="button">✕</button></div>
+        <div class="col-stack" style="gap:10px">
+          <canvas id="slRamCanvas" width="460" height="190" style="width:100%;height:190px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px"></canvas>
+          <div class="grid-3">
+            <div class="field"><label>${esc(s.slicerRammingTime || 'Time (ms)')}</label><input class="input" id="slRamTime" type="number" step="250" min="0" max="5000" value="${Math.round(timeSec * 1000)}"></div>
+            <div class="field"><label>${esc(s.slicerRammingVolume || 'Volume')} (mm³)</label><input class="input" value="${vol}" disabled></div>
+            <div class="field"><label>${esc(s.slicerRammingWidth || 'Width (%)')}</label><input class="input" id="slRamW" type="number" min="10" max="300" value="${width}"></div>
+            <div class="field"><label>${esc(s.slicerRammingSpacing || 'Spacing (%)')}</label><input class="input" id="slRamS" type="number" min="10" max="300" value="${spacing}"></div>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            ${handles.map((h, i) => `<div class="row" style="gap:3px;background:var(--surface-2);padding:4px 6px;border-radius:6px"><span class="subtext">${h[0].toFixed(2)}s</span><input class="input sl-ram-hy" data-hy="${i}" type="number" step="0.5" min="0" max="60" value="${h[1].toFixed(1)}" style="width:66px"></div>`).join('')}
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px;gap:6px">
+          <button class="btn" id="slRamCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="slRamOk" type="button">OK</button>
+        </div>
+      `, true);
+      const cv = document.getElementById('slRamCanvas');
+      if (cv) {
+        const ctx = cv.getContext('2d');
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        if (timeSec >= 0.499) {
+          ctx.beginPath();
+          for (let px = 0; px <= cv.width; px += 2) {
+            const yVal = evalSpline((px / cv.width) * timeSec);
+            const py = cv.height - (yVal / 60) * (cv.height - 20) - 10;
+            if (px === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = '#009688';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+      }
+      document.getElementById('slRamClose').onclick = closeModal;
+      document.getElementById('slRamCancel').onclick = closeModal;
+      document.getElementById('slRamTime').onchange = (e) => { timeSec = Math.max(0, Math.min(5, Math.floor((Number(e.target.value) || 0) / 250) * 0.25)); render(); };
+      document.getElementById('slRamW').onchange = (e) => { width = Math.max(10, Math.min(300, Number(e.target.value) || 100)); };
+      document.getElementById('slRamS').onchange = (e) => { spacing = Math.max(10, Math.min(300, Number(e.target.value) || 100)); };
+      document.querySelectorAll('.sl-ram-hy').forEach(el => {
+        el.onchange = () => { handles[Number(el.dataset.hy)][1] = Math.max(0, Math.min(60, Number(el.value) || 0)); render(); };
+      });
+      document.getElementById('slRamOk').onclick = () => {
+        const outSteps = Math.max(0, Math.round(timeSec / 0.25));
+        const outSpeeds = Array.from({ length: outSteps }, (_, j) => +((evalSpline(j * 0.25) + evalSpline((j + 1) * 0.25)) / 2).toFixed(3));
+        const hStr = handles.map(h => `${Number(h[0].toFixed(3))} ${Number(h[1].toFixed(3))}`).join(' ');
+        closeModal();
+        onSave(`${width} ${spacing}${outSpeeds.length ? ' ' + outSpeeds.join(' ') : ''}| ${hStr}`.trim());
+      };
+    };
+    render();
+  }
+
+  function openSlicerPluginConfigModal(key, rawVal, onSave) {
+    let pretty = rawVal || '[]';
+    try { pretty = JSON.stringify(JSON.parse(rawVal || '[]'), null, 2); } catch (_) {}
+    openSlicerCodeModal(`${S().slicerConfigure || 'Configure'}: ${key}`, pretty, (nextVal) => {
+      try {
+        const parsed = JSON.parse(nextVal.trim() || '[]');
+        onSave(JSON.stringify(parsed));
+      } catch (e) {
+        toast(S().slicerConfigure || 'Configure', e.message, 'error');
+      }
+    });
+  }
+
+  async function openSlicerPurgeModeModal() {
+    const s = S();
+    let p;
+    try { p = await apiJson('/api/slicer/presets/purge-mode'); } catch (e) { toast(s.slicerPurgeMode || 'Purge mode', e.message, 'error'); return; }
+    let sel = Number(p.mode || 0);
+    const render = () => {
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(p.title || s.slicerPurgeMode || 'Purge mode')}</h3><button class="btn btn-sm" id="slPurgeClose" type="button">✕</button></div>
+        <div class="col-stack" style="gap:8px">
+          ${(p.options || []).map(o => `
+            <div class="card-inset" data-purge-opt="${o.mode}" style="cursor:pointer;border:2px solid ${Number(o.mode) === sel ? 'var(--primary)' : 'var(--border)'}">
+              <strong>${esc(o.title || '')}</strong>
+              <div class="subtext" style="margin-top:4px">${esc(o.text || '')}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px;gap:6px">
+          <button class="btn" id="slPurgeCancel" type="button">${esc(p.cancel || s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="slPurgeOk" type="button">${esc(p.confirm || 'OK')}</button>
+        </div>
+      `);
+      document.getElementById('slPurgeClose').onclick = closeModal;
+      document.getElementById('slPurgeCancel').onclick = closeModal;
+      document.querySelectorAll('[data-purge-opt]').forEach(el => {
+        el.onclick = () => { sel = Number(el.dataset.purgeOpt); render(); };
+      });
+      document.getElementById('slPurgeOk').onclick = async () => {
+        closeModal();
+        await slicerPost('/api/slicer/presets/purge-mode', { mode: sel });
+        renderSlicerTab(true);
+      };
+    };
+    render();
+  }
+
+  async function slicerRunObjectMenu(id, extra = {}) {
+    const s = S();
+    const sl = appState.slicer;
+    try {
+      const r = await apiJson('/api/slicer/objects/menu', { method: 'POST', body: JSON.stringify({ id, ...extra }) });
+      if (r.state) sl.state = r.state;
+      if (r.notice) toast(s.slicerTitle || 'OrcaSlicer', r.notice, 'info');
+      const ui = r.ui || '';
+      if (ui === 'rename' && sl.selectedObj) {
+        const obj = (sl.state?.project?.objects || [])[sl.selectedObj.obj];
+        const cur = sl.selectedObj.vol >= 0 ? obj?.volumes?.[sl.selectedObj.vol]?.name : obj?.name;
+        const nextName = prompt(s.newPathLabel || 'New name:', cur || '');
+        if (nextName && nextName.trim()) {
+          await slicerPost('/api/slicer/gizmo', { action: 'rename', obj: sl.selectedObj.obj, vol: sl.selectedObj.vol ?? -1, name: nextName.trim() });
+        }
+      } else if ((ui === 'number' || ui === 'clone')) {
+        const valStr = prompt(r.label || r.title || 'Value:', String(r.value ?? 1));
+        const val = parseInt(valStr || '', 10);
+        if (Number.isFinite(val) && val > 0) {
+          await slicerRunObjectMenu(r.id || id, { value: val, arrange: true });
+          return;
+        }
+      } else if (ui === 'confirm') {
+        if (confirm(r.text || 'Confirm?')) {
+          await slicerRunObjectMenu(r.id || id, { confirmed: true });
+          return;
+        }
+      } else if (ui === 'layers') {
+        sl.objectLayerMode = true;
+        sl.selectedRange = null;
+      } else if (ui === 'gizmo' && r.gizmo) {
+        const g = String(r.gizmo);
+        const low = g.toLowerCase();
+        if (low === 'move' || low === 'rotate' || low === 'scale') sl.gizmoTab = low;
+        await slicerGizmoCall('set', { name: g }, false);
+      } else if (ui === 'imex_mode') {
+        openSlicerImexModeModal(r);
+      }
+      sl.gizmoInfoKey = '';
+      sl.gizmoDataKey = '';
+      sl.layersObjKey = '';
+      sl.fullConfigKey = '';
+      renderSlicerTab(true);
+    } catch (e) {
+      toast(s.slicerObjects || 'Objects', e.message, 'error');
+    }
+  }
+
+  function hideSlicerContextMenu() {
+    const old = document.getElementById('slCtxMenu');
+    if (old) old.remove();
+  }
+
+  function showSlicerContextMenu(clientX, clientY, items) {
+    hideSlicerContextMenu();
+    if (!Array.isArray(items) || items.length === 0) return;
+    const menu = document.createElement('div');
+    menu.id = 'slCtxMenu';
+    menu.className = 'slicer-ctx-menu';
+    const renderItems = (list) => list.map(it => {
+      if (it.separator) return '<hr class="slicer-sep">';
+      const dis = it.enabled === false ? 'disabled' : '';
+      if (Array.isArray(it.children) && it.children.length > 0) {
+        return `<div class="slicer-menu-hdr">${esc(it.label || '')}</div>` +
+          it.children.filter(c => !c.separator).map(c => `<button type="button" class="slicer-menu-item sl-ctx-item" data-menu-id="${esc(c.id)}" ${c.enabled === false ? 'disabled' : ''}><span>${c.checked ? '✓ ' : ''}${esc(c.label || '')}</span></button>`).join('');
+      }
+      return `<button type="button" class="slicer-menu-item sl-ctx-item" data-menu-id="${esc(it.id)}" ${dis}><span>${it.checked ? '✓ ' : ''}${esc(it.label || '')}</span></button>`;
+    }).join('');
+    menu.innerHTML = renderItems(items);
+    document.body.appendChild(menu);
+    const mw = menu.offsetWidth || 220;
+    const mh = menu.offsetHeight || 260;
+    const x = Math.max(8, Math.min(window.innerWidth - mw - 8, clientX));
+    const y = Math.max(8, Math.min(window.innerHeight - mh - 8, clientY));
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    menu.querySelectorAll('.sl-ctx-item').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.dataset.menuId;
+        hideSlicerContextMenu();
+        if (id) slicerRunObjectMenu(id);
+      };
+    });
+    const onDocDown = (ev) => {
+      if (!menu.contains(ev.target)) {
+        hideSlicerContextMenu();
+        document.removeEventListener('pointerdown', onDocDown, true);
+      }
+    };
+    setTimeout(() => document.addEventListener('pointerdown', onDocDown, true), 0);
+  }
+
+  async function slicerGizmoCall(action, payload = {}, rerender = true) {
+    const sl = appState.slicer;
+    const s = S();
+    const res = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action, ...payload }) });
+    if (res.state) sl.state = res.state;
+    if (res.error) toast(s.slicerTitle || 'OrcaSlicer', res.error, 'error');
+    if (res.warning) toast(s.slicerTitle || 'OrcaSlicer', res.warning, 'warning');
+    if (res.notice) toast(s.slicerTitle || 'OrcaSlicer', res.notice, 'info');
+    sl.gizmoDataKey = '';
+    sl.gizmoInfoKey = '';
+    const gName = sl.state?.activeGizmo || '';
+    if (action === 'cut_info' || action === 'cut_set' || action === 'cut_groove' || action === 'cut_connectors_edit' || action === 'cut_connector_params' || action === 'cut_connectors_clear') {
+      sl.gizmoData.cut = res;
+    } else if (action === 'paint_state' || action === 'paint_set' || action === 'paint_gap_fill' || action === 'paint_erase_all') {
+      sl.gizmoData.paint = res;
+    } else if (action === 'brim_state' || action === 'brim_set' || action === 'brim_action') {
+      sl.gizmoData.brim = res;
+    } else if (action === 'boolean_state' || action === 'boolean_set' || action === 'boolean_apply') {
+      sl.gizmoData.boolean = res.boolean || res;
+    } else if (action === 'text_state' || action === 'text_set' || action === 'text_style') {
+      sl.gizmoData.text = res;
+    } else if (action === 'measure_state' || action === 'measure_command') {
+      sl.gizmoData.measure = res;
+    } else if (action === 'simplify_state' || action === 'simplify_set' || action === 'simplify_apply') {
+      sl.gizmoData.simplify = res;
+    } else if (action === 'vlh_state' || action === 'vlh_command') {
+      sl.gizmoData.vlh = res;
+    } else if (action === 'align_state' || action === 'align_run') {
+      sl.gizmoData.align = res;
+    } else if (action === 'info' || action === 'input') {
+      sl.gizmoInfo = res;
+    }
+    if (gName === 'Simplify') {
+      const sp = sl.gizmoData.simplify || {};
+      if (sp.running || sp.cancelling || (!sp.ready && !sp.error)) {
+        if (sl.simplifyTimer) clearTimeout(sl.simplifyTimer);
+        sl.simplifyTimer = setTimeout(async () => {
+          sl.simplifyTimer = null;
+          if (appState.tab === 'slicer' && sl.state?.activeGizmo === 'Simplify') {
+            try { await slicerGizmoCall('simplify_state', {}, true); } catch (_) {}
+          }
+        }, 250);
+      }
+    }
+    if (rerender) renderSlicerTab(true);
+    else scheduleViewportFrame(10);
+    return res;
+  }
+
+  async function slicerSectionCall(action, payload = {}, rerender = true) {
+    const sl = appState.slicer;
+    const res = await apiJson('/api/slicer/section', { method: 'POST', body: JSON.stringify({ action, ...payload }) });
+    sl.sectionState = res;
+    if (res.state) sl.state = res.state;
+    if (rerender) renderSlicerTab(true);
+    else scheduleViewportFrame(10);
+    return res;
+  }
+
+  async function ensureActiveGizmoData(st) {
+    const sl = appState.slicer;
+    if (sl.mode !== 'full' || st.previewShown) return;
+    const g = st.activeGizmo || '';
+    if (!g) return;
+    const key = `${g}|${st.gizmoRevision || 0}|${st.modeVersion || 0}|${sl.gizmoCoords}|${JSON.stringify(st.project?.selection || [])}`;
+    if (sl.gizmoDataKey === key) return;
+    sl.gizmoDataKey = key;
+    try {
+      if (g === 'Move' || g === 'Rotate' || g === 'Scale') {
+        const coords = (g === 'Rotate' || (st.project?.selection || []).length > 1) ? 'world' : sl.gizmoCoords;
+        sl.gizmoInfo = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'info', coords }) });
+        if (g === 'Move') {
+          sl.gizmoData.align = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'align_state', parent: !!sl.gizmoData.alignParent }) });
+        }
+      } else if (SLICER_PAINT_GIZMOS.has(g)) {
+        sl.gizmoData.paint = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'paint_state' }) });
+      } else if (g === 'Cut') {
+        sl.gizmoData.cut = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'cut_info' }) });
+      } else if (g === 'Brim ears') {
+        sl.gizmoData.brim = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'brim_state' }) });
+      } else if (g === 'Mesh boolean') {
+        sl.gizmoData.boolean = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'boolean_state' }) });
+      } else if (g === 'Text shape') {
+        sl.gizmoData.text = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'text_state' }) });
+      } else if (g === 'Measure' || g === 'Assemble') {
+        sl.gizmoData.measure = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'measure_state' }) });
+      } else if (g === 'Simplify') {
+        const sp = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'simplify_state' }) });
+        sl.gizmoData.simplify = sp;
+        if (sp.running || sp.cancelling || (!sp.ready && !sp.error)) {
+          if (sl.simplifyTimer) clearTimeout(sl.simplifyTimer);
+          sl.simplifyTimer = setTimeout(async () => {
+            sl.simplifyTimer = null;
+            if (appState.tab === 'slicer' && sl.state?.activeGizmo === 'Simplify') {
+              try { await slicerGizmoCall('simplify_state', {}, true); } catch (_) {}
+            }
+          }, 250);
+        }
+      } else if (g === 'Variable layer height') {
+        sl.gizmoData.vlh = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'vlh_state' }) });
+      }
+    } catch (_) {}
+  }
+
+  function openSlicerImexModeModal(data) {
+    const s = S();
+    const plate = Number(data.plate ?? appState.slicer.state?.currentPlate ?? 0);
+    const items = Array.isArray(data.items) ? data.items : [];
+    openModal(`
+      <div class="card-header"><h3 class="card-title">${esc(s.slicerImexMode || 'IMEX Mode')}</h3><button class="btn btn-sm" id="slImexModClose" type="button">✕</button></div>
+      ${data.warning ? `<div class="banner-warn" style="margin-bottom:8px">${esc(data.warning)}</div>` : ''}
+      <div class="col-stack" style="gap:6px">
+        ${items.map(it => `<button type="button" class="btn ${it.checked ? 'btn-primary' : ''}" data-imex-mod="${it.index}" ${it.enabled === false ? 'disabled' : ''}>${it.checked ? '✓ ' : ''}${esc(it.label || '')}</button>`).join('')}
+      </div>
+    `);
+    document.getElementById('slImexModClose').onclick = closeModal;
+    document.querySelectorAll('[data-imex-mod]').forEach(el => {
+      el.onclick = async () => {
+        closeModal();
+        await slicerPost('/api/slicer/project/action', { action: 'plate_imex_mode', plate, mode: Number(el.dataset.imexMod) });
+        renderSlicerTab(true);
+      };
+    });
+  }
+
+  async function openSlicerPlateDialog(plateIdx) {
+    const s = S();
+    let d;
+    try {
+      d = await slicerPost('/api/slicer/project/action', { action: 'plate_dialog', plate: plateIdx });
+    } catch (e) { toast(s.slicerPlateSettings || 'Plate Settings', e.message, 'error'); return; }
+    let name = d.name || '';
+    let bedType = Number(d.bed_type ?? 0);
+    let seqMode = Number(d.first_layer_seq_choice ?? d.print_seq ?? 0);
+    const bedTypes = d.bed_types || [];
+    const seqChoices = d.first_layer_seq_choices || d.seq_choices || [];
+    const render = () => {
+      openModal(`
+        <div class="card-header"><h3 class="card-title">${esc(d.title || s.slicerPlateSettings || 'Plate Settings')} #${plateIdx + 1}</h3><button class="btn btn-sm" id="slPdClose" type="button">✕</button></div>
+        <div class="col-stack" style="gap:10px">
+          <div class="field"><label>${esc(d.name_label || 'Name')}</label><input class="input" id="slPdName" value="${esc(name)}"></div>
+          ${bedTypes.length ? `<div class="field"><label>${esc(d.bed_type_label || s.slicerBedType || 'Bed Type')}</label><select class="select" id="slPdBed">${bedTypes.map(bt => `<option value="${bt.value}" ${Number(bt.value) === bedType ? 'selected' : ''}>${esc(bt.label || '')}</option>`).join('')}</select></div>` : ''}
+          ${seqChoices.length ? `<div class="field"><label>${esc(d.seq_label || 'First layer filament sequence')}</label><select class="select" id="slPdSeq">${seqChoices.map((c, ci) => `<option value="${ci}" ${ci === seqMode ? 'selected' : ''}>${esc(typeof c === 'string' ? c : (c.label || ''))}</option>`).join('')}</select></div>` : ''}
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+          <button class="btn" id="slPdCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+          <button class="btn btn-primary" id="slPdOk" type="button">OK</button>
+        </div>
+      `);
+      document.getElementById('slPdClose').onclick = closeModal;
+      document.getElementById('slPdCancel').onclick = closeModal;
+      document.getElementById('slPdOk').onclick = async () => {
+        const nextName = document.getElementById('slPdName')?.value ?? name;
+        const nextBed = document.getElementById('slPdBed') ? Number(document.getElementById('slPdBed').value) : bedType;
+        const nextSeq = document.getElementById('slPdSeq') ? Number(document.getElementById('slPdSeq').value) : seqMode;
+        closeModal();
+        await slicerPost('/api/slicer/project/action', {
+          action: 'plate_dialog_apply',
+          plate: plateIdx,
+          name: nextName,
+          bed_type: nextBed,
+          first_layer_seq_choice: nextSeq
+        });
+        renderSlicerTab(true);
+      };
+    };
+    render();
+  }
+
+  function openSlicerScaleAllModal(item) {
+    const s = S();
+    const oldVal = Number(item.value || 0);
+    openModal(`
+      <div class="card-header"><h3 class="card-title">${esc(s.slicerScaleAllTitle || 'Scale All')}</h3><button class="btn btn-sm" id="slScClose" type="button">✕</button></div>
+      <div class="field"><label>${esc(item.text || '')}</label><input class="input" id="slScVal" type="number" step="0.01" value="${oldVal.toFixed(2)}"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px;gap:6px">
+        <button class="btn" id="slScCancel" type="button">${esc(s.cancel || 'Cancel')}</button>
+        <button class="btn btn-primary" id="slScOk" type="button">OK</button>
+      </div>
+    `);
+    document.getElementById('slScClose').onclick = closeModal;
+    document.getElementById('slScCancel').onclick = closeModal;
+    document.getElementById('slScOk').onclick = async () => {
+      const next = Number(String(document.getElementById('slScVal').value).replace(',', '.'));
+      closeModal();
+      if (Number.isFinite(next) && next > 0) {
+        await slicerGizmoCall('measure_command', { what: 'scale', value: next, old: oldVal });
+      }
+    };
+  }
+
+  async function openSlicerFontPicker(currentFont, onPick) {
+    const s = S();
+    let fonts = appState.slicer.gizmoData.textFonts;
+    if (!Array.isArray(fonts)) {
+      try {
+        const res = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'text_fonts' }) });
+        fonts = (res.fonts || []).map(f => typeof f === 'string' ? f : (f.name || '')).filter(Boolean);
+        appState.slicer.gizmoData.textFonts = fonts;
+      } catch (_) { fonts = []; }
+    }
+    let filter = '';
+    const render = () => {
+      const shown = fonts.filter(f => !filter || f.toLowerCase().includes(filter.toLowerCase()));
+      openModal(`
+        <div class="card-header"><h3 class="card-title">Font</h3><button class="btn btn-sm" id="slFpClose" type="button">✕</button></div>
+        <input class="input" id="slFpSearch" placeholder="${esc(s.slicerSearchSettings || 'Search...')}" value="${esc(filter)}" style="margin-bottom:8px">
+        <div class="col-stack" style="max-height:50vh;overflow:auto;gap:3px">
+          ${shown.map(f => `<button type="button" class="btn btn-sm ${f === currentFont ? 'btn-primary' : ''}" data-fp-font="${esc(f)}" style="justify-content:flex-start">${esc(f)}</button>`).join('')}
+        </div>
+      `);
+      document.getElementById('slFpClose').onclick = closeModal;
+      document.getElementById('slFpSearch').oninput = (e) => {
+        filter = e.target.value;
+        render();
+        const el = document.getElementById('slFpSearch');
+        if (el) { el.focus(); el.setSelectionRange(filter.length, filter.length); }
+      };
+      document.querySelectorAll('[data-fp-font]').forEach(el => {
+        el.onclick = () => { closeModal(); onPick(el.dataset.fpFont); };
+      });
+    };
+    render();
+  }
+
+  async function openSlicerObjectMenuModal() {
+    const s = S();
+    let menu;
+    try { menu = await apiJson('/api/slicer/objects/menu'); } catch (e) { toast(s.slicerObjects || 'Actions', e.message, 'error'); return; }
+    const renderItems = (items) => (items || []).map(it => {
+      if (it.separator) return '<hr class="slicer-sep">';
+      const dis = it.enabled === false ? 'disabled' : '';
+      if (Array.isArray(it.children) && it.children.length > 0) {
+        return `<div class="col-stack" style="gap:3px;padding:4px 0"><div class="subtext" style="font-weight:700">${esc(it.label || '')}</div><div class="slicer-chips-row">${it.children.filter(c => !c.separator).map(c => `<button class="btn btn-sm sl-objmenu-run" data-menu-id="${esc(c.id)}" ${c.enabled === false ? 'disabled' : ''} type="button">${esc(c.label || '')}</button>`).join('')}</div></div>`;
+      }
+      return `<button class="btn btn-sm sl-objmenu-run" data-menu-id="${esc(it.id)}" ${dis} type="button" style="justify-content:flex-start">${it.checked ? '✓ ' : ''}${esc(it.label || '')}</button>`;
+    }).join('');
+    openModal(`
+      <div class="card-header"><h3 class="card-title">${esc(s.slicerTransformTitle || 'Object Actions')}</h3><button class="btn btn-sm" id="slObjMenuClose" type="button">✕</button></div>
+      <div class="col-stack" style="max-height:60vh;overflow:auto;gap:4px">${renderItems(menu.items)}</div>
+    `);
+    document.getElementById('slObjMenuClose').onclick = closeModal;
+    document.querySelectorAll('.sl-objmenu-run').forEach(el => {
+      el.onclick = () => {
+        const id = el.dataset.menuId;
+        closeModal();
+        if (id) slicerRunObjectMenu(id);
+      };
+    });
+  }
+
+  async function renderSlicerTab(forceReload = false) {
+    const main = document.getElementById('mainContent');
+    const s = S();
+    const sl = appState.slicer;
+
+    if (!sl.state) {
+      main.innerHTML = `<div class="card row"><div class="spinner"></div><span>${esc(s.loading || 'Loading...')}</span></div>`;
+      await loadSlicerState(true);
+      return;
+    }
+
+    const st = sl.state;
+
+    if (Array.isArray(st.asks) && st.asks.length > 0) {
+      handleSlicerAsk(st.asks);
+    }
+
+    if (!st.available) {
+      main.innerHTML = `
+        <div class="card col-stack">
+          <div class="card-header"><h3 class="card-title">${esc(s.slicerUnavailableTitle || 'OrcaSlicer native core unavailable')}</h3></div>
+          <p class="subtext">${esc(s.slicerUnavailableDesc || 'Requires liborcacore.so inside the Linux Docker container.')}</p>
+          ${st.loadError ? `<div class="banner-error">${esc(st.loadError)} (${esc(st.arch || '')})</div>` : ''}
+        </div>
+      `;
+      return;
+    }
+
+    if (!st.ready) {
+      main.innerHTML = `
+        <div class="card col-stack" style="max-width:560px;margin:24px auto;text-align:center;align-items:center">
+          <h3 class="card-title">${esc(s.slicerStartupTitle || 'OrcaSlicer Engine')}</h3>
+          ${st.starting ? `<div class="spinner"></div><div class="subtext">${esc(st.startupStep || s.slicerStarting || 'Starting...')}</div>` : ''}
+          ${st.startupError ? `<div class="banner-error" style="width:100%">${esc(st.startupError)}</div>` : ''}
+          ${!st.starting ? `<button class="btn btn-primary" id="btnSlicerInit" type="button">${esc(s.slicerInitBtn || 'Start OrcaSlicer')}</button>` : ''}
+        </div>
+      `;
+      const btnInit = document.getElementById('btnSlicerInit');
+      if (btnInit) {
+        btnInit.onclick = async () => {
+          btnInit.disabled = true;
+          try {
+            await slicerPost('/api/slicer/init');
+          } catch (e) {
+            toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error');
+          }
+          renderSlicerTab(true);
+        };
+      }
+      return;
+    }
+
+    await ensureSlicerAssets();
+    await ensureActiveGizmoData(st);
+
+    const sig = slicerViewSig(st);
+    if (!forceReload && sl.renderSig === sig && document.getElementById('slicerStage')) {
+      if (!sl.vpBlobUrl || sl.vpLastVer !== (st.viewportVersion || 0)) {
+        scheduleViewportFrame(10);
+      }
+      return;
+    }
+    sl.renderSig = sig;
+
+    const presets = st.presets || {};
+    const project = st.project || {};
+    const printer = presets.printer || {};
+    const process = presets.process || {};
+    const filaments = presets.filaments || [];
+    const area = presets.filament_area || {};
+    const physical = Array.isArray(area.physical) ? area.physical : filaments.map((_, i) => i);
+    const semm = !!area.semm;
+    const objects = project.objects || [];
+    const plates = project.plates || [];
+    const selection = project.selection || [];
+    if (sl.selectedObj && !objects[sl.selectedObj.obj]) {
+      sl.selectedObj = null;
+      sl.objectLayerMode = false;
+      sl.selectedRange = null;
+    }
+    if (!sl.selectedObj && selection.length === 1 && objects[selection[0].obj]) {
+      sl.selectedObj = { obj: selection[0].obj, vol: selection[0].vol ?? -1 };
+    }
+    const curPlate = st.currentPlate || 0;
+    const preview = st.preview || {};
+    const layers = preview.layers || [];
+    const lr = preview.layer_range || [0, Math.max(0, layers.length - 1)];
+    const viewTypes = preview.legend?.view_types || preview.view_types || [];
+    const curViewType = preview.view_type;
+    const summaryPairs = extractSlicerSummaryPairs(st, s);
+    const hasKlipper = !!(appState.activeProfile && appState.activeProfile.name);
+    const printerToolheads = (appState.printer?.toolheads || []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    const hasMultiHeads = printerToolheads.length > 1;
+    const multiAceState = appState.printer?.multiAce || {};
+    const headFeederMap = multiAceState.headFeederMap || {};
+    const headManualSet = new Set(multiAceState.headManualList || []);
+    const hasFeederMeta = Object.keys(headFeederMap).length > 0 || printerToolheads.some(th => !!th.feeder);
+    const aceSlots = (appState.printer?.aceUnitStates || []).flatMap((u, uIdx) =>
+      (u.slots || []).map((slot, sIdx) => ({ ...slot, unitIndex: uIdx, slotIndex: sIdx }))
+    );
+    const hasRealAce = aceSlots.some(hasRealAceSlot);
+    const externalLoadedHeads = hasRealAce ? printerToolheads.filter(th => {
+      const loadedOrMat = th.filamentLoaded === true || !!String(th.filamentMaterial || '').trim();
+      if (!loadedOrMat || th.aceIndex != null) return false;
+      const isManual = !!th.manual || headManualSet.has(th.index);
+      if (isManual) return true;
+      if (hasFeederMeta) {
+        const f = headFeederMap[String(th.index)];
+        return f !== undefined ? !!f : !!th.feeder;
+      }
+      return th.aceSlot == null && String(multiAceState.mode || '').toLowerCase() !== 'multi';
+    }) : [];
+    const syncFilamentsLabel = (aceSlots.length > 0 && hasMultiHeads)
+      ? (s.slicerSyncAceHeads || 'Sync ACE + hlavy')
+      : (aceSlots.length > 0 ? (s.slicerSyncAce || 'Sync ACE') : (s.slicerSyncHeads || 'Sync Heads'));
+
+    const cfgType = sl.mode === 'quick' ? 'print' : (sl.fullTab === 'filament' ? 'filament' : sl.fullTab === 'printer' ? 'printer' : 'print');
+    const objTarget = (sl.mode === 'full' && sl.fullTab === 'objects') ? sl.selectedObj : null;
+    const activeRange = (objTarget && !sl.objectLayerMode && sl.selectedRange) ? sl.selectedRange : null;
+    const cfg = (sl.mode === 'quick' || ['process', 'filament', 'printer'].includes(sl.fullTab) || (objTarget && !sl.objectLayerMode))
+      ? await loadSlicerConfig(cfgType, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange)
+      : null;
+
+    if (sl.mode === 'full' && cfg && Number(cfg.mode ?? 2) < 2 && !sl.userPickedMode && !sl.autoPromotedExpert) {
+      if (await promoteFullOrcaToExpertIfNeeded(cfg)) {
+        renderSlicerTab(true);
+        return;
+      }
+    }
+
+    const [printerList, filamentList, processList] = await Promise.all([
+      loadPresetList('printer'),
+      loadPresetList('filament'),
+      loadPresetList('print')
+    ]);
+
+    if (sl.mode === 'full' && sl.fullTab === 'printer' && slicerValue(cfg, 'is_imex', 0) === '1' && !sl.imexState) {
+      try { sl.imexState = await apiJson('/api/slicer/custom/imex'); } catch (_) {}
+    }
+    if (sl.mode === 'full' && sl.fullTab === 'printer' && sl.appConfigs.imex_pre_slice_warnings === undefined) {
+      try {
+        const ac = await apiJson('/api/slicer/app-config?key=imex_pre_slice_warnings');
+        sl.appConfigs.imex_pre_slice_warnings = ac.value !== 'false';
+      } catch (_) {}
+    }
+    if (sl.mode === 'full' && sl.fullTab === 'objects' && selection.length > 0) {
+      const gKey = `${sig}`;
+      if (sl.gizmoInfoKey !== gKey) {
+        try {
+          sl.gizmoInfo = await apiJson('/api/slicer/gizmo', { method: 'POST', body: JSON.stringify({ action: 'info', coords: sl.gizmoCoords }) });
+          sl.gizmoInfoKey = gKey;
+        } catch (_) {}
+      }
+    }
+    if (sl.mode === 'full' && sl.fullTab === 'objects' && sl.objectLayerMode && objTarget) {
+      const lKey = `${objTarget.obj}|${st.modeVersion}|${objects.length}`;
+      if (sl.layersObjKey !== lKey) {
+        try {
+          const lrRes = await apiJson('/api/slicer/objects/layers', { method: 'POST', body: JSON.stringify({ action: 'state', obj: objTarget.obj }) });
+          sl.layersState = lrRes.layers || lrRes;
+          sl.layersObjKey = lKey;
+        } catch (_) {}
+      }
+    }
+
+    const layerVal = slicerValue(cfg, 'layer_height', 0) || '0.20';
+    const infillRaw = slicerValue(cfg, 'sparse_infill_density', 0) || '15%';
+    const infillPct = Math.round(parseFloat(infillRaw) || 15);
+    const infillUsesPct = infillRaw.includes('%');
+    const wallLoops = parseInt(slicerValue(cfg, 'wall_loops', 0) || '2', 10) || 2;
+    const supVal = slicerValue(cfg, 'enable_support', 0);
+    const supportOn = supVal === '1' || supVal === 'true';
+    const curSupType = slicerValue(cfg, 'support_type', 0) || 'normal(auto)';
+    const curBrim = slicerValue(cfg, 'brim_type', 0) || 'auto_brim';
+
+    const buildPresetSelectHtml = (list, selectedName, idAttr) => {
+      const effectiveList = (selectedName && !list.some(it => it.name === selectedName))
+        ? [{ name: selectedName, label: selectedName, compatible: false, system: true }, ...list]
+        : list;
+      const groups = { project: [], user: [], system: [] };
+      for (const item of effectiveList) {
+        if (item.project) groups.project.push(item);
+        else if (item.user) groups.user.push(item);
+        else groups.system.push(item);
+      }
+      const mkOpts = (arr) => arr.map(it =>
+        `<option value="${esc(it.name)}" ${it.name === selectedName ? 'selected' : ''}>${esc(it.label || it.name)}${it.compatible === false ? ' (!)' : ''}</option>`
+      ).join('');
+      return `
+        <select class="select" id="${idAttr}">
+          ${groups.project.length ? `<optgroup label="Project">${mkOpts(groups.project)}</optgroup>` : ''}
+          ${groups.user.length ? `<optgroup label="User">${mkOpts(groups.user)}</optgroup>` : ''}
+          <optgroup label="System">${mkOpts(groups.system)}</optgroup>
+        </select>
+      `;
+    };
+
+    const buildImexHtml = () => {
+      const im = sl.imexState;
+      if (!im) return `<span class="subtext">${esc(s.loading || 'Loading...')}</span>`;
+      const str = im.strings || {};
+      const cols = Math.max(1, Number(im.cols) || 1);
+      const rows = im.rows || [];
+      return `
+        <div class="col-stack" style="gap:6px">
+          <div class="row-between">
+            <button class="btn btn-sm btn-primary" id="slImexAddBtn" type="button">${esc(str.add || s.slicerImexAddMode || '+ Add Mode')}</button>
+            <div class="row" style="gap:6px">${(im.legend || []).map(l => `<span class="chip" title="${esc(l.hint || '')}"><span class="slicer-legend-swatch" style="background:${esc(l.color)}"></span>${esc(l.label || '')}</span>`).join('')}</div>
+          </div>
+          ${rows.map((r, ri) => `
+            <div class="slicer-imex-row">
+              <div class="row-between" style="gap:6px">
+                ${r.primary ? `<strong>${esc(r.name)}</strong>` : `<input class="input sl-imex-name" data-imex-row="${ri}" value="${esc(r.name || '')}" placeholder="${esc(str.name_hint || '')}" style="max-width:165px">`}
+                <div class="row" style="gap:4px">
+                  ${!r.primary ? `<button class="btn btn-sm btn-danger sl-imex-rem" data-imex-row="${ri}" type="button">✕</button>` : ''}
+                  ${r.reset === 'undo' ? `<button class="btn btn-sm sl-imex-reset" data-imex-row="${ri}" type="button">↺</button>` : ''}
+                </div>
+              </div>
+              <div class="row" style="gap:8px;align-items:flex-start">
+                <div class="slicer-imex-tiles" style="grid-template-columns:repeat(${cols},minmax(34px,auto))">
+                  ${(r.tiles || []).map((t, ti) => `<button type="button" class="slicer-imex-tile sl-imex-tile" data-imex-row="${ri}" data-imex-tile="${ti}" style="background:${esc(t.bg)};color:${esc(t.fg)}" ${t.enabled === false ? 'disabled' : ''}>${esc(t.label || '')}</button>`).join('')}
+                </div>
+                <textarea class="textarea sl-imex-gcode" data-imex-row="${ri}" style="flex:1;min-height:54px;font-family:ui-monospace,monospace;font-size:11px">${esc(r.gcode || '')}</textarea>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    };
+
+    const buildFullSettingsHtml = () => {
+      if (!cfg || !sl.layout || !sl.schema) {
+        return `<div class="row"><div class="spinner"></div><span class="subtext">${esc(s.loading || 'Loading...')}</span></div>`;
+      }
+      const tabKey = objTarget ? 'object' : ((sl.fullTab === 'objects' || sl.fullTab === 'process') ? 'print' : sl.fullTab);
+      const layoutTab = (sl.fullTab === 'objects' || sl.fullTab === 'process') ? 'print' : sl.fullTab;
+      const pages = buildSlicerVisiblePages(layoutTab, cfg, sl.schema, sl.layout, sl.extruderIdx, !!objTarget);
+      let pageIdx = sl.fullPageIdx[tabKey] || 0;
+      if (pageIdx >= pages.length) pageIdx = 0;
+      const curPage = pages[pageIdx];
+      const shownPages = sl.search.trim() ? pages : (curPage ? [curPage] : []);
+      const showExtruder = !sl.search.trim() && layoutTab === 'printer' && (cfg.extruders || 1) > 1 && (
+        curPage?.rawTitle === 'Extruder' ||
+        (curPage?.groups || []).some(g => (g.lines || []).some(l => l.idx === 'extruder_idx' || l.expand))
+      );
+      const dirtyArr = cfg.dirty || [];
+      const activePresetObj = layoutTab === 'printer' ? printer : layoutTab === 'filament' ? (filaments[0] || {}) : process;
+      const presetListForTab = layoutTab === 'printer' ? printerList : layoutTab === 'filament' ? filamentList : processList;
+
+      let groupsHtml = '';
+      for (const pg of shownPages) {
+        for (const grp of (pg.groups || [])) {
+          const lines = expandLayoutLines(grp.lines, sl.layout.lists);
+          const rows = lines.map(ln => buildSlicerRowModel(ln, cfg, sl.schema, sl.layout, sl.extruderIdx, sl.search.trim())).filter(Boolean);
+          const nonSepCount = rows.filter(r => !r.sep).length;
+          if (nonSepCount === 0) continue;
+          const groupTitle = sl.search.trim() ? `${pg.title || ''} › ${grp.title || ''}` : (grp.title || pg.title || '');
+          let bodyRows = [];
+          for (let ri = 0; ri < rows.length; ri++) {
+            const r = rows[ri];
+            if (r.sep) {
+              if (bodyRows.length > 0 && bodyRows[bodyRows.length - 1] !== '<hr class="slicer-sep">') {
+                bodyRows.push('<hr class="slicer-sep">');
+              }
+              continue;
+            }
+            if (r.customKey) {
+              if (r.customKey === 'widget:Modes') {
+                bodyRows.push(`<div class="col-stack" style="gap:4px"><div class="slicer-param-label">${esc(r.label)}</div>${buildImexHtml()}</div>`);
+              } else if (r.customDef?.type === 'app_bool' && r.customDef.app_config) {
+                const appKey = r.customDef.app_config;
+                const on = sl.appConfigs[appKey] !== false;
+                bodyRows.push(`
+                  <div class="slicer-param-row" title="${esc(r.tooltip || '')}">
+                    <div class="slicer-param-label">${esc(r.label)}</div>
+                    <div class="slicer-param-ctrl"><input type="checkbox" class="sl-app-bool" data-app-key="${esc(appKey)}" ${on ? 'checked' : ''}></div>
+                  </div>
+                `);
+              } else {
+                bodyRows.push(`
+                  <div class="slicer-param-row" title="${esc(r.tooltip || '')}">
+                    <div class="slicer-param-label ${r.dirty ? 'dirty' : ''}">${esc(r.label)}</div>
+                    <div class="slicer-param-ctrl"><button class="btn btn-sm sl-custom-btn" data-custom-key="${esc(r.customKey)}" type="button">${esc(s.slicerSetCustom || 'Set…')}</button></div>
+                  </div>
+                `);
+              }
+              continue;
+            }
+            const firstOpt = r.options[0];
+            const firstIdx = resolveSlicerIdx(firstOpt, sl.extruderIdx);
+            const firstDef = resolveSlicerOptionDef(sl.schema, sl.layout, firstOpt) || {};
+            const dirty = r.options.some(o => slicerIsDirty(cfg, o.key, resolveSlicerIdx(o, sl.extruderIdx)));
+            const sysDiff = r.options.some(o => slicerIsSysDiff(cfg, o.key, resolveSlicerIdx(o, sl.extruderIdx)));
+            const resetKey = (Array.isArray(cfg.values?.[firstOpt.key]) && firstOpt.idx != null) ? `${firstOpt.key}#${firstIdx}` : firstOpt.key;
+            const firstVal = slicerValue(cfg, firstOpt.key, firstIdx);
+            const isOverridden = firstVal !== '' && firstVal !== 'nil';
+            const ovDefault = String(firstDef.default || '').split(',')[0] || '0';
+            const fullW = !!(firstOpt.overrides?.full_width ?? firstDef.full_width) || !!(firstOpt.overrides?.is_code ?? firstDef.is_code) || !!firstDef.multiline;
+            bodyRows.push(`
+              <div class="slicer-param-row ${fullW ? 'full-width' : ''}" title="${esc(r.tooltip || '')}">
+                <div class="slicer-param-label ${dirty ? 'dirty' : ''}">
+                  ${dirty ? `<button class="btn btn-sm sl-opt-reset" data-reset-key="${esc(resetKey)}" data-reset-to="saved" title="${esc(s.slicerResetDefault || 'Reset')}" type="button" style="padding:1px 5px">↺</button>`
+                    : (sysDiff && cfg.has_parent ? `<button class="btn btn-sm sl-opt-reset" data-reset-key="${esc(resetKey)}" data-reset-to="system" title="${esc(s.slicerResetSystem || 'Reset to system')}" type="button" style="padding:1px 5px">🔓</button>` : '')}
+                  ${r.overrideFlag ? `<input type="checkbox" class="sl-opt-override" data-opt-key="${esc(firstOpt.key)}" data-opt-idx="${Array.isArray(cfg.values?.[firstOpt.key]) ? firstIdx : -1}" data-ov-default="${esc(ovDefault === 'nil' ? '0' : ovDefault)}" title="${esc(s.slicerOverrideHint || 'Override')}" ${isOverridden ? 'checked' : ''}>` : ''}
+                  <span>${esc(r.label)}</span>
+                </div>
+                <div class="slicer-param-ctrl">
+                  ${r.options.map(o => renderSlicerParamControlHtml(o, cfg, sl.schema, sl.layout, sl.extruderIdx, r.options.length > 1)).join('')}
+                </div>
+              </div>
+            `);
+          }
+          if (bodyRows.length && bodyRows[bodyRows.length - 1] === '<hr class="slicer-sep">') bodyRows.pop();
+          groupsHtml += `
+            <div class="slicer-group">
+              ${groupTitle ? `<div class="slicer-group-title">${esc(groupTitle)}</div>` : ''}
+              ${bodyRows.join('')}
+            </div>
+          `;
+        }
+      }
+
+      return `
+        ${!objTarget ? `
+          <div class="row" style="gap:6px">
+            <div style="flex:1;min-width:140px">${buildPresetSelectHtml(presetListForTab, cfg.preset || activePresetObj.name || '', 'slFullPresetSel')}</div>
+            <button class="btn btn-sm" id="slSavePresetBtn" type="button" title="${esc(s.slicerSavePreset || 'Save')}">💾</button>
+            ${cfg.is_user ? `<button class="btn btn-sm btn-danger" id="slDelPresetBtn" type="button" title="${esc(s.slicerDeletePreset || 'Delete')}">🗑</button>` : ''}
+            ${dirtyArr.length > 0 ? `<button class="btn btn-sm" id="slDiscardPresetBtn" type="button" title="${esc(s.slicerDiscardChanges || 'Discard')}">↺</button>` : ''}
+          </div>
+        ` : ''}
+        <input class="input" id="slParamSearch" placeholder="${esc(s.slicerSearchSettings || 'Search settings...')}" value="${esc(sl.search)}">
+        ${showExtruder ? `
+          <div class="slicer-chips-row">
+            ${Array.from({ length: cfg.extruders || 1 }, (_, i) => `
+              <button class="btn btn-sm ${sl.extruderIdx === i ? 'btn-primary' : ''}" data-sl-ext="${i}" type="button">Extruder ${i + 1}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+        ${!sl.search.trim() ? `
+          <div class="slicer-pages-strip">
+            ${pages.map((p, idx) => `
+              <button class="btn btn-sm ${idx === pageIdx ? 'btn-primary' : ''}" data-sl-page="${idx}" type="button">${esc(p.title || `Page ${idx + 1}`)}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+        <div class="slicer-settings-scroll">${groupsHtml || `<span class="subtext">${esc(s.slicerNoMatchingSettings || 'No matching settings')}</span>`}</div>
+      `;
+    };
+
+    const buildTransformHtml = () => {
+      if (selection.length === 0 || !sl.gizmoInfo || sl.gizmoInfo.empty) return '';
+      const gi = sl.gizmoInfo;
+      const single = !!gi.single;
+      const coords = sl.gizmoTab === 'rotate' ? 'world' : sl.gizmoCoords;
+      const numArr = (arr, d = 2) => [0, 1, 2].map(i => Number(arr?.[i] ?? 0).toFixed(d));
+      const xyzInputs = (field, arr, unit) => {
+        const vals = numArr(arr);
+        return `
+          <div class="slicer-transform-grid">
+            <span class="subtext">${esc(field)}</span>
+            ${vals.map((v, ax) => `<input class="input sl-gizmo-inp" data-gz-field="${esc(field)}" data-gz-axis="${ax}" data-gz-prev="${esc(v)}" value="${esc(v)}" style="min-width:0;padding:4px 6px">`).join('')}
+            <span class="slicer-unit">${esc(unit)}</span>
+          </div>
+        `;
+      };
+      return `
+        <div class="slicer-group" style="gap:8px">
+          <div class="row-between">
+            <div class="slicer-chips-row">
+              <button class="btn btn-sm ${sl.gizmoTab === 'move' ? 'btn-primary' : ''}" data-gz-tab="move" type="button">${esc(s.slicerMove || 'Move')}</button>
+              <button class="btn btn-sm ${sl.gizmoTab === 'rotate' ? 'btn-primary' : ''}" data-gz-tab="rotate" type="button">${esc(s.slicerRotate || 'Rotate')}</button>
+              <button class="btn btn-sm ${sl.gizmoTab === 'scale' ? 'btn-primary' : ''}" data-gz-tab="scale" type="button">${esc(s.slicerScale || 'Scale')}</button>
+            </div>
+            ${single && sl.gizmoTab !== 'rotate' ? `
+              <select class="select" id="slGizmoCoords" style="max-width:104px;padding:3px 6px;font-size:11px">
+                <option value="world" ${coords === 'world' ? 'selected' : ''}>World</option>
+                <option value="object" ${coords === 'object' ? 'selected' : ''}>Object</option>
+              </select>
+            ` : ''}
+          </div>
+          <div class="slicer-transform-grid"><span></span><strong style="color:#ff3c5b;text-align:center">X</strong><strong style="color:#64c818;text-align:center">Y</strong><strong style="color:#2f88e9;text-align:center">Z</strong><span></span></div>
+          ${sl.gizmoTab === 'move' ? `
+            ${xyzInputs('position', gi.position, 'mm')}
+            <div class="row" style="gap:6px"><button class="btn btn-sm" id="slGizmoDrop" type="button">${esc(s.slicerDrop || 'Drop to bed')}</button></div>
+          ` : sl.gizmoTab === 'rotate' ? `
+            ${xyzInputs('rotation', gi.rotation, '°')}
+            ${single ? xyzInputs('absolute_rotation', gi.absolute_rotation, '°') : ''}
+            ${single ? `<div class="row"><button class="btn btn-sm" id="slGizmoResetRot" type="button">${esc(s.resetDefault || 'Reset')}</button></div>` : ''}
+          ` : `
+            ${xyzInputs('scale', gi.scale, '%')}
+            ${xyzInputs('size', gi.size, 'mm')}
+            <div class="row-between">
+              <label class="row" style="gap:4px"><input type="checkbox" id="slGizmoUniform" ${sl.uniformScale ? 'checked' : ''}><span class="subtext">${esc(s.slicerUniformScale || 'Uniform')}</span></label>
+              ${single ? `<button class="btn btn-sm" id="slGizmoResetScale" type="button">${esc(s.resetDefault || 'Reset')}</button>` : ''}
+            </div>
+          `}
+        </div>
+      `;
+    };
+
+    const buildObjectLayersHtml = () => {
+      if (!objTarget || !sl.objectLayerMode) return '';
+      const ls = sl.layersState || {};
+      const lbl = ls.labels || {};
+      const rngs = ls.ranges || [];
+      return `
+        <div class="slicer-group" style="gap:6px">
+          <div class="row-between">
+            <strong>${esc(lbl.title || s.slicerHeightRanges || 'Height Ranges')}</strong>
+            <button class="btn btn-sm" id="slLayerModeClose" type="button">✕</button>
+          </div>
+          ${rngs.length === 0 ? `<span class="subtext">${esc(s.slicerNoObjects || 'No height ranges')}</span>` : rngs.map((rg, ri) => `
+            <div class="row" style="gap:4px;flex-wrap:nowrap">
+              <input class="input sl-layer-inp" data-l-idx="${ri}" data-l-field="min" value="${Number(rg.min).toFixed(2)}" style="min-width:56px;padding:4px 6px">
+              <span class="subtext">–</span>
+              <input class="input sl-layer-inp" data-l-idx="${ri}" data-l-field="max" value="${Number(rg.max).toFixed(2)}" style="min-width:56px;padding:4px 6px">
+              <span class="subtext">H:</span>
+              <input class="input sl-layer-inp" data-l-idx="${ri}" data-l-field="layer_height" value="${Number(rg.layer_height).toFixed(2)}" style="min-width:56px;padding:4px 6px">
+              <button class="btn btn-sm sl-layer-add" data-l-idx="${ri}" type="button">+</button>
+              <button class="btn btn-sm btn-danger sl-layer-del" data-l-idx="${ri}" type="button">✕</button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    };
+
+    const buildObjectsHtml = () => {
+      const formatFilamentOpt = (fl, fi) => {
+        const raw = String(fl?.name || '').trim();
+        const shortName = raw ? raw.split('@')[0].trim() : '';
+        return shortName ? `T${fi + 1} · ${shortName}` : `T${fi + 1}`;
+      };
+      const filamentColor = (idx1) => {
+        const fl = filaments[Math.max(0, idx1 - 1)];
+        const c = String(fl?.color || '').trim();
+        return /^#[0-9a-fA-F]{6}/.test(c) ? c.slice(0, 7) : '#64748b';
+      };
+      const filamentContrast = (hex) => {
+        const h = String(hex || '').replace('#', '');
+        if (!/^[0-9a-fA-F]{6}$/.test(h)) return '#ffffff';
+        const r = parseInt(h.slice(0, 2), 16);
+        const g = parseInt(h.slice(2, 4), 16);
+        const b = parseInt(h.slice(4, 6), 16);
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 152 ? '#111827' : '#ffffff';
+      };
+      const buildExtOptionsHtml = (selectedExt, includeDefault = false) => {
+        const defOpt = includeDefault
+          ? `<option value="0" ${!selectedExt ? 'selected' : ''} style="background:#1e293b;color:#f8fafc">-</option>`
+          : '';
+        if (filaments.length === 0) {
+          const c = '#64748b';
+          return `${defOpt}<option value="1" selected style="background:${c};color:#ffffff">T1</option>`;
+        }
+        return defOpt + filaments.map((f, fi) => {
+          const col = filamentColor(fi + 1);
+          const fg = filamentContrast(col);
+          return `<option value="${fi + 1}" ${selectedExt === fi + 1 ? 'selected' : ''} style="background:${esc(col)};color:${esc(fg)}">${esc(formatFilamentOpt(f, fi))}</option>`;
+        }).join('');
+      };
+      const extSelectStyle = (extIdx1) => {
+        if (!extIdx1 || extIdx1 < 1) return 'max-width:146px;padding:3px 6px;font-size:11px;font-weight:700';
+        const col = filamentColor(extIdx1);
+        const fg = filamentContrast(col);
+        return `max-width:146px;padding:3px 6px;font-size:11px;font-weight:700;background:${col};color:${fg};border-color:rgba(255,255,255,0.28)`;
+      };
+      return `
+        <div class="col-stack" style="gap:8px">
+          <div class="row-between">
+            <strong>${esc(s.slicerPlates || 'Plates')} (${plates.length})</strong>
+            <div class="row" style="gap:4px">
+              <button class="btn btn-sm" id="slPlateAdd" type="button">${esc(s.slicerAddPlate || '+ Plate')}</button>
+              <button class="btn btn-sm" id="slPlateDup" type="button">${esc(s.slicerDuplicatePlate || 'Duplicate')}</button>
+              ${plates.length > 1 ? `<button class="btn btn-sm btn-danger" id="slPlateDel" type="button">${esc(s.slicerDeletePlate || 'Delete')}</button>` : ''}
+            </div>
+          </div>
+          <div class="slicer-chips-row">
+            ${plates.map((pl, idx) => `
+              <button class="btn btn-sm ${idx === curPlate ? 'btn-primary' : ''}" data-sl-plate="${idx}" type="button">${esc(s.slicerPlateLabel || 'Plate')} ${idx + 1}${pl.name ? ` (${esc(pl.name)})` : ''}</button>
+            `).join('')}
+          </div>
+          <div class="row-between" style="margin-top:2px">
+            <strong>${esc(s.slicerObjects || 'Objects')} (${objects.length})</strong>
+            <div class="row" style="gap:4px">
+              <button class="btn btn-sm" id="slSelAll" type="button" ${objects.length ? '' : 'disabled'}>${esc(s.slicerSelectAll || 'All')}</button>
+              <button class="btn btn-sm" id="slSelNone" type="button" ${selection.length ? '' : 'disabled'}>${esc(s.slicerDeselect || 'None')}</button>
+              <button class="btn btn-sm" id="slInstAdd" type="button" ${selection.length ? '' : 'disabled'}>${esc(s.slicerAddInstance || '+ Copy')}</button>
+              <button class="btn btn-sm" id="slInstRem" type="button" ${selection.length ? '' : 'disabled'}>${esc(s.slicerRemoveInstance || '− Copy')}</button>
+              <button class="btn btn-sm" id="slObjMenuBtn" type="button" ${selection.length ? '' : 'disabled'}>⋯</button>
+              <button class="btn btn-sm btn-danger" id="slSelDel" type="button" ${selection.length ? '' : 'disabled'}>🗑</button>
+            </div>
+          </div>
+          <div class="col-stack slicer-objects-list" style="gap:4px;max-height:220px;overflow:auto">
+            ${objects.length === 0 ? `<span class="subtext">${esc(s.slicerNoObjects || 'No objects on plate')}</span>` : objects.map((obj, idx) => {
+              const isSel = selection.some(x => x.obj === idx && (x.vol == null || x.vol < 0));
+              const insts = obj.instances || [];
+              const vols = obj.volumes || [];
+              const rngs = obj.layer_ranges || [];
+              const printable = obj.printable !== false && insts.every(in1 => in1.printable !== false);
+              const ext = Math.max(1, Number(obj.extruder) || 1);
+              const hasSub = vols.length > 1 || (vols.length === 1 && vols[0].type !== 'part') || rngs.length > 0;
+              const exp = sl.expandedObjs[idx] !== false;
+              let subHtml = '';
+              if (hasSub && exp) {
+                if (vols.length > 1 || (vols.length === 1 && vols[0].type !== 'part')) {
+                  subHtml += vols.map((v, vi) => {
+                    const vSel = selection.some(x => x.obj === idx && x.vol === vi);
+                    const allowExt = v.type === 'part' || v.type === 'modifier';
+                    const vExt = Number(v.extruder) || 0;
+                    return `
+                      <div class="slicer-filament-row sl-vol-row" data-sl-obj="${idx}" data-sl-vol="${vi}" style="margin-left:18px;padding:4px 6px;cursor:pointer;${vSel ? 'border-color:var(--primary);background:var(--primary-bg)' : ''}">
+                        <span style="flex:1;font-size:12px">${esc(v.name || `Part ${vi + 1}`)} <span class="subtext">(${esc(v.type || 'part')})</span></span>
+                        ${allowExt && filaments.length > 0 ? `<span class="sl-ext-wrap" title="${esc((vExt > 0 ? filaments[vExt - 1]?.name : '') || '')}"><select class="select sl-ext-select sl-vol-ext" data-sl-obj="${idx}" data-sl-vol="${vi}" style="${esc(extSelectStyle(vExt))}">${buildExtOptionsHtml(vExt, v.type === 'modifier')}</select></span>` : ''}
+                      </div>
+                    `;
+                  }).join('');
+                }
+                if (rngs.length > 0) {
+                  subHtml += `<div class="slicer-filament-row sl-ranges-root" data-sl-obj="${idx}" style="margin-left:18px;padding:4px 6px;cursor:pointer;${sl.objectLayerMode && objTarget?.obj === idx ? 'border-color:var(--primary);background:var(--primary-bg)' : ''}"><span style="flex:1;font-size:12px">📏 ${esc(s.slicerHeightRanges || 'Height Ranges')} (${rngs.length})</span></div>`;
+                  subHtml += rngs.map(rg => {
+                    const isRSel = sl.selectedRange && sl.selectedRange[0] === rg[0] && sl.selectedRange[1] === rg[1] && objTarget?.obj === idx;
+                    return `<div class="slicer-filament-row sl-range-pick" data-sl-obj="${idx}" data-r-min="${rg[0]}" data-r-max="${rg[1]}" style="margin-left:32px;padding:3px 6px;cursor:pointer;${isRSel ? 'border-color:var(--primary);background:var(--primary-bg)' : ''}"><span style="flex:1;font-size:11px">${Number(rg[0]).toFixed(2)}–${Number(rg[1]).toFixed(2)} mm</span></div>`;
+                  }).join('');
+                }
+              }
+              return `
+                <div class="slicer-filament-row" style="cursor:pointer;${isSel ? 'border-color:var(--primary);background:var(--primary-bg)' : ''}" data-sl-obj="${idx}">
+                  ${hasSub ? `<button class="btn btn-sm sl-obj-exp" data-sl-obj="${idx}" type="button" style="padding:1px 5px">${exp ? '▾' : '▸'}</button>` : ''}
+                  <input type="checkbox" class="sl-obj-printable" data-sl-obj="${idx}" ${printable ? 'checked' : ''} title="${esc(s.slicerPrintable || 'Printable')}">
+                  <span style="flex:1;font-weight:${isSel ? '700' : '500'};min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(obj.name || `Object ${idx + 1}`)}${insts.length > 1 ? ` (×${insts.length})` : ''}</span>
+                  <span class="sl-ext-wrap" title="${esc((filaments[ext - 1]?.name) || `T${ext}`)}">
+                    <select class="select sl-ext-select sl-obj-ext" data-sl-obj="${idx}" style="${esc(extSelectStyle(ext))}">
+                      ${buildExtOptionsHtml(ext, false)}
+                    </select>
+                  </span>
+                  <button class="btn btn-sm sl-obj-layers" data-sl-obj="${idx}" type="button" title="${esc(s.slicerHeightRanges || 'Height Ranges')}">📏</button>
+                  <button class="btn btn-sm sl-obj-rename" data-sl-obj="${idx}" type="button" title="${esc(s.edit || 'Rename')}">✎</button>
+                </div>
+                ${subHtml}
+              `;
+            }).join('')}
+          </div>
+          ${buildTransformHtml()}
+          ${sl.objectLayerMode && objTarget ? buildObjectLayersHtml() : (objTarget ? `<div class="divider"></div><strong>${esc(s.slicerSelectedObjectOverrides || 'Object Overrides')}${activeRange ? ` (${Number(activeRange[0]).toFixed(2)}–${Number(activeRange[1]).toFixed(2)} mm)` : objTarget.vol >= 0 ? ` — ${esc(objects[objTarget.obj]?.volumes?.[objTarget.vol]?.name || 'Part')}` : ''}</strong>${buildFullSettingsHtml()}` : '')}
+        </div>
+      `;
+    };
+
+    const buildViewOptionsHtml = () => {
+      const vo = st.viewOptions || {};
+      const keys = [
+        ['show_axes', 'Axes'],
+        ['show_plate_gridlines', 'Gridlines'],
+        ['use_perspective_camera', 'Perspective'],
+        ['opengl_realistic_mode', 'Realistic View'],
+        ['wireframe', 'Wireframe'],
+        ['xray', 'X-Ray'],
+        ['overhang', 'Overhangs'],
+        ['show_outline', 'Outline'],
+        ['labels', 'Labels'],
+        ['show_center_of_mass', 'Center of mass'],
+        ['focus_mode', 'Focus mode'],
+        ['show_3d_navigator', '3D Navigator']
+      ];
+      return `
+        <div class="col-stack" style="gap:6px">
+          ${keys.map(([k, lbl]) => `
+            <label class="slicer-param-row" style="cursor:pointer">
+              <span class="slicer-param-label">${esc(lbl)}</span>
+              <input type="checkbox" class="sl-view-opt" data-view-key="${k}" ${vo[k] ? 'checked' : ''}>
+            </label>
+          `).join('')}
+        </div>
+      `;
+    };
+
+    const buildFullOrcaMenubarHtml = () => {
+      const vo = st.viewOptions || {};
+      const selCount = selection.length;
+      const viewChecks = [
+        ['show_axes', 'Axes'],
+        ['show_plate_gridlines', 'Gridlines'],
+        ['use_perspective_camera', 'Perspective'],
+        ['opengl_realistic_mode', 'Realistic View'],
+        ['wireframe', 'Wireframe'],
+        ['xray', 'X-Ray'],
+        ['overhang', 'Overhangs'],
+        ['show_outline', 'Outline'],
+        ['labels', 'Labels'],
+        ['show_center_of_mass', 'Center of mass'],
+        ['focus_mode', 'Focus mode'],
+        ['show_3d_navigator', '3D Navigator']
+      ];
+      const menuDrop = (id, label, bodyHtml) => `
+        <div class="slicer-menu-wrap">
+          <button type="button" class="btn btn-sm ${sl.openMenu === id ? 'btn-primary' : ''}" data-sl-menu="${id}">${esc(label)} ▾</button>
+          ${sl.openMenu === id ? `<div class="slicer-menu-dropdown">${bodyHtml}</div>` : ''}
+        </div>
+      `;
+      return `
+        <div class="slicer-menubar">
+          ${menuDrop('file', s.slicerMenuFile || 'File', `
+            <button type="button" class="slicer-menu-item" data-menu-act="new">${esc(s.slicerNewProject || 'New Project')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="import">${esc(s.slicerAddModel || 'Open / Import...')}</button>
+            <hr class="slicer-sep">
+            <button type="button" class="slicer-menu-item" data-menu-act="save_3mf">${esc(s.slicerExport3mf || 'Save 3MF')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_gcode" ${st.canExport ? '' : 'disabled'}>${esc(s.slicerExportGcode || 'Export G-code')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_sliced_3mf" ${st.canExport ? '' : 'disabled'}>${esc(s.slicerExportSliced3mf || 'Export Sliced 3MF')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_sliced_all" ${st.canExport ? '' : 'disabled'}>${esc(s.slicerExportSliced3mf || 'Sliced 3MF')} (${esc(s.slicerPlateAll || 'All')})</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_generic_3mf" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerExportGeneric3mf || 'Export Generic 3MF')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_stl" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerExportStl || 'Export STL')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="export_drc" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerExportDrc || 'Export DRC')}</button>
+          `)}
+          ${menuDrop('edit', s.slicerMenuEdit || 'Edit', `
+            <button type="button" class="slicer-menu-item" data-menu-act="undo">${esc(s.slicerUndo || 'Undo')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="redo">${esc(s.slicerRedo || 'Redo')}</button>
+            <hr class="slicer-sep">
+            <button type="button" class="slicer-menu-item" data-menu-act="cut" ${selCount ? '' : 'disabled'}>${esc(s.slicerCutCmd || 'Cut')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="copy" ${selCount ? '' : 'disabled'}>${esc(s.slicerCopyCmd || 'Copy')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="paste">${esc(s.slicerPasteCmd || 'Paste')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="clone" ${selCount ? '' : 'disabled'}>${esc(s.slicerClone || 'Clone')}</button>
+            <hr class="slicer-sep">
+            <button type="button" class="slicer-menu-item" data-menu-act="select_all" ${objects.length ? '' : 'disabled'}>${esc(s.slicerSelectAll || 'Select All')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="deselect" ${selCount ? '' : 'disabled'}>${esc(s.slicerDeselect || 'Deselect')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="delete_selected" ${selCount ? '' : 'disabled'}>${esc(s.slicerDeleteSelected || 'Delete Selected')}</button>
+            <button type="button" class="slicer-menu-item" data-menu-act="clear" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerClearPlate || 'Delete All')}</button>
+          `)}
+          ${menuDrop('add', s.slicerMenuAdd || 'Add', `
+            <button type="button" class="slicer-menu-item" data-menu-act="import">${esc(s.slicerAddModel || 'Upload Model / SVG...')}</button>
+            <hr class="slicer-sep">
+            <button type="button" class="slicer-menu-item" data-prim="cube">${esc(s.slicerPrimitiveCube || 'Cube')}</button>
+            <button type="button" class="slicer-menu-item" data-prim="cylinder">${esc(s.slicerPrimitiveCylinder || 'Cylinder')}</button>
+            <button type="button" class="slicer-menu-item" data-prim="sphere">${esc(s.slicerPrimitiveSphere || 'Sphere')}</button>
+            <button type="button" class="slicer-menu-item" data-prim="cone">${esc(s.slicerPrimitiveCone || 'Cone')}</button>
+            <button type="button" class="slicer-menu-item" data-prim="disc">${esc(s.slicerPrimitiveDisc || 'Disc')}</button>
+            <button type="button" class="slicer-menu-item" data-prim="torus">${esc(s.slicerPrimitiveTorus || 'Torus')}</button>
+          `)}
+          ${menuDrop('view', s.slicerMenuView || 'View', `
+            <div class="slicer-menu-hdr">Camera</div>
+            ${['iso', 'top', 'bottom', 'front', 'rear', 'left', 'right'].map(v => `<button type="button" class="slicer-menu-item" data-vp-view="${v}">${v.toUpperCase()}</button>`).join('')}
+            <hr class="slicer-sep">
+            <button type="button" class="slicer-menu-item" data-menu-act="section_toggle">${sl.sectionOpen ? '✓ ' : ''}${esc(s.slicerSectionView || 'Section View')}</button>
+            ${st.assembleAvailable ? `<button type="button" class="slicer-menu-item" data-menu-act="assemble_toggle">${st.assembleView ? '✓ ' : ''}${esc(s.slicerAssembleView || 'Assembly View')}</button>` : ''}
+            <hr class="slicer-sep">
+            ${viewChecks.map(([k, lbl]) => `<button type="button" class="slicer-menu-item" data-view-toggle="${k}">${vo[k] ? '✓ ' : ''}${esc(lbl)}</button>`).join('')}
+          `)}
+        </div>
+      `;
+    };
+
+    const buildStageGizmoRailHtml = () => {
+      if (sl.mode !== 'full' || st.previewShown) return '';
+      const hasSel = selection.length > 0;
+      const ag = st.activeGizmo || '';
+      if (st.assembleView) {
+        return `
+          <div class="slicer-gizmo-rail">
+            <button type="button" class="slicer-gizmo-btn active" id="slExitAssembleBtn" title="${esc(s.slicerBack || 'Return')}">↩</button>
+            <button type="button" class="slicer-gizmo-btn ${st.assemblePartMode ? 'active' : ''}" id="slAssemblePartBtn" title="${esc(s.slicerAssemblePartMode || 'Part mode')}">🧩</button>
+            ${[
+              ['Move', '✥', s.slicerGizmoMove || 'Move', hasSel],
+              ['Rotate', '⟳', s.slicerGizmoRotate || 'Rotate', hasSel],
+              ['Measure', '📏', s.slicerGizmoMeasure || 'Measure', true],
+              ['Assemble', '🧱', s.slicerGizmoAssemble || 'Assemble', true],
+              ['Color painting', '🎨', s.slicerGizmoColor || 'Color painting', hasSel]
+            ].map(([g, ico, ttl, en]) => `<button type="button" class="slicer-gizmo-btn ${ag === g ? 'active' : ''}" data-stage-gizmo="${esc(g)}" title="${esc(ttl)}" ${en ? '' : 'disabled'}>${ico}</button>`).join('')}
+          </div>
+        `;
+      }
+      const tools = [
+        ['Move', '✥', s.slicerGizmoMove || 'Move', hasSel],
+        ['Rotate', '⟳', s.slicerGizmoRotate || 'Rotate', hasSel],
+        ['Scale', '⤢', s.slicerGizmoScale || 'Scale', hasSel],
+        ['Lay on face', '⏷', s.slicerGizmoLay || 'Lay on face', hasSel],
+        ['Cut', '✂', s.slicerGizmoCut || 'Cut', hasSel],
+        ['Mesh boolean', '⊕', s.slicerGizmoBoolean || 'Mesh boolean', hasSel],
+        ['Support painting', '🛡', s.slicerGizmoSupport || 'Support painting', hasSel],
+        ['Seam painting', '〰', s.slicerGizmoSeam || 'Seam painting', hasSel],
+        ['Color painting', '🎨', s.slicerGizmoColor || 'Color painting', hasSel],
+        ['Fuzzy skin painting', '░', s.slicerGizmoFuzzy || 'Fuzzy skin painting', hasSel],
+        ['Text shape', 'T', s.slicerGizmoText || 'Text shape', true],
+        ['Measure', '📏', s.slicerGizmoMeasure || 'Measure', true],
+        ['Assemble', '🧱', s.slicerGizmoAssemble || 'Assemble', hasSel],
+        ['Brim ears', '◎', s.slicerGizmoBrim || 'Brim ears', hasSel],
+        ['Simplify', '△', s.slicerGizmoSimplify || 'Simplify', hasSel],
+        ['Variable layer height', '⫼', s.slicerGizmoVlh || 'Variable layer height', hasSel]
+      ];
+      return `
+        <div class="slicer-gizmo-rail">
+          ${tools.map(([g, ico, ttl, en]) => `<button type="button" class="slicer-gizmo-btn ${ag === g ? 'active' : ''}" data-stage-gizmo="${esc(g)}" title="${esc(ttl)}" ${en ? '' : 'disabled'}>${ico}</button>`).join('')}
+          <hr class="slicer-sep">
+          <button type="button" class="slicer-gizmo-btn" id="slRailSplitObj" title="${esc(s.slicerSplitObjects || 'Split to objects')}" ${hasSel ? '' : 'disabled'}>⊞</button>
+          <button type="button" class="slicer-gizmo-btn" id="slRailSplitPart" title="${esc(s.slicerSplitParts || 'Split to parts')}" ${hasSel ? '' : 'disabled'}>⊟</button>
+          <button type="button" class="slicer-gizmo-btn ${sl.sectionOpen ? 'active' : ''}" id="slRailSectionBtn" title="${esc(s.slicerSectionView || 'Section View')}">◫</button>
+          ${st.assembleAvailable ? `<button type="button" class="slicer-gizmo-btn" id="slEnterAssembleBtn" title="${esc(s.slicerAssembleView || 'Assembly View')}">⚙</button>` : ''}
+        </div>
+      `;
+    };
+
+    const buildStageGizmoPanelHtml = () => {
+      if (sl.mode !== 'full' || st.previewShown) return '';
+      const g = st.activeGizmo || '';
+      const panelGizmos = new Set(['Move', 'Rotate', 'Scale', 'Cut', 'Simplify', 'Mesh boolean', 'Brim ears', 'Text shape', 'Measure', 'Assemble', 'Variable layer height', ...SLICER_PAINT_GIZMOS]);
+      if (!panelGizmos.has(g)) return '';
+      if (sl.gizmoFolded) {
+        return `<div class="slicer-gizmo-pill"><button type="button" class="btn btn-sm btn-primary" id="slGizmoFoldBtn">▼ ${esc(g)}</button></div>`;
+      }
+      const header = (title) => `
+        <div class="row-between">
+          <strong>${esc(title)}</strong>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn btn-sm" id="slGizmoFoldBtn" title="${esc(s.slicerHidePanel || 'Hide')}">▲</button>
+            <button type="button" class="btn btn-sm btn-primary" id="slGizmoDoneBtn">${esc(s.slicerDone || 'Done')}</button>
+          </div>
+        </div>
+      `;
+      let inner = '';
+
+      if (g === 'Move' || g === 'Rotate' || g === 'Scale') {
+        const gi = sl.gizmoInfo || {};
+        if (gi.empty) return '';
+        const single = !!gi.single;
+        const coords = (g === 'Rotate' || !single) ? 'world' : sl.gizmoCoords;
+        const numArr = (arr, d = 2) => [0, 1, 2].map(i => Number(arr?.[i] ?? 0).toFixed(d));
+        const xyz = (field, lbl, arr, unit) => `
+          <div class="slicer-transform-grid">
+            <span class="subtext">${esc(lbl)}</span>
+            ${numArr(arr).map((v, ax) => `<input class="input sl-st-gz-inp" data-gz-field="${esc(field)}" data-gz-axis="${ax}" data-gz-prev="${esc(v)}" data-gz-coords="${coords}" value="${esc(v)}" style="min-width:0;padding:4px 6px">`).join('')}
+            <span class="slicer-unit">${esc(unit)}</span>
+          </div>
+        `;
+        inner = `${header(g)}`;
+        if (single && g !== 'Rotate') {
+          inner += `<div class="row-between"><span class="subtext">Coords</span><select class="select" id="slStGizmoCoords" style="max-width:110px;padding:3px 6px;font-size:11px"><option value="world" ${coords === 'world' ? 'selected' : ''}>World</option><option value="object" ${coords === 'object' ? 'selected' : ''}>Object</option></select></div>`;
+        }
+        inner += `<div class="slicer-transform-grid"><span></span><strong style="color:#ff3c5b;text-align:center">X</strong><strong style="color:#64c818;text-align:center">Y</strong><strong style="color:#2f88e9;text-align:center">Z</strong><span></span></div>`;
+        if (g === 'Move') {
+          inner += xyz('position', 'Pos', gi.position, 'mm');
+          inner += `<div class="row"><button type="button" class="btn btn-sm sl-st-gz-cmd" data-gz-field="drop" data-gz-coords="${coords}">${esc(s.slicerDrop || 'Drop')}</button></div>`;
+          const al = sl.gizmoData.align || {};
+          const btns = al.buttons || {};
+          const toParent = !!al.parent;
+          const alBtn = (t, lbl) => `<button type="button" class="btn btn-sm sl-align-btn" data-align-t="${t}" data-align-p="${toParent ? 1 : 0}" ${btns[String(t)]?.enabled ? '' : `title="${esc(btns[String(t)]?.why || '')}" style="opacity:0.4"`}>${esc(lbl)}</button>`;
+          if (btns && Object.keys(btns).length > 0 && !gi.wipe_tower) {
+            inner += `
+              <hr class="slicer-sep">
+              <div class="row-between"><span class="subtext">${esc(s.slicerAlign || 'Align')}</span>${(al.modes || []).length > 1 ? `<select class="select" id="slAlignParentSel" style="max-width:115px;padding:2px 6px;font-size:11px">${(al.modes || []).map((m, mi) => `<option value="${mi}" ${(mi === (al.modes.length - 1)) === toParent ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>` : ''}</div>
+              <div class="slicer-align-grid">${alBtn(6, 'X min')}${alBtn(0, 'X ctr')}${alBtn(5, 'X max')}${alBtn(4, 'Y min')}${alBtn(1, 'Y ctr')}${alBtn(3, 'Y max')}${alBtn(8, 'Z min')}${alBtn(2, 'Z ctr')}${alBtn(7, 'Z max')}</div>
+              ${!toParent ? `<div class="slicer-align-grid">${alBtn(9, 'Dist X')}${alBtn(10, 'Dist Y')}${alBtn(11, 'Dist Z')}</div>` : ''}
+            `;
+          }
+        } else if (g === 'Rotate') {
+          inner += xyz('rotation', 'Rel', gi.rotation, '°');
+          if (single) inner += xyz('absolute_rotation', 'Abs', gi.absolute_rotation, '°') + `<div class="row"><button type="button" class="btn btn-sm sl-st-gz-cmd" data-gz-field="reset_rotation" data-gz-coords="world">${esc(s.resetDefault || 'Reset')}</button></div>`;
+        } else {
+          inner += xyz('scale', 'Scale', gi.scale, '%');
+          inner += xyz('size', 'Size', gi.size, 'mm');
+          inner += `
+            <label class="row" style="gap:6px"><input type="checkbox" id="slStUniform" ${sl.uniformScale ? 'checked' : ''}><span class="subtext">${esc(s.slicerUniformScale || 'Uniform')}</span></label>
+            <label class="row" style="gap:6px"><input type="checkbox" id="slStSingleSided" ${sl.singleSidedScale ? 'checked' : ''}><span class="subtext">${esc(s.slicerSingleSidedScale || 'Single-sided scaling')}</span></label>
+            ${single ? `<div class="row"><button type="button" class="btn btn-sm sl-st-gz-cmd" data-gz-field="reset_scale" data-gz-coords="${coords}">${esc(s.resetDefault || 'Reset')}</button></div>` : ''}
+          `;
+        }
+      } else if (SLICER_PAINT_GIZMOS.has(g)) {
+        const pt = sl.gizmoData.paint || {};
+        const kind = g === 'Support painting' ? 'support' : g === 'Seam painting' ? 'seam' : g === 'Color painting' ? 'mmu' : 'fuzzy';
+        const modes = kind === 'support' ? ['Enforce', 'Block', 'Erase'] : kind === 'seam' ? ['Enforce', 'Block', 'Erase'] : kind === 'fuzzy' ? ['Add', 'Remove'] : ['Paint', 'Erase'];
+        const tools = kind === 'support' ? [['circle', '● Circle'], ['sphere', '◉ Sphere'], ['fill', '◩ Fill']]
+          : kind === 'seam' ? [['circle', '● Circle'], ['sphere', '◉ Sphere']]
+          : kind === 'mmu' ? [['circle', '●'], ['sphere', '◉'], ['pointer', '△'], ['height_range', '⫼'], ['fill', '◩'], ['gap_fill', '▦']]
+          : [['circle', '●'], ['sphere', '◉'], ['pointer', '△'], ['smart_fill', '◩']];
+        const tool = pt.tool || 'circle';
+        inner = `${header(g)}`;
+        if (Number(pt.object ?? -1) < 0) {
+          inner += `<span class="subtext">${esc(s.slicerNoObjects || 'Select an object first')}</span>`;
+        } else {
+          inner += `<div class="slicer-chips-row">${modes.map((lbl, i) => {
+            const m = (kind === 'mmu' && i === 1) ? 2 : i;
+            return `<button type="button" class="btn btn-sm ${Number(pt.mode) === m ? 'btn-primary' : ''} sl-paint-set" data-pk="mode" data-pv="${m}">${esc(lbl)}</button>`;
+          }).join('')}</div>`;
+          if (kind === 'mmu') {
+            const cols = pt.colors || [];
+            inner += `<div class="slicer-swatch-grid">${cols.map((col, i) => `<button type="button" class="slicer-swatch-chip ${Number(pt.extruder) === i ? 'active' : ''} sl-paint-set" data-pk="extruder" data-pv="${i}" style="background:${esc(col)}">${i + 1}</button>`).join('')}</div>`;
+          }
+          inner += `<div class="slicer-chips-row">${tools.map(([tk, tl]) => `<button type="button" class="btn btn-sm ${tool === tk ? 'btn-primary' : ''} sl-paint-set" data-pk="tool" data-pv="${esc(tk)}">${esc(tl)}</button>`).join('')}</div>`;
+          const slRow = (lbl, key, min, max, step, unit) => {
+            const val = Number(pt[key] ?? min);
+            return `<div><div class="row-between"><span class="subtext">${esc(lbl)}</span><strong>${val.toFixed(1)}${unit}</strong></div><input type="range" class="sl-paint-range" data-pk="${key}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:100%"></div>`;
+          };
+          if (tool === 'circle' || tool === 'sphere') inner += slRow('Brush size', 'radius', 0.4, 8, 0.2, '');
+          if (tool === 'fill' || tool === 'smart_fill') inner += slRow('Smart fill angle', 'smart_fill_angle', 0, 90, 1, '°');
+          if (tool === 'height_range') inner += slRow('Height range', 'height', 0.1, 8, 0.1, ' mm');
+          if (tool === 'gap_fill') inner += slRow('Gap area', 'gap_area', 0, 5, 0.1, '') + `<button type="button" class="btn btn-sm btn-primary" id="slPaintGapFill">${esc(s.slicerApply || 'Apply')}</button>`;
+          if (tool === 'circle' || tool === 'sphere') {
+            inner += `<div class="row" style="gap:10px"><label class="row" style="gap:4px"><input type="checkbox" class="sl-paint-cb" data-pk="vertical_only" ${pt.vertical_only ? 'checked' : ''}><span class="subtext">Vertical</span></label><label class="row" style="gap:4px"><input type="checkbox" class="sl-paint-cb" data-pk="horizontal_only" ${pt.horizontal_only ? 'checked' : ''}><span class="subtext">Horizontal</span></label></div>`;
+          }
+          if (kind === 'support') {
+            inner += slRow('Highlight overhangs', 'highlight_angle', 0, 90, 1, '°');
+            inner += `<label class="row" style="gap:4px"><input type="checkbox" class="sl-paint-cb" data-pk="overhangs_only" ${pt.overhangs_only ? 'checked' : ''} ${Number(pt.highlight_angle) > 0 ? '' : 'disabled'}><span class="subtext">Overhangs only</span></label>`;
+          }
+          inner += `<hr class="slicer-sep"><button type="button" class="btn btn-sm btn-danger" id="slPaintEraseAll">${esc(s.slicerEraseAll || 'Erase all')}</button>`;
+        }
+      } else if (g === 'Cut') {
+        const ci = sl.gizmoData.cut || {};
+        if (ci.editing) {
+          const p = ci.params || {};
+          inner = `
+            ${header(s.slicerConnectors || 'Connectors')}
+            <div class="slicer-chips-row">${['Plug', 'Dowel', 'Snap'].map((l, i) => `<button type="button" class="btn btn-sm ${Number(p.type) === i ? 'btn-primary' : ''} sl-conn-p" data-ck="type" data-cv="${i}">${l}</button>`).join('')}</div>
+            <div class="row" style="gap:6px">
+              <select class="select sl-conn-sel" data-ck="style" ${Number(p.type) === 0 ? '' : 'disabled'}>${['Prism', 'Frustum'].map((l, i) => `<option value="${i}" ${Number(p.style) === i ? 'selected' : ''}>${l}</option>`).join('')}</select>
+              <select class="select sl-conn-sel" data-ck="shape" ${Number(p.type) !== 2 ? '' : 'disabled'}>${['Triangle', 'Square', 'Hexagon', 'Circle'].map((l, i) => `<option value="${i}" ${Number(p.shape) === i ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            </div>
+            <div class="grid-3">
+              <div class="field"><label>Depth</label><input class="input sl-conn-num" data-ck="depth" value="${Number(p.depth || 3).toFixed(2)}"></div>
+              <div class="field"><label>Size</label><input class="input sl-conn-num" data-ck="size" value="${Number(p.size || 6).toFixed(2)}"></div>
+              <div class="field"><label>Angle °</label><input class="input sl-conn-num" data-ck="angle" value="${Number(p.angle || 0).toFixed(1)}"></div>
+            </div>
+            ${Number(p.type) === 2 ? `<div class="row" style="gap:6px"><div class="field" style="flex:1"><label>Bulge %</label><input class="input sl-conn-num" data-ck="bulge" data-scale="0.01" value="${(Number(p.bulge || 0) * 100).toFixed(1)}"></div><div class="field" style="flex:1"><label>Space %</label><input class="input sl-conn-num" data-ck="space" data-scale="0.01" value="${(Number(p.space || 0) * 100).toFixed(1)}"></div></div>` : ''}
+            <div class="row-between">
+              <button type="button" class="btn btn-sm btn-danger" id="slConnClear" ${Number(ci.connectors) > 0 ? '' : 'disabled'}>${esc(s.slicerEraseAll || 'Clear')}</button>
+              <div class="row" style="gap:4px">
+                <button type="button" class="btn btn-sm" id="slConnCancel">${esc(s.cancel || 'Cancel')}</button>
+                <button type="button" class="btn btn-sm btn-primary" id="slConnConfirm">OK</button>
+              </div>
+            </div>
+          `;
+        } else {
+          const gr = ci.groove || {};
+          const isGr = Number(gr.mode) === 1;
+          const ck = sl.cutKeep;
+          inner = `
+            ${header(g)}
+            <div class="slicer-chips-row">
+              <button type="button" class="btn btn-sm ${!isGr ? 'btn-primary' : ''} sl-cut-mode" data-cm="0" ${Number(ci.connectors) > 0 ? 'disabled' : ''}>Planar</button>
+              <button type="button" class="btn btn-sm ${isGr ? 'btn-primary' : ''} sl-cut-mode" data-cm="1" ${Number(ci.connectors) > 0 ? 'disabled' : ''}>Dovetail</button>
+            </div>
+            <div class="row" style="gap:6px">
+              <span class="subtext">Z (mm)</span>
+              <input class="input" id="slCutZ" value="${Number(ci.z || 0).toFixed(2)}" style="flex:1">
+              <button type="button" class="btn btn-sm" id="slCutReset">↺</button>
+            </div>
+            <label class="row" style="gap:6px"><input type="checkbox" id="slCutLine" ${ci.cut_line ? 'checked' : ''}><span class="subtext">${esc(ci.cut_line_label || 'Cut by line')}</span></label>
+            ${isGr ? `
+              <div class="grid-3">
+                <div class="field"><label>Depth</label><input class="input sl-groove-num" data-gk="depth" value="${Number(gr.depth || 0).toFixed(2)}"></div>
+                <div class="field"><label>Width</label><input class="input sl-groove-num" data-gk="width" value="${Number(gr.width || 0).toFixed(2)}"></div>
+                <div class="field"><label>Angle °</label><input class="input sl-groove-num" data-gk="angle" value="${Number(gr.angle || 0).toFixed(1)}"></div>
+                <div class="field"><label>Flap °</label><input class="input sl-groove-num" data-gk="flaps_angle" value="${Number(gr.flaps_angle || 0).toFixed(1)}"></div>
+                <div class="field"><label>Count</label><input class="input sl-groove-num" data-gk="count" data-int="1" value="${Number(gr.count || 1)}"></div>
+                <div class="field"><label>Gap</label><input class="input sl-groove-num" data-gk="gap" value="${Number(gr.gap || 0).toFixed(2)}" ${Number(gr.count) > 1 ? '' : 'disabled'}></div>
+              </div>
+            ` : `<button type="button" class="btn btn-sm" id="slCutConnEdit">${Number(ci.connectors) > 0 ? `Edit connectors (${ci.connectors})` : 'Add connectors'}</button>`}
+            <hr class="slicer-sep">
+            <div class="row" style="gap:6px"><strong style="min-width:46px">Upper</strong><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="keep_upper" ${ck.keep_upper ? 'checked' : ''} ${ck.keep_as_parts ? 'disabled' : ''}><span>Keep</span></label><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="place_upper" ${ck.place_upper ? 'checked' : ''} ${ck.keep_upper && !ck.keep_as_parts ? '' : 'disabled'}><span>Place</span></label><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="flip_upper" ${ck.flip_upper ? 'checked' : ''} ${ck.keep_upper && !ck.keep_as_parts ? '' : 'disabled'}><span>Flip</span></label></div>
+            <div class="row" style="gap:6px"><strong style="min-width:46px">Lower</strong><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="keep_lower" ${ck.keep_lower ? 'checked' : ''} ${ck.keep_as_parts ? 'disabled' : ''}><span>Keep</span></label><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="place_lower" ${ck.place_lower ? 'checked' : ''} ${ck.keep_lower && !ck.keep_as_parts ? '' : 'disabled'}><span>Place</span></label><label class="row" style="gap:3px"><input type="checkbox" class="sl-cut-k" data-ck="flip_lower" ${ck.flip_lower ? 'checked' : ''} ${ck.keep_lower && !ck.keep_as_parts ? '' : 'disabled'}><span>Flip</span></label></div>
+            <label class="row" style="gap:6px"><input type="checkbox" class="sl-cut-k" data-ck="keep_as_parts" ${ck.keep_as_parts ? 'checked' : ''} ${isGr || Number(ci.connectors) > 0 ? 'disabled' : ''}><span class="subtext">${esc(s.slicerCutToParts || 'Cut to parts')}</span></label>
+            <button type="button" class="btn btn-sm btn-primary" id="slCutPerform">${esc(s.slicerPerformCut || 'Perform cut')}</button>
+          `;
+        }
+      } else if (g === 'Brim ears') {
+        const br = sl.gizmoData.brim || {};
+        const l = br.labels || {};
+        inner = `
+          ${header(g)}
+          <div><div class="row-between"><span class="subtext">${esc(l.brim_ear_radius || 'Radius')}</span><strong>${Number(br.radius || 0).toFixed(1)}</strong></div><input type="range" class="sl-brim-rng" data-bk="radius" min="0" max="100" step="0.5" value="${Number(br.radius || 0)}" style="width:100%"></div>
+          <div><div class="row-between"><span class="subtext">${esc(l.max_angle || 'Max angle')}</span><strong>${Number(br.max_angle || 0).toFixed(0)}°</strong></div><input type="range" class="sl-brim-rng" data-bk="max_angle" min="0" max="180" step="1" value="${Number(br.max_angle || 0)}" style="width:100%"></div>
+          <div><div class="row-between"><span class="subtext">${esc(l.detection_radius || 'Detection radius')}</span><strong>${Number(br.detection_radius || 0).toFixed(1)}</strong></div><input type="range" class="sl-brim-rng" data-bk="detection_radius" min="0" max="${Math.max(1, Number(br.detection_radius_max || 100))}" step="0.5" value="${Number(br.detection_radius || 0)}" style="width:100%"></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-primary sl-brim-act" data-ba="auto_generate">${esc(l.auto_generate || 'Auto-generate')}</button>
+            <button type="button" class="btn btn-sm sl-brim-act" data-ba="remove_selected" ${br.any_selected ? '' : 'disabled'}>${esc(l.remove_selected || 'Remove sel')}</button>
+            <button type="button" class="btn btn-sm btn-danger sl-brim-act" data-ba="remove_all" ${Number(br.count) > 0 ? '' : 'disabled'}>${esc(l.remove_all || 'Remove all')}</button>
+          </div>
+          ${br.brim_not_painted ? `<div class="banner-warn" style="font-size:11px">${esc(l.warning_painted || '')} <a href="#" id="slBrimSetPainted">${esc(l.set_painted || 'Set painted')}</a></div>` : ''}
+        `;
+      } else if (g === 'Mesh boolean') {
+        const mb = sl.gizmoData.boolean || {};
+        const l = mb.labels || {};
+        const mode = mb.mode || 'union';
+        inner = `
+          ${header(g)}
+          <div class="slicer-chips-row">${['union', 'difference', 'intersection'].map(m => `<button type="button" class="btn btn-sm ${mode === m ? 'btn-primary' : ''} sl-bool-set" data-bk="mode" data-bv="${m}">${esc(l[m] || m)}</button>`).join('')}</div>
+          <div class="row-between"><span class="subtext">${esc(l.cap1 || 'Source')}</span><button type="button" class="btn btn-sm ${mb.selecting === 'source' ? 'btn-primary' : ''} sl-bool-set" data-bk="selecting" data-bv="source">${esc(mb.src || (l.select || 'Select'))}</button>${mb.src ? `<button type="button" class="btn btn-sm sl-bool-set" data-bk="reset_src" data-bv="1">✕</button>` : ''}</div>
+          <div class="row-between"><span class="subtext">${esc(l.cap2 || 'Tool')}</span><button type="button" class="btn btn-sm ${mb.selecting === 'tool' ? 'btn-primary' : ''} sl-bool-set" data-bk="selecting" data-bv="tool">${esc(mb.tool || (l.select || 'Select'))}</button>${mb.tool ? `<button type="button" class="btn btn-sm sl-bool-set" data-bk="reset_tool" data-bv="1">✕</button>` : ''}</div>
+          ${mode !== 'union' ? `<label class="row" style="gap:6px"><input type="checkbox" id="slBoolDelInput" ${mb.delete_input ? 'checked' : ''}><span class="subtext">${esc(l.delete_input || 'Delete input')}</span></label>` : ''}
+          <button type="button" class="btn btn-sm btn-primary" id="slBoolApply" ${mb.src && mb.tool ? '' : 'disabled'}>${esc(l[mode] || s.slicerApply || 'Apply')}</button>
+        `;
+      } else if (g === 'Text shape') {
+        const tx = sl.gizmoData.text || {};
+        const l = tx.labels || {};
+        const styles = tx.styles || [];
+        inner = `
+          ${header(g)}
+          <textarea class="textarea" id="slTextContent" style="min-height:60px">${esc(tx.text || '')}</textarea>
+          <div class="row" style="gap:4px">
+            <select class="select" id="slTextStyleSel" style="flex:1">${styles.map((stN, i) => `<option value="${i}" ${i === Number(tx.style_index) ? 'selected' : ''}>${esc(stN)}</option>`).join('')}</select>
+            <button type="button" class="btn btn-sm" id="slTextStyleSave" ${tx.modified ? '' : 'disabled'}>💾</button>
+            <button type="button" class="btn btn-sm" id="slTextStyleSaveAs">+</button>
+            <button type="button" class="btn btn-sm" id="slTextStyleReset" ${tx.modified && Number(tx.style_index) >= 0 ? '' : 'disabled'}>↺</button>
+          </div>
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn btn-sm" id="slTextFontBtn" style="flex:1;justify-content:flex-start;overflow:hidden">${esc(tx.face || 'Font')}</button>
+            <button type="button" class="btn btn-sm ${tx.bold ? 'btn-primary' : ''} sl-text-tog" data-tk="bold" data-tv="${tx.bold ? 0 : 1}"><b>B</b></button>
+            <button type="button" class="btn btn-sm ${tx.italic ? 'btn-primary' : ''} sl-text-tog" data-tk="italic" data-tv="${tx.italic ? 0 : 1}"><i>I</i></button>
+          </div>
+          <div class="row" style="gap:6px">
+            <div class="field" style="flex:1"><label>${esc(l.height || 'Height')}</label><input class="input sl-text-num" data-tk="height" value="${Number(tx.height || 10).toFixed(2)}"></div>
+            <div class="field" style="flex:1"><label>${esc(l.depth || 'Depth')}</label><input class="input sl-text-num" data-tk="depth" value="${Number(tx.depth || 2).toFixed(2)}"></div>
+          </div>
+          <div class="row" style="gap:10px">
+            <label class="row" style="gap:4px"><input type="checkbox" class="sl-text-cb" data-tk="use_surface" ${tx.use_surface ? 'checked' : ''} ${tx.can_use_surface ? '' : 'disabled'}><span class="subtext">${esc(l.use_surface || 'Surface')}</span></label>
+            <label class="row" style="gap:4px"><input type="checkbox" class="sl-text-cb" data-tk="per_glyph" ${tx.per_glyph ? 'checked' : ''} ${tx.can_per_glyph ? '' : 'disabled'}><span class="subtext">${esc(l.per_glyph || 'Per glyph')}</span></label>
+          </div>
+          ${tx.show_type ? `<div class="slicer-chips-row">${[['part', l.join || 'Join'], ['negative', l.cut || 'Cut'], ['modifier', l.modifier || 'Modifier']].map(([t, tl]) => `<button type="button" class="btn btn-sm ${tx.type === t ? 'btn-primary' : ''} sl-text-type" data-tt="${t}">${esc(tl)}</button>`).join('')}</div>` : ''}
+        `;
+      } else if (g === 'Measure' || g === 'Assemble') {
+        const ms = sl.gizmoData.measure || {};
+        const l = ms.labels || {};
+        const acts = ms.actions || {};
+        const rows = ms.rows || [];
+        inner = `${header(g)}`;
+        if (ms.assembly) {
+          inner += `<div class="row-between"><span class="subtext">${esc(l.mode || 'Mode')}</span><select class="select" id="slMeasAsmMode" style="max-width:165px">${(l.modes || []).map((m, mi) => `<option value="${mi}" ${mi === Number(ms.assembly_mode) ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>`;
+        }
+        inner += `
+          <div class="row-between"><span class="subtext" style="color:#40bfbf">${esc(l.sel1 || 'Selection 1')}: ${esc(ms.sel1 || '—')}</span>${ms.has1 ? `<button type="button" class="btn btn-sm sl-meas-cmd" data-mc="reset1">✕</button>` : ''}</div>
+          <div class="row-between"><span class="subtext" style="color:#bf40bf">${esc(l.sel2 || 'Selection 2')}: ${esc(ms.sel2 || '—')}</span>${ms.has1 && ms.has2 ? `<button type="button" class="btn btn-sm sl-meas-cmd" data-mc="reset2">✕</button>` : ''}</div>
+        `;
+        if (ms.actions) {
+          inner += `<div class="row" style="gap:6px"><button type="button" class="btn btn-sm btn-primary sl-meas-cmd" data-mc="center_coincidence" ${acts.center_coincidence ? '' : 'disabled'}>${esc(l.center_coincidence || 'Center')}</button><button type="button" class="btn btn-sm sl-meas-cmd" data-mc="parallel" ${acts.parallel ? '' : 'disabled'}>${esc(l.parallel || 'Parallel')}</button></div>`;
+          inner += `<label class="row" style="gap:6px"><input type="checkbox" id="slMeasFlip" ${acts.flip ? 'checked' : ''}><span class="subtext">${esc(l.flip || 'Flip')}</span></label>`;
+        }
+        if (rows.length) {
+          inner += `<hr class="slicer-sep">` + rows.map((r, ri) => `<div class="row-between"><span class="subtext">${esc(r.label || '')}</span><strong>${esc(r.value || '')}</strong><button type="button" class="btn btn-sm sl-meas-copy" data-copy="${esc(`${r.label}: ${r.value}`)}">⧉</button></div>`).join('');
+        }
+        if (ms.xyz?.values) {
+          inner += `<div class="grid-3">${[0, 1, 2].map(ax => `<div class="field"><label>${'XYZ'[ax]}</label><input class="input sl-meas-xyz" data-ma="${ax}" value="${Number(ms.xyz.values[ax] || 0).toFixed(2)}" ${ms.xyz.enabled?.[ax] ? '' : 'disabled'}></div>`).join('')}</div>`;
+        }
+        if (!ms.assembly) {
+          inner += `<label class="row" style="gap:6px"><input type="checkbox" id="slMeasPtSel" ${ms.point_selection ? 'checked' : ''}><span class="subtext">${esc(l.point_selection || 'Select point (Shift)')}</span></label>`;
+        }
+      } else if (g === 'Simplify') {
+        const sp = sl.gizmoData.simplify || {};
+        const uc = !!sp.use_count;
+        const lvls = sp.levels || [];
+        inner = `
+          ${header(g)}
+          <div class="subtext">${esc(sp.name || '')} • ${Number(sp.triangles || 0)} Δ</div>
+          <label class="row" style="gap:6px"><input type="radio" name="slSimpMode" value="level" ${!uc ? 'checked' : ''}><span class="subtext">Detail: ${esc(lvls[sp.reduction ?? 2] || '')}</span></label>
+          <input type="range" id="slSimpLvl" min="0" max="4" step="1" value="${Number(sp.reduction ?? 2)}" ${uc ? 'disabled' : ''}>
+          <label class="row" style="gap:6px"><input type="radio" name="slSimpMode" value="ratio" ${uc ? 'checked' : ''}><span class="subtext">Decimate: ${Number(sp.decimate_ratio || 0).toFixed(1)}%</span></label>
+          <input type="range" id="slSimpRatio" min="0" max="100" step="0.5" value="${Number(sp.decimate_ratio || 0)}" ${uc ? '' : 'disabled'}>
+          <div class="subtext">${esc(sp.count_text || '')}</div>
+          <label class="row" style="gap:6px"><input type="checkbox" id="slSimpWire" ${sp.wireframe ? 'checked' : ''}><span class="subtext">Wireframe</span></label>
+          ${sp.running ? `<div class="progress-bar"><div class="progress-fill" style="width:${Number(sp.progress || 0)}%"></div></div>` : ''}
+          <button type="button" class="btn btn-sm btn-primary" id="slSimpApply" ${sp.running || !sp.ready ? 'disabled' : ''}>${esc(s.slicerApply || 'Apply')}</button>
+        `;
+      } else if (g === 'Variable layer height') {
+        const vlh = sl.gizmoData.vlh || {};
+        const l = vlh.labels || {};
+        const acts = l.actions || [];
+        inner = `
+          ${header(g)}
+          <div class="row" style="gap:6px"><button type="button" class="btn btn-sm" id="slVlhAdapt">${esc(l.adaptive || 'Adaptive')}</button><input type="range" id="slVlhQual" min="0" max="1" step="0.05" value="${Number(vlh.adaptive_quality ?? 0.5)}" style="flex:1"><span>${Number(vlh.adaptive_quality ?? 0.5).toFixed(2)}</span></div>
+          <div class="row" style="gap:6px"><button type="button" class="btn btn-sm" id="slVlhSmooth">${esc(l.smooth || 'Smooth')}</button><input type="range" id="slVlhRad" min="1" max="10" step="1" value="${Number(vlh.radius ?? 5)}" style="flex:1"><span>${Number(vlh.radius ?? 5)}</span></div>
+          <label class="row" style="gap:6px"><input type="checkbox" id="slVlhKeepMin" ${vlh.keep_min ? 'checked' : ''}><span class="subtext">${esc(l.keep_min || 'Keep min')}</span></label>
+          <select class="select" id="slVlhAction">${acts.map((a, i) => `<option value="${i}" ${i === Number(vlh.touch_action) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+          <div><div class="row-between"><span class="subtext">${esc(l.edit_area || 'Edit area')}</span><strong>${Number(vlh.band_width ?? 3).toFixed(1)}</strong></div><input type="range" id="slVlhBand" min="1.5" max="10" step="0.5" value="${Number(vlh.band_width ?? 3)}" style="width:100%"></div>
+          <button type="button" class="btn btn-sm" id="slVlhReset" ${vlh.reset_enabled ? '' : 'disabled'}>${esc(l.reset || 'Reset')}</button>
+        `;
+      }
+      return `<div class="slicer-gizmo-panel">${inner}</div>`;
+    };
+
+    const buildSectionPopoverHtml = () => {
+      if (sl.mode !== 'full' || st.previewShown || !sl.sectionOpen) return '';
+      const ss = sl.sectionState || {};
+      const ratio = Number(ss.ratio ?? 0);
+      return `
+        <div class="slicer-section-popover">
+          <div class="row-between"><strong>${esc(s.slicerSectionView || 'Section View')}</strong><button type="button" class="btn btn-sm" id="slSecCloseBtn">✕</button></div>
+          <input type="range" id="slSecRange" min="-1" max="1" step="0.01" value="${ratio}">
+          <div class="row" style="gap:4px">
+            <button type="button" class="btn btn-sm" id="slSecAlignBtn">Align View</button>
+            <button type="button" class="btn btn-sm" id="slSecToggleBtn">Flip</button>
+            <button type="button" class="btn btn-sm" id="slSecResetBtn">Reset</button>
+          </div>
+        </div>
+      `;
+    };
+
+    const buildImexGhostHtml = () => {
+      const gh = sl.imexGhost;
+      if (!gh || st.previewShown) return '';
+      const lanes = gh.lanes || [];
+      return `
+        <div class="slicer-imex-ghost">
+          <div class="row-between" style="margin-bottom:4px">
+            <strong>Head #${Number(gh.head ?? 0) + 1}${gh.filament ? ` • ${esc(gh.filament)}` : ''}</strong>
+            <button type="button" class="btn btn-sm" id="slGhostClose">✕</button>
+          </div>
+          ${lanes.length ? `<div class="slicer-chips-row">${lanes.map((ln, li) => `<button type="button" class="btn btn-sm ${ln.active ? 'btn-primary' : ''} sl-ghost-lane" data-lane="${ln.lane ?? li}">${esc(ln.label || `L${li + 1}`)}</button>`).join('')}</div>` : ''}
+        </div>
+      `;
+    };
+
+    const buildPrinterFilamentSummaryCard = () => {
+      const variants = printer.variants || [];
+      const bed = printer.bed_type || {};
+      const bedTypes = bed.types || [];
+      const mixed = area.mixed || [];
+      return `
+        <div class="card col-stack" style="gap:8px">
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <strong>${esc(s.slicerPrinter || 'Printer')} & ${esc(s.slicerFilaments || 'Filaments')} (${physical.length})</strong>
+            <div class="row" style="gap:4px;flex-wrap:wrap">
+              <button class="btn btn-sm" id="slWizardBtn" type="button">${esc(s.slicerWizardBtn || 'Printers...')}</button>
+              <button class="btn btn-sm" id="slCreatePrinterModalBtn" type="button">${esc(s.slicerCreatePrinterBtn || '+ Printer...')}</button>
+              ${hasKlipper ? `<button class="btn btn-sm" id="slSyncHostBtn" type="button">${esc(s.slicerSyncHost || 'Sync Host')}</button>` : ''}
+              ${hasKlipper ? `<button class="btn btn-sm" id="slSyncBedBtn" type="button">${esc(s.slicerSyncBed || 'Sync Bed')}</button>` : ''}
+              ${hasKlipper ? `<button class="btn btn-sm btn-primary" id="slSyncFilamentsBtn" type="button">${esc(syncFilamentsLabel)}</button>` : ''}
+              ${hasKlipper && aceSlots.length > 0 && hasMultiHeads ? `<button class="btn btn-sm" id="slSyncHeadsBtn" type="button">${esc(s.slicerSyncHeadsOnly || 'Heads only')}</button>` : ''}
+              ${area.purge_mode ? `<button class="btn btn-sm" id="slPurgeModeBtn" type="button">${esc(s.slicerPurgeMode || 'Purge mode')}</button>` : ''}
+            </div>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <div style="flex:1;min-width:160px">${buildPresetSelectHtml(printerList, printer.name || '', 'slFullPrinterQuickSel')}</div>
+            ${variants.length > 1 ? `
+              <select class="select" id="slVariantSel" style="max-width:110px" title="${esc(s.slicerVariant || 'Variant')}">
+                ${variants.map(v => `<option value="${esc(v.name)}" ${v.name === printer.name ? 'selected' : ''}>${esc(v.variant || v.name)}</option>`).join('')}
+              </select>
+            ` : ''}
+            ${bedTypes.length > 0 ? `
+              <select class="select" id="slBedTypeSel" style="max-width:165px" ${bed.enabled === false ? 'disabled' : ''} title="${esc(s.slicerBedType || 'Plate Type')}">
+                ${bedTypes.map(bt => `<option value="${esc(bt.value)}" ${Number(bt.value) === Number(bed.value) ? 'selected' : ''}>${esc(bt.label || '')}</option>`).join('')}
+              </select>
+            ` : ''}
+          </div>
+          <div class="row-between">
+            <span class="subtext">${esc(s.slicerNozzle || 'Nozzle')}: <strong>${Number(printer.nozzle_diameter || 0.4).toFixed(2).replace(/\.?0+$/, '')} mm</strong></span>
+            <div class="row" style="gap:4px">
+              ${semm && physical.length > 1 ? `<button class="btn btn-sm" id="slFilRemBtn" type="button">−</button>` : ''}
+              ${semm && !area.at_limit ? `<button class="btn btn-sm" id="slFilAddBtn" type="button">+</button>` : ''}
+            </div>
+          </div>
+          <div class="col-stack" style="gap:5px">
+            ${physical.map(slotIdx => {
+              const fl = filaments[slotIdx] || {};
+              const col = /^#[0-9a-fA-F]{6}/.test(fl.color || '') ? fl.color.slice(0, 7) : '#009688';
+              return `
+                <div class="slicer-filament-row">
+                  <label class="slicer-color-btn" style="background:${esc(col)}">
+                    <input type="color" class="sl-fil-color" data-fil-slot="${slotIdx}" value="${esc(col)}">
+                  </label>
+                  <select class="select sl-fil-sel" data-fil-slot="${slotIdx}">
+                    ${(fl.name && !filamentList.some(it => it.name === fl.name) ? [{ name: fl.name, label: fl.name, compatible: false }, ...filamentList] : filamentList).map(it => `<option value="${esc(it.name)}" ${it.name === fl.name ? 'selected' : ''}>${esc(it.label || it.name)}${it.compatible === false ? ' (!)' : ''}</option>`).join('')}
+                  </select>
+                  <button class="btn btn-sm sl-fil-edit" data-fil-name="${esc(fl.name || '')}" title="${esc(s.slicerEditSlot || 'Edit')}" type="button">✎</button>
+                  ${semm && physical.length > 1 ? `<button class="btn btn-sm btn-danger sl-fil-del-slot" data-fil-slot="${slotIdx}" title="${esc(s.delete || 'Delete')}" type="button">✕</button>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+          ${semm && physical.length >= 2 ? `
+            <div class="row-between" style="margin-top:2px">
+              <span class="subtext">${esc(s.slicerMixedFilaments || 'Mixed Filaments')} (${mixed.length})</span>
+              <div class="row" style="gap:4px">
+                ${!area.at_limit ? `<button class="btn btn-sm" id="slMixedAddBtn" type="button">${esc(s.slicerAddMixed || '+ Mixed')}</button>` : ''}
+                ${mixed.length > 0 ? `<button class="btn btn-sm btn-danger" id="slMixedClearBtn" type="button">✕</button>` : ''}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    const previewSectionRows = (preview.legend?.sections || []).flatMap(sec => sec.rows || []);
+    const activeModeIdx = Math.max(0, Math.min(3, Number(cfg?.mode ?? 2)));
+    const calibTests = [
+      ['temp', 'Temperature'],
+      ['max_flowrate', 'Max flowrate'],
+      ['pa', 'Pressure advance'],
+      ['flowrate', 'Flow ratio'],
+      ['retraction', 'Retraction'],
+      ['cornering', 'Cornering'],
+      ['is_freq', 'Input Shaping Freq'],
+      ['is_damp', 'Input Shaping Damp'],
+      ['vfa', 'VFA']
+    ];
+
+    const prevMainScroll = main.scrollTop || 0;
+    const prevSettingsScroll = main.querySelector('.slicer-settings-scroll')?.scrollTop || 0;
+    const prevObjectsScroll = main.querySelector('.slicer-objects-list')?.scrollTop || 0;
+    const prevGizmoScroll = main.querySelector('.slicer-gizmo-panel')?.scrollTop || 0;
+
+    const cloudSt = st.cloud || {};
+    const cloudLogged = !!cloudSt.logged_in;
+    const cloudBtnLabel = cloudLogged ? (cloudSt.name || cloudSt.user_id || s.slicerCloudBtn || 'Orca Cloud') : (s.slicerCloudBtn || 'Orca Cloud');
+
+    main.innerHTML = `
+      <div class="slicer-shell">
+        <div class="slicer-topbar">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <h2 style="margin:0;font-size:18px">${esc(s.slicerTitle || 'OrcaSlicer Web')}</h2>
+            ${st.version ? `<span class="chip">${esc(st.version)}</span>` : ''}
+            ${st.lastSyncMessage ? `<span class="chip chip-success">${esc(st.lastSyncMessage)}</span>` : ''}
+            ${sl.mode === 'full' ? buildFullOrcaMenubarHtml() : ''}
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <div class="slicer-mode-pill">
+              <button type="button" id="slModeQuick" class="${sl.mode === 'quick' ? 'active' : ''}">${esc(s.slicerQuickMode || 'Quick Slice')}</button>
+              <button type="button" id="slModeFull" class="${sl.mode === 'full' ? 'active' : ''}">${esc(s.slicerFullMode || 'Full Orca')}</button>
+            </div>
+            ${sl.mode === 'full' ? `
+              <select class="select" id="slSettingsModeSel" style="max-width:130px;padding:5px 8px;font-size:12px" title="${esc(s.slicerModeLabel || 'Mode')}">
+                <option value="simple" ${activeModeIdx === 0 ? 'selected' : ''}>${esc(s.slicerModeSimple || 'Simple')}</option>
+                <option value="advanced" ${activeModeIdx === 1 ? 'selected' : ''}>${esc(s.slicerModeAdvanced || 'Advanced')}</option>
+                <option value="expert" ${activeModeIdx === 2 ? 'selected' : ''}>${esc(s.slicerModeExpert || 'Expert')}</option>
+                <option value="develop" ${activeModeIdx === 3 ? 'selected' : ''}>${esc(s.slicerModeDevelop || 'Develop')}</option>
+              </select>
+              <select class="select" id="slCalibSel" style="max-width:130px;padding:5px 8px;font-size:12px" ${st.previewShown ? 'disabled' : ''}>
+                <option value="">${esc(s.slicerCalibBtn || 'Calibration')} ▾</option>
+                ${calibTests.map(([k, lbl]) => `<option value="${k}">${esc(lbl)}</option>`).join('')}
+              </select>
+              <button class="btn btn-sm" id="slPrefsBtn" type="button">${esc(s.slicerPrefsBtn || 'Preferences')}</button>
+              <button class="btn btn-sm" id="slHostBtn" type="button">${esc(s.slicerHostBtn || 'Host')}</button>
+              <button class="btn btn-sm ${sl.showPrinterBar ? 'btn-primary' : ''}" id="slTogglePBarBtn" type="button">${esc(s.slicerShowPrinterBar || 'Printer & Filaments')}</button>
+              <button class="btn btn-sm ${sl.widePanel ? 'btn-primary' : ''}" id="slWideToggleBtn" type="button" title="${esc(s.slicerWideSettings || 'Wide panel')}">⬌</button>
+            ` : ''}
+            <button class="btn btn-sm ${st.cloudConflict ? 'btn-danger' : (cloudLogged ? 'btn-tonal' : '')}" id="slCloudBtn" type="button" title="${esc(s.slicerCloudTitle || 'Orca Cloud')}">☁ ${esc(cloudBtnLabel)}${st.cloudConflict ? ' ⚠' : ''}</button>
+            ${cloudLogged ? `<button class="btn btn-sm" id="slCloudQuickSyncBtn" type="button" title="${esc(s.slicerCloudSyncNow || 'Sync now')}">↻</button>` : ''}
+            <button class="btn btn-sm" id="slUndoBtn" type="button" title="${esc(s.slicerUndo || 'Undo')}">↶</button>
+            <button class="btn btn-sm" id="slRedoBtn" type="button" title="${esc(s.slicerRedo || 'Redo')}">↷</button>
+            <button class="btn btn-sm" id="slNewBtn" type="button">${esc(s.slicerNewProject || 'New')}</button>
+            ${hasKlipper ? `<button class="btn btn-sm btn-primary" id="slSyncAllBtn" type="button" ${st.syncBusy ? 'disabled' : ''}>${esc(s.slicerSyncAll || 'Sync Klipper')}</button>` : ''}
+          </div>
+        </div>
+
+        ${st.cloudConflict ? `
+          <div class="banner-warn row-between" style="flex-wrap:wrap;gap:8px">
+            <div>
+              <strong>${esc(s.slicerCloudConflictTitle || 'Orca Cloud Sync Conflict')}:</strong>
+              <span>${esc(st.cloudConflict.text || '')}</span>
+            </div>
+            <div class="row" style="gap:6px">
+              <button class="btn btn-sm btn-primary" id="slCloudBannerPull" type="button">${esc(s.slicerCloudPull || 'Pull from cloud')}</button>
+              <button class="btn btn-sm btn-danger" id="slCloudBannerPush" type="button">${esc(s.slicerCloudPush || 'Force push local')}</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="slicer-workspace ${sl.mode === 'full' ? (sl.widePanel ? 'full-wide' : 'full-mode') : ''}">
+          <div class="card slicer-viewport-card">
+            <div class="slicer-stage" id="slicerStage">
+              <img id="slicerStageImg" class="slicer-stage-img ${sl.vpBlobUrl ? '' : 'hidden'}" ${sl.vpBlobUrl ? `src="${sl.vpBlobUrl}"` : ''} alt="3D Viewport">
+              <div class="slicer-stage-overlays" id="slStageOverlay"></div>
+              <input type="file" id="slFileInput" class="hidden" multiple accept=".stl,.3mf,.obj,.step,.stp,.svg,.zip,.amf">
+
+              <div class="slicer-stage-overlay-top">
+                <div class="slicer-floating-bar">
+                  <button class="btn btn-sm ${!st.previewShown ? 'btn-primary' : ''}" id="slTabPrepare" type="button">${esc(s.slicerPrepare || 'Prepare')}</button>
+                  <button class="btn btn-sm ${st.previewShown ? 'btn-primary' : ''}" id="slTabPreview" type="button" ${st.canExport ? '' : 'disabled'}>${esc(s.slicerPreview || 'Preview')}</button>
+                </div>
+                <div class="slicer-floating-bar">
+                  <button class="btn btn-sm" id="slAddFileBtn" type="button">+ ${esc(s.slicerAddModel || 'Add')}</button>
+                  <button class="btn btn-sm" id="slAddCubeBtn" type="button">${esc(s.slicerAddCube || '+ Cube')}</button>
+                  ${!st.previewShown ? `
+                    <button class="btn btn-sm" id="slArrangeBtn" type="button" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerArrange || 'Arrange')}</button>
+                    <button class="btn btn-sm" id="slOrientBtn" type="button" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerOrient || 'Orient')}</button>
+                    <button class="btn btn-sm" id="slClearBtn" type="button" ${st.hasObjects ? '' : 'disabled'}>${esc(s.slicerClearPlate || 'Clear')}</button>
+                  ` : ''}
+                  <button class="btn btn-sm" id="slViewIso" type="button">${esc(s.slicerViewIso || 'Iso')}</button>
+                  <button class="btn btn-sm" id="slViewTop" type="button">${esc(s.slicerViewTop || 'Top')}</button>
+                  <button class="btn btn-sm" id="slViewFront" type="button">${esc(s.slicerViewFront || 'Front')}</button>
+                  <button class="btn btn-sm" id="slCenterBtn" type="button" title="${esc(s.slicerCenterView || 'Center')}">⌖</button>
+                </div>
+              </div>
+
+              ${buildStageGizmoRailHtml()}
+              ${buildStageGizmoPanelHtml()}
+              ${buildSectionPopoverHtml()}
+              ${buildImexGhostHtml()}
+
+              ${(!st.hasObjects && !st.previewShown) ? `
+                <div class="slicer-stage-empty">
+                  <div style="font-weight:700">${esc(s.slicerDropHint || 'Drop STL / 3MF / OBJ / STEP / SVG / ZIP')}</div>
+                  <div class="row">
+                    <button class="btn btn-primary btn-sm" id="slEmptyUploadBtn" type="button">${esc(s.slicerAddModel || 'Add model')}</button>
+                    <button class="btn btn-sm" id="slEmptyCubeBtn" type="button">${esc(s.slicerAddCube || '+ Cube')}</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${st.slicing ? `
+                <div class="slicer-stage-progress">
+                  <div class="row-between" style="margin-bottom:6px">
+                    <strong id="slStageProgText">${esc(st.sliceEvent?.text || s.slicerSlicing || 'Slicing...')}</strong>
+                    <span id="slStageProgPct">${Math.max(0, Math.min(100, st.sliceEvent?.percent || 0))}%</span>
+                  </div>
+                  <div class="progress-bar"><div class="progress-fill" id="slStageProgBar" style="width:${Math.max(0, Math.min(100, st.sliceEvent?.percent || 0))}%"></div></div>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="row-between">
+              <span class="subtext">${esc(s.slicerViewportHint || 'Drag = Orbit • Shift/Right = Pan • Wheel = Zoom • Click = Select')}</span>
+              <span class="subtext">${esc(s.slicerPlateLabel || 'Plate')} ${curPlate + 1}/${Math.max(1, plates.length)}</span>
+            </div>
+
+            ${st.previewShown && layers.length > 0 ? `
+              <div class="slicer-layer-bar">
+                <strong>${esc(s.slicerLayers || 'Layers')}</strong>
+                <input type="range" id="slLayerRange" min="0" max="${Math.max(0, layers.length - 1)}" value="${Math.min(lr[1] ?? (layers.length - 1), layers.length - 1)}">
+                <span id="slLayerReadout" style="font-weight:700">${(lr[1] ?? (layers.length - 1)) + 1}/${layers.length} (${Number(layers[Math.min(lr[1] ?? (layers.length - 1), layers.length - 1)] || 0).toFixed(2)} mm)</span>
+                ${viewTypes.length > 0 ? `
+                  <select class="select" id="slViewTypeSel" style="max-width:190px">
+                    ${viewTypes.map(vt => `<option value="${esc(vt.id)}" ${vt.id === curViewType ? 'selected' : ''}>${esc(vt.name || vt.label || vt.id)}</option>`).join('')}
+                  </select>
+                ` : ''}
+              </div>
+              ${previewSectionRows.length > 0 ? `
+                <div class="slicer-legend-grid">
+                  ${previewSectionRows.map(row => {
+                    const col = Array.isArray(row.color) ? `rgb(${row.color[0]},${row.color[1]},${row.color[2]})` : '#888';
+                    const lbl = (row.cols || []).join(' • ');
+                    return `<span class="slicer-legend-chip" style="${row.visible === false ? 'opacity:0.45;' : ''}${row.toggle ? 'cursor:pointer;' : ''}" ${row.toggle ? `data-legend-toggle="${esc(JSON.stringify(row.toggle))}"` : ''}><span class="slicer-legend-swatch" style="background:${col}"></span>${esc(lbl)}</span>`;
+                  }).join('')}
+                </div>
+              ` : ''}
+            ` : ''}
+          </div>
+
+          <div class="slicer-sidebar">
+            ${summaryPairs.length > 0 ? `
+              <div class="card col-stack" style="gap:8px">
+                <strong>${esc(s.slicerResult || 'Slice Result')}</strong>
+                <div class="grid-3">
+                  ${summaryPairs.map(([k, v]) => `
+                    <div class="card-inset">
+                      <div class="subtext">${esc(k)}</div>
+                      <div style="font-weight:800;color:var(--primary)">${esc(v)}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${st.sliceResult?.state === 'error' ? `<div class="banner-error">${esc(st.sliceResult.text || 'Slice failed')}</div>` : ''}
+            ${(st.sliceWarnings || []).length > 0 ? `<div class="banner-warn">${st.sliceWarnings.map(w => esc(w)).join('<br>')}</div>` : ''}
+
+            ${sl.mode === 'quick' ? `
+              <div class="card col-stack" style="gap:8px">
+                <div class="row-between" style="flex-wrap:wrap;gap:6px">
+                  <strong>${esc(s.slicerPrinter || 'Printer')}</strong>
+                  <div class="row" style="gap:4px;flex-wrap:wrap">
+                    <button class="btn btn-sm" id="slWizardBtn" type="button">${esc(s.slicerWizardBtn || 'Printers...')}</button>
+                    <button class="btn btn-sm" id="slCreatePrinterModalBtn" type="button">${esc(s.slicerCreatePrinterBtn || '+ Printer...')}</button>
+                    ${hasKlipper ? `<button class="btn btn-sm" id="slSyncHostBtn" type="button">${esc(s.slicerSyncHost || 'Sync Host')}</button>` : ''}
+                    ${hasKlipper ? `<button class="btn btn-sm" id="slSyncBedBtn" type="button">${esc(s.slicerSyncBed || 'Sync Bed')}</button>` : ''}
+                    ${hasKlipper ? `<button class="btn btn-sm" id="slCreatePrinterBtn" type="button">${esc(s.slicerCreateKlipperPrinter || 'From Klipper')}</button>` : ''}
+                  </div>
+                </div>
+                ${buildPresetSelectHtml(printerList, printer.name || '', 'slQuickPrinterSel')}
+                <div class="subtext">
+                  ${esc(s.slicerNozzle || 'Nozzle')}: <strong>${Number(printer.nozzle_diameter || 0.4).toFixed(2).replace(/\.?0+$/, '')} mm</strong>
+                  ${hasKlipper ? ` • Klipper: ${Math.round((appState.printer?.bedMaxX || 220) - (appState.printer?.bedMinX || 0))}×${Math.round((appState.printer?.bedMaxY || 220) - (appState.printer?.bedMinY || 0))} mm` : ''}
+                </div>
+              </div>
+
+              <div class="card col-stack" style="gap:8px">
+                <div class="row-between">
+                  <strong>${esc(s.slicerFilaments || 'Filaments')} (${physical.length})</strong>
+                  <div class="row" style="gap:4px">
+                    ${hasKlipper ? `<button class="btn btn-sm btn-primary" id="slSyncFilamentsBtn" type="button">${esc(syncFilamentsLabel)}</button>` : ''}
+                    ${hasKlipper && aceSlots.length > 0 && hasMultiHeads ? `<button class="btn btn-sm" id="slSyncHeadsBtn" type="button">${esc(s.slicerSyncHeadsOnly || 'Heads only')}</button>` : ''}
+                    ${semm && physical.length > 1 ? `<button class="btn btn-sm" id="slFilRemBtn" type="button">−</button>` : ''}
+                    ${semm && !area.at_limit ? `<button class="btn btn-sm" id="slFilAddBtn" type="button">+</button>` : ''}
+                  </div>
+                </div>
+                ${(aceSlots.length > 0 || externalLoadedHeads.length > 0) ? `
+                  <div class="slicer-ace-strip">
+                    ${aceSlots.map((as, idx) => {
+                      const real = hasRealAceSlot(as);
+                      const empty = !real || (String(as.status || '').toLowerCase() === 'empty' && !as.material);
+                      const rawCss = as.colorCss || (as.colorHex != null ? `#${(Number(as.colorHex) & 0xFFFFFF).toString(16).padStart(6, '0')}` : '');
+                      const hex = empty ? '#7A8288' : (/^#[0-9a-fA-F]{6}$/.test(rawCss) ? rawCss : '#7A8288');
+                      return `<span class="slicer-ace-chip"><span class="slicer-legend-swatch" style="background:${esc(hex)}"></span>#${idx + 1} ${empty ? esc(s.slicerSlotEmpty || 'Empty') : esc(as.material || 'PLA')}</span>`;
+                    }).join('')}
+                    ${externalLoadedHeads.map(th => {
+                      const rawCss = th.filamentColorCss || (th.filamentColorHex != null ? `#${(Number(th.filamentColorHex) & 0xFFFFFF).toString(16).padStart(6, '0')}` : '');
+                      const hex = /^#[0-9a-fA-F]{6}$/.test(rawCss) ? rawCss : '#009688';
+                      return `<span class="slicer-ace-chip"><span class="slicer-legend-swatch" style="background:${esc(hex)}"></span>${esc(th.label || `T${th.index}`)} ${esc(th.filamentMaterial || 'PLA')}</span>`;
+                    }).join('')}
+                  </div>
+                ` : ''}
+                <div class="col-stack" style="gap:6px">
+                  ${physical.map(slotIdx => {
+                    const fl = filaments[slotIdx] || {};
+                    const col = /^#[0-9a-fA-F]{6}/.test(fl.color || '') ? fl.color.slice(0, 7) : '#009688';
+                    return `
+                      <div class="slicer-filament-row">
+                        <label class="slicer-color-btn" style="background:${esc(col)}">
+                          <input type="color" class="sl-fil-color" data-fil-slot="${slotIdx}" value="${esc(col)}">
+                        </label>
+                        <select class="select sl-fil-sel" data-fil-slot="${slotIdx}">
+                          ${(fl.name && !filamentList.some(it => it.name === fl.name) ? [{ name: fl.name, label: fl.name, compatible: false }, ...filamentList] : filamentList).map(it => `<option value="${esc(it.name)}" ${it.name === fl.name ? 'selected' : ''}>${esc(it.label || it.name)}${it.compatible === false ? ' (!)' : ''}</option>`).join('')}
+                        </select>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <div class="card col-stack" style="gap:10px">
+                <div class="row-between">
+                  <strong>${esc(s.slicerQuickSettings || 'Quick Settings')}</strong>
+                  <button class="btn btn-sm" id="slOpenFullPrintBtn" type="button">${esc(s.slicerAllSettings || 'All settings')}</button>
+                </div>
+                ${buildPresetSelectHtml(processList, process.name || '', 'slQuickProcessSel')}
+                ${cfg ? `
+                  <div>
+                    <div class="row-between" style="margin-bottom:4px"><span class="subtext">${esc(s.slicerLayerHeight || 'Layer height')}</span><strong>${esc(layerVal)} mm</strong></div>
+                    <div class="slicer-chips-row">
+                      ${['0.12', '0.16', '0.20', '0.24', '0.28'].map(lh => `
+                        <button class="btn btn-sm ${Math.abs(parseFloat(layerVal) - parseFloat(lh)) < 0.005 ? 'btn-primary' : ''}" data-q-layer="${lh}" type="button">${lh} mm</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <div>
+                    <div class="row-between" style="margin-bottom:4px"><span class="subtext">${esc(s.slicerInfill || 'Infill')}</span><strong>${infillPct}%</strong></div>
+                    <div class="slicer-chips-row">
+                      ${['10', '15', '20', '40', '100'].map(inf => `
+                        <button class="btn btn-sm ${Number(inf) === infillPct ? 'btn-primary' : ''}" data-q-infill="${inf}${infillUsesPct ? '%' : ''}" type="button">${inf}%</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <div class="row-between">
+                    <div>
+                      <div class="subtext" style="margin-bottom:4px">${esc(s.slicerWalls || 'Wall loops')}</div>
+                      <div class="row" style="gap:6px">
+                        <button class="btn btn-sm" id="slWallDec" type="button">−</button>
+                        <strong>${wallLoops}</strong>
+                        <button class="btn btn-sm" id="slWallInc" type="button">+</button>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="subtext" style="margin-bottom:4px">${esc(s.slicerSupports || 'Supports')}</div>
+                      <label class="row" style="cursor:pointer">
+                        <input type="checkbox" id="slSupToggle" ${supportOn ? 'checked' : ''}>
+                        <span>${esc(supportOn ? (s.slicerEnabled || 'On') : (s.slicerDisabled || 'Off'))}</span>
+                      </label>
+                    </div>
+                  </div>
+                  ${supportOn && sl.schema?.support_type ? `
+                    <div>
+                      <div class="subtext" style="margin-bottom:4px">${esc(s.slicerSupportType || 'Support type')}</div>
+                      <div class="slicer-chips-row">
+                        ${(sl.schema.support_type.enum_values || ['normal(auto)', 'tree(auto)']).map((v, i) => `
+                          <button class="btn btn-sm ${v === curSupType ? 'btn-primary' : ''}" data-q-suptype="${esc(v)}" type="button">${esc((sl.schema.support_type.enum_labels || [])[i] || v)}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                  ${sl.schema?.brim_type ? `
+                    <div>
+                      <div class="subtext" style="margin-bottom:4px">${esc(s.slicerBrim || 'Brim')}</div>
+                      <div class="slicer-chips-row">
+                        ${(sl.schema.brim_type.enum_values || ['no_brim', 'outer_only', 'auto_brim']).slice(0, 4).map((v, i) => `
+                          <button class="btn btn-sm ${v === curBrim ? 'btn-primary' : ''}" data-q-brim="${esc(v)}" type="button">${esc((sl.schema.brim_type.enum_labels || [])[i] || v)}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                ` : `<div class="row"><div class="spinner"></div><span class="subtext">${esc(s.loading || 'Loading...')}</span></div>`}
+              </div>
+            ` : `
+              ${sl.showPrinterBar ? buildPrinterFilamentSummaryCard() : ''}
+              <div class="card col-stack" style="gap:10px">
+                <div class="slicer-subtabs">
+                  ${[
+                    ['process', s.slicerTabProcess || 'Process'],
+                    ['filament', s.slicerTabFilament || 'Filament'],
+                    ['printer', s.slicerTabPrinter || 'Printer'],
+                    ['objects', s.slicerTabObjects || 'Objects'],
+                    ['view', s.slicerTabView || 'View']
+                  ].map(([id, lbl]) => `
+                    <button class="btn btn-sm ${sl.fullTab === id ? 'btn-primary' : ''}" data-sl-subtab="${id}" type="button">${esc(lbl)}</button>
+                  `).join('')}
+                </div>
+                ${sl.fullTab === 'objects' ? buildObjectsHtml() : sl.fullTab === 'view' ? buildViewOptionsHtml() : buildFullSettingsHtml()}
+              </div>
+            `}
+
+            <div class="slicer-action-bar">
+              ${st.slicing ? `
+                <div style="flex:1;min-width:160px">
+                  <div class="subtext" id="slBarProgText">${esc(st.sliceEvent?.text || s.slicerSlicing || 'Slicing...')}</div>
+                  <div class="progress-bar" style="margin-top:4px"><div class="progress-fill" id="slBarProgBar" style="width:${Math.max(0, Math.min(100, st.sliceEvent?.percent || 0))}%"></div></div>
+                </div>
+                <button class="btn btn-danger" id="slCancelSliceBtn" type="button">${esc(s.slicerCancelSlice || 'Cancel')}</button>
+              ` : `
+                <div class="row" style="flex:1;gap:6px">
+                  <button class="btn btn-primary" id="slSliceBtn" type="button" ${st.hasObjects ? '' : 'disabled'}>
+                    ${esc(st.canExport && !st.previewShown ? (s.slicerPreview || 'Preview') : st.canExport ? (s.slicerReslice || 'Re-slice') : (s.slicerSlice || 'Slice'))}
+                  </button>
+                  ${hasKlipper ? `<button class="btn btn-primary" id="slSlicePrintBtn" type="button" ${st.hasObjects ? '' : 'disabled'}>${esc(st.canExport ? (s.startPrint || 'Print') : (s.slicerSliceAndPrint || 'Slice & Print'))}</button>` : ''}
+                  ${hasKlipper && st.canExport ? `<button class="btn" id="slUploadKlipperBtn" type="button">${esc(s.slicerUploadKlipper || 'Upload')}</button>` : ''}
+                </div>
+                ${st.canExport ? `
+                  <div class="row" style="gap:6px">
+                    <button class="btn btn-sm" id="slExportGcodeBtn" type="button">${esc(s.slicerExportGcode || 'G-code')}</button>
+                    <button class="btn btn-sm" id="slExport3mfBtn" type="button">3MF</button>
+                  </div>
+                ` : ''}
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    main.scrollTop = prevMainScroll;
+    const newSettingsScroll = main.querySelector('.slicer-settings-scroll');
+    if (newSettingsScroll) newSettingsScroll.scrollTop = prevSettingsScroll;
+    const newObjectsScroll = main.querySelector('.slicer-objects-list');
+    if (newObjectsScroll) newObjectsScroll.scrollTop = prevObjectsScroll;
+    const newGizmoScroll = main.querySelector('.slicer-gizmo-panel');
+    if (newGizmoScroll) newGizmoScroll.scrollTop = prevGizmoScroll;
+
+    // Bind interactive viewport pointer, wheel, and drag-and-drop events
+    const stage = document.getElementById('slicerStage');
+    const fileInput = document.getElementById('slFileInput');
+    if (fileInput) {
+      fileInput.onchange = (e) => uploadSlicerFiles(e.target.files);
+    }
+    if (stage) {
+      stage.addEventListener('contextmenu', async (e) => {
+        e.preventDefault();
+        if (st.previewShown) return;
+        const sz = slicerStageSize(false);
+        const { px, py } = slicerStageCoords(stage.getBoundingClientRect(), e.clientX, e.clientY, sz);
+        try {
+          const res = await apiJson('/api/slicer/viewport/action', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'right_click', x: px, y: py, w: sz.w, h: sz.h })
+          });
+          if (res.state) sl.state = res.state;
+          if (res.overlay) sl.overlay = res.overlay;
+          if (res.ui === 'imex_mode' && res.imexMenu) {
+            openSlicerImexModeModal({ plate: res.plate, ...(res.imexMenu) });
+          } else if (res.imex_mode) {
+            openSlicerImexModeModal(res.imex_mode);
+          } else if (res.handled) {
+            sl.gizmoDataKey = '';
+            renderSlicerTab(true);
+          } else if (res.menu?.items) {
+            showSlicerContextMenu(e.clientX, e.clientY, res.menu.items);
+            await fetchViewportFrame(false);
+          }
+        } catch (_) {}
+      });
+      stage.addEventListener('dblclick', async (e) => {
+        if (e.target.closest('.slicer-floating-bar, .slicer-gizmo-rail, .slicer-gizmo-panel, .slicer-gizmo-pill, .slicer-section-popover, .slicer-imex-ghost, .slicer-stage-empty, .slicer-stage-progress, .slicer-ov-plate, .slicer-ov-measure')) return;
+        const sz = slicerStageSize(false);
+        const { px, py } = slicerStageCoords(stage.getBoundingClientRect(), e.clientX, e.clientY, sz);
+        try {
+          await sendVpFrameAction({ action: 'double_tap', x: px, y: py, w: sz.w, h: sz.h }, { interactive: false, skipState: true, settleMs: 0 });
+        } catch (_) {}
+      });
+      stage.addEventListener('dragover', e => {
+        e.preventDefault();
+        stage.classList.add('dragover');
+      });
+      stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
+      stage.addEventListener('drop', e => {
+        e.preventDefault();
+        stage.classList.remove('dragover');
+        if (e.dataTransfer?.files?.length) uploadSlicerFiles(e.dataTransfer.files);
+      });
+      stage.addEventListener('pointerdown', async (e) => {
+        if (e.target.closest('.slicer-floating-bar, .slicer-gizmo-rail, .slicer-gizmo-panel, .slicer-gizmo-pill, .slicer-section-popover, .slicer-imex-ghost, .slicer-stage-empty, .slicer-stage-progress, .slicer-ov-plate, .slicer-ov-measure')) return;
+        stage.setPointerCapture(e.pointerId);
+        const rect = stage.getBoundingClientRect();
+        const szCrisp = slicerStageSize(false);
+        const szInt = slicerStageSize(true);
+        const { px, py } = slicerStageCoords(rect, e.clientX, e.clientY, szCrisp);
+        const isPaint = !st.previewShown && e.button === 0 && !e.shiftKey && SLICER_PAINT_GIZMOS.has(st.activeGizmo || '');
+        const isVlh = !st.previewShown && e.button === 0 && !e.shiftKey && st.activeGizmo === 'Variable layer height';
+        const mode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : isPaint ? 'paint' : isVlh ? 'vlh' : 'orbit';
+        const dragState = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          moved: false,
+          mode,
+          draggingObj: false,
+          vlhStarted: false,
+          busy: false,
+          w: szCrisp.w,
+          h: szCrisp.h,
+          intW: szInt.w,
+          intH: szInt.h,
+          px, py
+        };
+        sl.vpDrag = dragState;
+        if (mode === 'paint') {
+          try {
+            const cInt = slicerStageCoords(rect, e.clientX, e.clientY, szInt);
+            await sendVpFrameAction(
+              { action: 'paint_tap', x: cInt.px, y: cInt.py, w: szInt.w, h: szInt.h },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          } catch (_) {}
+          return;
+        }
+        if (mode === 'vlh') {
+          try {
+            const res = await apiJson('/api/slicer/viewport/action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'vlh_press', x: px, y: py, w: szCrisp.w, h: szCrisp.h })
+            });
+            if (res.started && sl.vpDrag === dragState) {
+              dragState.vlhStarted = true;
+              await fetchViewportFrame(true);
+              return;
+            }
+            dragState.mode = 'orbit';
+          } catch (_) { dragState.mode = 'orbit'; }
+        }
+        if (dragState.mode === 'orbit' && !st.previewShown && st.hasObjects) {
+          try {
+            const res = await apiJson('/api/slicer/viewport/action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'drag_start', x: px, y: py, w: szCrisp.w, h: szCrisp.h })
+            });
+            if (res.started && sl.vpDrag === dragState) {
+              dragState.draggingObj = true;
+            }
+          } catch (_) {}
+        }
+      });
+      stage.addEventListener('pointermove', async (e) => {
+        const d = sl.vpDrag;
+        if (!d || d.id !== e.pointerId) return;
+        const dxTot = e.clientX - d.startX;
+        const dyTot = e.clientY - d.startY;
+        if (!d.moved && Math.hypot(dxTot, dyTot) > 4) d.moved = true;
+        const rect = stage.getBoundingClientRect();
+        const intSz = { w: d.intW, h: d.intH };
+        const { px, py, sx, sy } = slicerStageCoords(rect, e.clientX, e.clientY, intSz);
+        if (d.mode === 'paint') {
+          if (d.busy) return;
+          d.busy = true;
+          try {
+            await sendVpFrameAction(
+              { action: 'paint_tap', x: px, y: py, w: intSz.w, h: intSz.h },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          } catch (_) {} finally { d.busy = false; }
+          return;
+        }
+        if (d.vlhStarted) {
+          if (d.busy) return;
+          d.busy = true;
+          try {
+            await sendVpFrameAction(
+              { action: 'vlh_move', x: px, y: py, w: intSz.w, h: intSz.h },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          } catch (_) {} finally { d.busy = false; }
+          return;
+        }
+        if (!d.moved || d.busy) return;
+        const dx = (e.clientX - d.lastX) * sx;
+        const dy = (e.clientY - d.lastY) * sy;
+        d.lastX = e.clientX;
+        d.lastY = e.clientY;
+        d.busy = true;
+        try {
+          if (d.draggingObj) {
+            await sendVpFrameAction(
+              { action: 'drag_move', x: px, y: py, w: intSz.w, h: intSz.h },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          } else {
+            await sendVpFrameAction(
+              { action: d.mode, dx, dy, w: intSz.w, h: intSz.h },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          }
+        } catch (_) {
+        } finally {
+          d.busy = false;
+        }
+      });
+      const finishPointer = async (e) => {
+        const d = sl.vpDrag;
+        if (!d || d.id !== e.pointerId) return;
+        sl.vpDrag = null;
+        try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+        const rect = stage.getBoundingClientRect();
+        const { px, py } = slicerStageCoords(rect, e.clientX, e.clientY, { w: d.w, h: d.h });
+        if (d.vlhStarted) {
+          if (sl.vpSettleTimer) { clearTimeout(sl.vpSettleTimer); sl.vpSettleTimer = null; }
+          try {
+            const res = await apiJson('/api/slicer/viewport/action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'vlh_release', w: d.w, h: d.h })
+            });
+            if (res.state) sl.state = res.state;
+            if (res.overlay) sl.overlay = res.overlay;
+            sl.gizmoDataKey = '';
+            renderSlicerTab(true);
+          } catch (_) {}
+          return;
+        }
+        if (d.mode === 'paint') {
+          if (sl.vpSettleTimer) { clearTimeout(sl.vpSettleTimer); sl.vpSettleTimer = null; }
+          await fetchViewportFrame(false);
+          return;
+        }
+        if (d.draggingObj) {
+          if (sl.vpSettleTimer) { clearTimeout(sl.vpSettleTimer); sl.vpSettleTimer = null; }
+          try {
+            const res = await apiJson('/api/slicer/viewport/action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'drag_end', w: d.w, h: d.h })
+            });
+            if (res.state) sl.state = res.state;
+            if (res.overlay) sl.overlay = res.overlay;
+            sl.gizmoDataKey = '';
+            sl.gizmoInfoKey = '';
+            renderSlicerTab(true);
+          } catch (_) {}
+          return;
+        }
+        if (!d.moved && e.button === 0) {
+          try {
+            const res = await apiJson('/api/slicer/viewport/action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'pick', x: px, y: py, add: e.ctrlKey || e.metaKey, w: d.w, h: d.h })
+            });
+            if (res.state) sl.state = res.state;
+            if (res.overlay) sl.overlay = res.overlay;
+            const psIdx = res.openPlateSettings ?? res.plate_settings;
+            if (psIdx != null) {
+              openSlicerPlateDialog(Number(psIdx));
+            } else if (res.imex_ghost) {
+              sl.imexGhost = res.imex_ghost;
+              renderSlicerTab(true);
+            } else if (res.handled) {
+              sl.gizmoDataKey = '';
+              renderSlicerTab(true);
+            } else {
+              sl.imexGhost = null;
+              sl.gizmoDataKey = '';
+              sl.gizmoInfoKey = '';
+              renderSlicerTab(true);
+            }
+          } catch (_) {}
+        }
+      };
+      stage.addEventListener('pointerup', finishPointer);
+      stage.addEventListener('pointercancel', finishPointer);
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const step = e.deltaY < 0 ? 1.15 : 0.87;
+        sl.vpWheelFactor = (sl.vpWheelFactor || 1) * step;
+        sl.vpWheelPt = { clientX: e.clientX, clientY: e.clientY };
+        const drainWheel = async () => {
+          if (sl.vpWheelBusy) return;
+          sl.vpWheelBusy = true;
+          try {
+            while (sl.vpWheelFactor && Math.abs(sl.vpWheelFactor - 1) > 0.001) {
+              const factor = sl.vpWheelFactor;
+              const pt = sl.vpWheelPt || { clientX: e.clientX, clientY: e.clientY };
+              sl.vpWheelFactor = 1;
+              const sz = slicerStageSize(true);
+              const { px, py } = slicerStageCoords(stage.getBoundingClientRect(), pt.clientX, pt.clientY, sz);
+              await sendVpFrameAction(
+                { action: 'zoom', factor, x: px, y: py, w: sz.w, h: sz.h },
+                { interactive: true, skipState: true, settleMs: 200 }
+              );
+            }
+          } catch (_) {
+          } finally {
+            sl.vpWheelBusy = false;
+            if (sl.vpWheelFactor && Math.abs(sl.vpWheelFactor - 1) > 0.001) drainWheel();
+          }
+        };
+        drainWheel();
+      }, { passive: false });
+    }
+
+    // Bind topbar & stage toolbar actions
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    bind('slModeQuick', () => {
+      sl.mode = 'quick';
+      try { localStorage.setItem('kc_slicer_mode', 'quick'); } catch (_) {}
+      apiJson('/api/settings', { method: 'POST', body: JSON.stringify({ slicerMode: 'quick' }) }).catch(() => {});
+      renderSlicerTab(true);
+    });
+    bind('slModeFull', async () => {
+      sl.mode = 'full';
+      try { localStorage.setItem('kc_slicer_mode', 'full'); } catch (_) {}
+      apiJson('/api/settings', { method: 'POST', body: JSON.stringify({ slicerMode: 'full' }) }).catch(() => {});
+      await promoteFullOrcaToExpertIfNeeded(sl.fullConfig || sl.quickConfig || { mode: 0 });
+      renderSlicerTab(true);
+    });
+    const settingsModeSel = document.getElementById('slSettingsModeSel');
+    if (settingsModeSel) {
+      settingsModeSel.onchange = async (e) => {
+        sl.userPickedMode = true;
+        try {
+          const r = await apiJson('/api/slicer/mode', { method: 'POST', body: JSON.stringify({ mode: e.target.value }) });
+          if (r.state) sl.state = r.state;
+          sl.fullConfigKey = '';
+          sl.quickConfig = null;
+          sl.fullConfig = null;
+          renderSlicerTab(true);
+        } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+      };
+    }
+    const calibSel = document.getElementById('slCalibSel');
+    if (calibSel) {
+      calibSel.onchange = (e) => {
+        const kind = e.target.value;
+        e.target.value = '';
+        if (kind) openSlicerCalibModal(kind);
+      };
+    }
+    bind('slPrefsBtn', () => openSlicerPrefsModal());
+    bind('slHostBtn', () => openSlicerHostModal());
+    bind('slCloudBtn', () => openSlicerCloudModal());
+    bind('slCloudQuickSyncBtn', async () => {
+      try {
+        const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'sync' }) });
+        if (res.state) sl.state = res.state;
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        toast(s.slicerCloudBtn || 'Orca Cloud', 'OK', 'success');
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerCloudBtn || 'Orca Cloud', e.message, 'error'); }
+    });
+    const resolveBannerConflict = async (mode) => {
+      if (!st.cloudConflict) return;
+      try {
+        const res = await apiJson('/api/slicer/cloud', { method: 'POST', body: JSON.stringify({ action: 'conflict', id: st.cloudConflict.id, mode }) });
+        if (res.state) sl.state = res.state;
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerCloudBtn || 'Orca Cloud', e.message, 'error'); }
+    };
+    bind('slCloudBannerPull', () => resolveBannerConflict(0));
+    bind('slCloudBannerPush', () => resolveBannerConflict(1));
+    bind('slTogglePBarBtn', () => {
+      sl.showPrinterBar = !sl.showPrinterBar;
+      renderSlicerTab(true);
+    });
+    bind('slWideToggleBtn', () => {
+      sl.widePanel = !sl.widePanel;
+      try { localStorage.setItem('kc_slicer_wide', sl.widePanel ? '1' : '0'); } catch (_) {}
+      renderSlicerTab(true);
+    });
+    bind('slUndoBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'undo' }); sl.fullConfigKey = ''; renderSlicerTab(true); });
+    bind('slRedoBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'redo' }); sl.fullConfigKey = ''; renderSlicerTab(true); });
+    bind('slNewBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'new' }); sl.selectedObj = null; sl.fullConfigKey = ''; renderSlicerTab(true); });
+    bind('slSyncAllBtn', async () => {
+      try {
+        const res = await apiJson('/api/slicer/sync', { method: 'POST', body: JSON.stringify({ mode: 'all' }) });
+        if (res.state) sl.state = res.state;
+        sl.fullConfigKey = '';
+        toast(s.slicerTitle || 'OrcaSlicer', res.message || 'OK', 'success');
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slAddFileBtn', () => fileInput?.click());
+    bind('slEmptyUploadBtn', () => fileInput?.click());
+    const doAddCube = async () => {
+      try {
+        await slicerPost('/api/slicer/primitive');
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    };
+    bind('slAddCubeBtn', doAddCube);
+    bind('slEmptyCubeBtn', doAddCube);
+    bind('slArrangeBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'arrange' }); renderSlicerTab(true); });
+    bind('slOrientBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'orient' }); renderSlicerTab(true); });
+    bind('slClearBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'clear' }); sl.selectedObj = null; renderSlicerTab(true); });
+    const doVp = async (payload) => {
+      if (payload.action === 'view' || payload.action === 'zoom_to' || payload.action === 'single_sided') {
+        await sendVpFrameAction(payload, { interactive: false, skipState: true, settleMs: 0 });
+        return;
+      }
+      const { w, h } = slicerStageSize(false);
+      const res = await apiJson('/api/slicer/viewport/action', { method: 'POST', body: JSON.stringify({ ...payload, w, h }) });
+      if (res.state) sl.state = res.state;
+      if (res.overlay) sl.overlay = res.overlay;
+      renderSlicerTab(true);
+    };
+    bind('slTabPrepare', () => doVp({ action: 'preview_toggle', shown: false }));
+    bind('slTabPreview', () => { if (st.canExport) doVp({ action: 'preview_toggle', shown: true }); });
+    bind('slViewIso', () => doVp({ action: 'view', name: 'iso' }));
+    bind('slViewTop', () => doVp({ action: 'view', name: 'top' }));
+    bind('slViewFront', () => doVp({ action: 'view', name: 'front' }));
+    bind('slCenterBtn', () => doVp({ action: 'zoom_to', what: (selection.length && !st.previewShown) ? 'selection' : 'plate' }));
+
+    // Preview layer slider, view type & legend toggles
+    const layerInput = document.getElementById('slLayerRange');
+    if (layerInput) {
+      const pushLayerPreview = async (idx, isFinal) => {
+        if (sl.layerBusy && !isFinal) {
+          sl.layerPending = idx;
+          return;
+        }
+        sl.layerBusy = true;
+        try {
+          if (isFinal) {
+            sl.layerPending = null;
+            if (sl.state?.preview) sl.state.preview.layer_range = [0, idx];
+            await sendVpFrameAction(
+              { action: 'preview_set', args: { layer_range: [0, idx] } },
+              { interactive: false, skipState: true, settleMs: 0 }
+            );
+          } else {
+            await sendVpFrameAction(
+              { action: 'preview_set', args: { layer_range: [0, idx] } },
+              { interactive: true, skipState: true, settleMs: 180 }
+            );
+          }
+        } catch (_) {
+        } finally {
+          sl.layerBusy = false;
+          if (sl.layerPending != null && sl.layerPending !== idx) {
+            const nxt = sl.layerPending;
+            sl.layerPending = null;
+            pushLayerPreview(nxt, false);
+          }
+        }
+      };
+      layerInput.oninput = (e) => {
+        const idx = Number(e.target.value);
+        const readout = document.getElementById('slLayerReadout');
+        if (readout) readout.textContent = `${idx + 1}/${layers.length} (${Number(layers[idx] || 0).toFixed(2)} mm)`;
+        pushLayerPreview(idx, false);
+      };
+      layerInput.onchange = (e) => {
+        const idx = Number(e.target.value);
+        pushLayerPreview(idx, true);
+      };
+    }
+    const vtSel = document.getElementById('slViewTypeSel');
+    if (vtSel) {
+      vtSel.onchange = (e) => doVp({ action: 'preview_set', args: { view_type: Number(e.target.value) } });
+    }
+    document.querySelectorAll('[data-legend-toggle]').forEach(el => {
+      el.onclick = () => {
+        try {
+          const tg = JSON.parse(el.dataset.legendToggle);
+          const args = tg.role != null ? { toggle_role: tg.role } : { toggle_option: tg.option };
+          doVp({ action: 'preview_set', args });
+        } catch (_) {}
+      };
+    });
+
+    // Quick Mode bindings
+    bind('slSyncHostBtn', async () => {
+      const res = await apiJson('/api/slicer/sync', { method: 'POST', body: JSON.stringify({ mode: 'host' }) });
+      if (res.state) sl.state = res.state;
+      toast(s.slicerTitle || 'OrcaSlicer', res.message || 'OK', 'success');
+      renderSlicerTab(true);
+    });
+    bind('slSyncBedBtn', async () => {
+      const res = await apiJson('/api/slicer/sync', { method: 'POST', body: JSON.stringify({ mode: 'bed' }) });
+      if (res.state) sl.state = res.state;
+      toast(s.slicerTitle || 'OrcaSlicer', res.message || 'OK', 'success');
+      renderSlicerTab(true);
+    });
+    bind('slCreatePrinterBtn', async () => {
+      try {
+        await slicerPost('/api/slicer/create-klipper-printer', {});
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slSyncFilamentsBtn', async () => {
+      const res = await apiJson('/api/slicer/sync', { method: 'POST', body: JSON.stringify({ mode: 'filaments' }) });
+      if (res.state) sl.state = res.state;
+      sl.fullConfigKey = '';
+      toast(s.slicerTitle || 'OrcaSlicer', res.message || 'OK', 'success');
+      renderSlicerTab(true);
+    });
+    bind('slSyncHeadsBtn', async () => {
+      const res = await apiJson('/api/slicer/sync', { method: 'POST', body: JSON.stringify({ mode: 'heads' }) });
+      if (res.state) sl.state = res.state;
+      sl.fullConfigKey = '';
+      toast(s.slicerTitle || 'OrcaSlicer', res.message || 'OK', 'success');
+      renderSlicerTab(true);
+    });
+    // Full Orca Menubar, Gizmo Rail, Gizmo Panels, Section & Ghost bindings
+    document.querySelectorAll('[data-sl-menu]').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const id = el.dataset.slMenu;
+        sl.openMenu = sl.openMenu === id ? '' : id;
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-menu-act]').forEach(el => {
+      el.onclick = async () => {
+        const act = el.dataset.menuAct;
+        sl.openMenu = '';
+        if (act === 'new') { await slicerPost('/api/slicer/project/action', { action: 'new' }); sl.selectedObj = null; sl.fullConfigKey = ''; renderSlicerTab(true); }
+        else if (act === 'import') fileInput?.click();
+        else if (act === 'save_3mf') window.open('/api/slicer/export/3mf', '_blank');
+        else if (act === 'export_gcode') window.open(`/api/slicer/export/gcode?plate=${curPlate}`, '_blank');
+        else if (act === 'export_sliced_3mf') window.open(`/api/slicer/export/sliced-3mf?plate=${curPlate}&all=0`, '_blank');
+        else if (act === 'export_sliced_all') window.open(`/api/slicer/export/sliced-3mf?plate=${curPlate}&all=1`, '_blank');
+        else if (act === 'export_generic_3mf') window.open('/api/slicer/export/generic-3mf', '_blank');
+        else if (act === 'export_stl') window.open('/api/slicer/export/stl', '_blank');
+        else if (act === 'export_drc') window.open('/api/slicer/export/stl?format=drc', '_blank');
+        else if (act === 'section_toggle') { sl.sectionOpen = !sl.sectionOpen; await slicerSectionCall('state'); }
+        else if (act === 'assemble_toggle') { await slicerPost('/api/slicer/project/action', { action: 'assemble_set', view: !st.assembleView }); renderSlicerTab(true); }
+        else if (act === 'clone') { await slicerRunObjectMenu('clone'); }
+        else { await slicerPost('/api/slicer/project/action', { action: act }); sl.fullConfigKey = ''; renderSlicerTab(true); }
+      };
+    });
+    document.querySelectorAll('[data-prim]').forEach(el => {
+      el.onclick = async () => {
+        sl.openMenu = '';
+        await slicerPost('/api/slicer/primitive', { shape: el.dataset.prim });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-vp-view]').forEach(el => {
+      el.onclick = () => { sl.openMenu = ''; doVp({ action: 'view', name: el.dataset.vpView }); };
+    });
+    document.querySelectorAll('[data-view-toggle]').forEach(el => {
+      el.onclick = async () => {
+        const k = el.dataset.viewToggle;
+        const on = !(st.viewOptions?.[k]);
+        await slicerPost('/api/slicer/project/action', { action: 'view_set', key: k, on });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-stage-gizmo]').forEach(el => {
+      el.onclick = async () => {
+        const g = el.dataset.stageGizmo;
+        const next = (st.activeGizmo === g) ? '' : g;
+        sl.gizmoFolded = false;
+        await slicerGizmoCall('set', { name: next });
+      };
+    });
+    bind('slRailSplitObj', async () => {
+      if (selection.length) await slicerPost('/api/slicer/project/action', { action: 'split_objects', obj: selection[0].obj });
+      renderSlicerTab(true);
+    });
+    bind('slRailSplitPart', async () => {
+      if (selection.length) await slicerPost('/api/slicer/project/action', { action: 'split_parts', obj: selection[0].obj });
+      renderSlicerTab(true);
+    });
+    bind('slRailSectionBtn', async () => { sl.sectionOpen = !sl.sectionOpen; await slicerSectionCall('state'); });
+    bind('slEnterAssembleBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'assemble_set', view: true }); renderSlicerTab(true); });
+    bind('slExitAssembleBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'assemble_set', view: false }); renderSlicerTab(true); });
+    bind('slAssemblePartBtn', async () => { await slicerPost('/api/slicer/project/action', { action: 'assemble_set', part_mode: !st.assemblePartMode }); renderSlicerTab(true); });
+
+    bind('slGizmoFoldBtn', () => { sl.gizmoFolded = !sl.gizmoFolded; renderSlicerTab(true); });
+    bind('slGizmoDoneBtn', () => slicerGizmoCall('set', { name: '' }));
+
+    const stGzCoords = document.getElementById('slStGizmoCoords');
+    if (stGzCoords) stGzCoords.onchange = (e) => { sl.gizmoCoords = e.target.value; sl.gizmoDataKey = ''; renderSlicerTab(true); };
+    const stUniform = document.getElementById('slStUniform');
+    if (stUniform) stUniform.onchange = (e) => { sl.uniformScale = e.target.checked; };
+    const stSingleSided = document.getElementById('slStSingleSided');
+    if (stSingleSided) stSingleSided.onchange = async (e) => { sl.singleSidedScale = e.target.checked; await doVp({ action: 'single_sided', on: e.target.checked }); };
+    document.querySelectorAll('.sl-st-gz-cmd').forEach(el => {
+      el.onclick = () => slicerGizmoCall('input', { field: el.dataset.gzField, axis: 0, value: 0, coords: el.dataset.gzCoords || 'world', uniform: sl.uniformScale });
+    });
+    document.querySelectorAll('.sl-st-gz-inp').forEach(el => {
+      const commit = () => {
+        const v = Number(String(el.value).replace(',', '.'));
+        const prev = Number(el.dataset.gzPrev);
+        if (!Number.isFinite(v) || Math.abs(v - prev) <= 1e-6) return;
+        const field = el.dataset.gzField;
+        if (field === 'rotation' && Math.abs(v) <= 1e-6) return;
+        slicerGizmoCall('input', { field, axis: Number(el.dataset.gzAxis), value: v, coords: el.dataset.gzCoords || 'world', uniform: sl.uniformScale });
+      };
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+      el.addEventListener('blur', commit);
+    });
+    const alignParentSel = document.getElementById('slAlignParentSel');
+    if (alignParentSel) alignParentSel.onchange = (e) => {
+      sl.gizmoData.alignParent = Number(e.target.value) > 0;
+      slicerGizmoCall('align_state', { parent: sl.gizmoData.alignParent });
+    };
+    document.querySelectorAll('.sl-align-btn').forEach(el => {
+      el.onclick = () => slicerGizmoCall('align_run', { type: Number(el.dataset.alignT), parent: el.dataset.alignP === '1' });
+    });
+
+    document.querySelectorAll('.sl-paint-set').forEach(el => {
+      el.onclick = () => {
+        const k = el.dataset.pk;
+        const raw = el.dataset.pv;
+        const val = (k === 'mode' || k === 'extruder') ? Number(raw) : raw;
+        slicerGizmoCall('paint_set', { [k]: val });
+      };
+    });
+    document.querySelectorAll('.sl-paint-range').forEach(el => {
+      el.oninput = () => slicerGizmoCall('paint_set', { [el.dataset.pk]: Number(el.value) }, false);
+      el.onchange = () => slicerGizmoCall('paint_set', { [el.dataset.pk]: Number(el.value) });
+    });
+    document.querySelectorAll('.sl-paint-cb').forEach(el => {
+      el.onchange = () => slicerGizmoCall('paint_set', { [el.dataset.pk]: el.checked });
+    });
+    bind('slPaintGapFill', () => slicerGizmoCall('paint_gap_fill'));
+    bind('slPaintEraseAll', () => slicerGizmoCall('paint_erase_all'));
+
+    document.querySelectorAll('.sl-cut-mode').forEach(el => {
+      el.onclick = () => slicerGizmoCall('cut_groove', { mode: Number(el.dataset.cm) });
+    });
+    const cutZInp = document.getElementById('slCutZ');
+    if (cutZInp) cutZInp.onchange = () => { const v = Number(String(cutZInp.value).replace(',', '.')); if (Number.isFinite(v)) slicerGizmoCall('cut_set', { z: v }); };
+    bind('slCutReset', () => slicerGizmoCall('cut_set', { reset: true }));
+    const cutLineCb = document.getElementById('slCutLine');
+    if (cutLineCb) cutLineCb.onchange = (e) => slicerGizmoCall('cut_set', { cut_line: e.target.checked });
+    document.querySelectorAll('.sl-groove-num').forEach(el => {
+      el.onchange = () => {
+        const v = Number(String(el.value).replace(',', '.'));
+        if (Number.isFinite(v)) slicerGizmoCall('cut_groove', { [el.dataset.gk]: el.dataset.int ? Math.round(v) : v });
+      };
+    });
+    bind('slCutConnEdit', () => slicerGizmoCall('cut_connectors_edit', { edit: true }));
+    bind('slConnConfirm', () => slicerGizmoCall('cut_connectors_edit', { edit: false }));
+    bind('slConnCancel', () => slicerGizmoCall('cut_connectors_edit', { edit: false, cancel: true }));
+    bind('slConnClear', () => slicerGizmoCall('cut_connectors_clear'));
+    document.querySelectorAll('.sl-conn-p').forEach(el => {
+      el.onclick = () => slicerGizmoCall('cut_connector_params', { [el.dataset.ck]: Number(el.dataset.cv) });
+    });
+    document.querySelectorAll('.sl-conn-sel').forEach(el => {
+      el.onchange = () => slicerGizmoCall('cut_connector_params', { [el.dataset.ck]: Number(el.value) });
+    });
+    document.querySelectorAll('.sl-conn-num').forEach(el => {
+      el.onchange = () => {
+        const v = Number(String(el.value).replace(',', '.'));
+        const scale = Number(el.dataset.scale || 1);
+        if (Number.isFinite(v)) slicerGizmoCall('cut_connector_params', { [el.dataset.ck]: v * scale });
+      };
+    });
+    document.querySelectorAll('.sl-cut-k').forEach(el => {
+      el.onchange = () => {
+        const k = el.dataset.ck;
+        const on = el.checked;
+        const ck = sl.cutKeep;
+        ck[k] = on;
+        if (k === 'keep_as_parts' && on) { ck.keep_upper = true; ck.keep_lower = true; ck.place_upper = false; ck.place_lower = false; ck.flip_upper = false; ck.flip_lower = false; }
+        if (k === 'place_upper' && on) ck.flip_upper = false;
+        if (k === 'flip_upper' && on) ck.place_upper = false;
+        if (k === 'place_lower' && on) ck.flip_lower = false;
+        if (k === 'flip_lower' && on) ck.place_lower = false;
+        renderSlicerTab(true);
+      };
+    });
+    bind('slCutPerform', () => slicerGizmoCall('cut_perform', sl.cutKeep));
+
+    document.querySelectorAll('.sl-brim-rng').forEach(el => {
+      el.oninput = () => slicerGizmoCall('brim_set', { [el.dataset.bk]: Number(el.value) }, false);
+      el.onchange = () => slicerGizmoCall('brim_set', { [el.dataset.bk]: Number(el.value), ...(el.dataset.bk === 'radius' ? { final: true } : {}) });
+    });
+    document.querySelectorAll('.sl-brim-act').forEach(el => {
+      el.onclick = () => slicerGizmoCall('brim_action', { what: el.dataset.ba });
+    });
+    bind('slBrimSetPainted', (e) => { e.preventDefault(); slicerGizmoCall('brim_set', { painted: true }); });
+
+    document.querySelectorAll('.sl-bool-set').forEach(el => {
+      el.onclick = () => slicerGizmoCall('boolean_set', { [el.dataset.bk]: el.dataset.bv === '1' ? true : el.dataset.bv });
+    });
+    const boolDelCb = document.getElementById('slBoolDelInput');
+    if (boolDelCb) boolDelCb.onchange = (e) => slicerGizmoCall('boolean_set', { delete_input: e.target.checked });
+    bind('slBoolApply', () => slicerGizmoCall('boolean_apply'));
+
+    const textArea = document.getElementById('slTextContent');
+    if (textArea) {
+      textArea.oninput = () => {
+        if (sl.textDebounce) clearTimeout(sl.textDebounce);
+        sl.textDebounce = setTimeout(() => slicerGizmoCall('text_set', { text: textArea.value }, false), 320);
+      };
+    }
+    const textStyleSel = document.getElementById('slTextStyleSel');
+    if (textStyleSel) textStyleSel.onchange = (e) => slicerGizmoCall('text_style', { what: 'select', index: Number(e.target.value) });
+    bind('slTextStyleSave', () => slicerGizmoCall('text_style', { what: 'save' }));
+    bind('slTextStyleSaveAs', () => {
+      const nm = prompt('Style name:', sl.gizmoData.text?.style_name || '');
+      if (nm && nm.trim()) slicerGizmoCall('text_style', { what: 'save_as', name: nm.trim() });
+    });
+    bind('slTextStyleReset', () => slicerGizmoCall('text_style', { what: 'reset' }));
+    bind('slTextFontBtn', () => openSlicerFontPicker(sl.gizmoData.text?.face || '', (face) => slicerGizmoCall('text_set', { face })));
+    document.querySelectorAll('.sl-text-tog').forEach(el => {
+      el.onclick = () => slicerGizmoCall('text_set', { [el.dataset.tk]: el.dataset.tv === '1' });
+    });
+    document.querySelectorAll('.sl-text-num').forEach(el => {
+      el.onchange = () => { const v = Number(String(el.value).replace(',', '.')); if (Number.isFinite(v)) slicerGizmoCall('text_set', { [el.dataset.tk]: v }); };
+    });
+    document.querySelectorAll('.sl-text-cb').forEach(el => {
+      el.onchange = () => slicerGizmoCall('text_set', { [el.dataset.tk]: el.checked });
+    });
+    document.querySelectorAll('.sl-text-type').forEach(el => {
+      el.onclick = () => slicerGizmoCall('text_set', { type: el.dataset.tt });
+    });
+
+    const measAsm = document.getElementById('slMeasAsmMode');
+    if (measAsm) measAsm.onchange = (e) => slicerGizmoCall('measure_command', { what: 'assembly_mode', mode: Number(e.target.value) });
+    document.querySelectorAll('.sl-meas-cmd').forEach(el => {
+      el.onclick = () => slicerGizmoCall('measure_command', { what: el.dataset.mc });
+    });
+    const measFlip = document.getElementById('slMeasFlip');
+    if (measFlip) measFlip.onchange = () => slicerGizmoCall('measure_command', { what: 'flip' });
+    const measPtSel = document.getElementById('slMeasPtSel');
+    if (measPtSel) measPtSel.onchange = (e) => slicerGizmoCall('measure_command', { what: 'point_selection', on: e.target.checked });
+    document.querySelectorAll('.sl-meas-xyz').forEach(el => {
+      el.onchange = () => { const v = Number(String(el.value).replace(',', '.')); if (Number.isFinite(v)) slicerGizmoCall('measure_command', { what: 'distance', axis: Number(el.dataset.ma), value: v }); };
+    });
+    document.querySelectorAll('.sl-meas-copy').forEach(el => {
+      el.onclick = () => { navigator.clipboard?.writeText(el.dataset.copy || '').catch(() => {}); toast('Measure', 'Copied', 'info'); };
+    });
+
+    document.querySelectorAll('input[name="slSimpMode"]').forEach(el => {
+      el.onchange = () => slicerGizmoCall('simplify_set', { use_count: el.value === 'ratio' });
+    });
+    const simpLvl = document.getElementById('slSimpLvl');
+    if (simpLvl) simpLvl.onchange = () => slicerGizmoCall('simplify_set', { reduction: Number(simpLvl.value) });
+    const simpRatio = document.getElementById('slSimpRatio');
+    if (simpRatio) simpRatio.onchange = () => slicerGizmoCall('simplify_set', { decimate_ratio: Number(simpRatio.value) });
+    const simpWire = document.getElementById('slSimpWire');
+    if (simpWire) simpWire.onchange = () => slicerGizmoCall('simplify_set', { wireframe: simpWire.checked });
+    bind('slSimpApply', () => slicerGizmoCall('simplify_apply'));
+
+    bind('slVlhAdapt', () => slicerGizmoCall('vlh_command', { what: 'adaptive', quality: Number(document.getElementById('slVlhQual')?.value ?? 0.5) }));
+    const vlhQual = document.getElementById('slVlhQual');
+    if (vlhQual) vlhQual.onchange = () => slicerGizmoCall('vlh_command', { what: 'set', quality: Number(vlhQual.value) });
+    bind('slVlhSmooth', () => slicerGizmoCall('vlh_command', { what: 'smooth' }));
+    const vlhRad = document.getElementById('slVlhRad');
+    if (vlhRad) vlhRad.onchange = () => slicerGizmoCall('vlh_command', { what: 'set', radius: Number(vlhRad.value) });
+    const vlhKeep = document.getElementById('slVlhKeepMin');
+    if (vlhKeep) vlhKeep.onchange = () => slicerGizmoCall('vlh_command', { what: 'set', keep_min: vlhKeep.checked });
+    const vlhAct = document.getElementById('slVlhAction');
+    if (vlhAct) vlhAct.onchange = () => slicerGizmoCall('vlh_command', { what: 'set', touch_action: Number(vlhAct.value) });
+    const vlhBand = document.getElementById('slVlhBand');
+    if (vlhBand) vlhBand.onchange = () => slicerGizmoCall('vlh_command', { what: 'set', band_width: Number(vlhBand.value) });
+    bind('slVlhReset', () => slicerGizmoCall('vlh_command', { what: 'reset' }));
+
+    bind('slSecCloseBtn', () => { sl.sectionOpen = false; renderSlicerTab(true); });
+    const secRng = document.getElementById('slSecRange');
+    if (secRng) {
+      secRng.oninput = () => slicerSectionCall('set', { ratio: Number(secRng.value) }, false);
+      secRng.onchange = () => slicerSectionCall('set', { ratio: Number(secRng.value) });
+    }
+    bind('slSecAlignBtn', () => slicerSectionCall('align'));
+    bind('slSecToggleBtn', () => slicerSectionCall('toggle'));
+    bind('slSecResetBtn', () => slicerSectionCall('set', { ratio: 0 }));
+
+    bind('slGhostClose', () => { sl.imexGhost = null; renderSlicerTab(true); });
+    document.querySelectorAll('.sl-ghost-lane').forEach(el => {
+      el.onclick = async () => {
+        await slicerPost('/api/slicer/project/action', { action: 'imex_ghost_set', head: sl.imexGhost?.head ?? 0, slot: Number(el.dataset.lane) });
+        sl.imexGhost = null;
+        renderSlicerTab(true);
+      };
+    });
+
+    renderSlicerOverlayDom();
+    bind('slWizardBtn', () => openSlicerWizardModal());
+    bind('slCreatePrinterModalBtn', () => openSlicerCreatePrinterModal());
+    bind('slFilAddBtn', async () => { await slicerPost('/api/slicer/presets/filaments', { action: 'add' }); renderSlicerTab(true); });
+    bind('slFilRemBtn', async () => { await slicerPost('/api/slicer/presets/filaments', { action: 'delete' }); renderSlicerTab(true); });
+    bind('slOpenFullPrintBtn', async () => {
+      sl.mode = 'full';
+      sl.fullTab = 'process';
+      try { localStorage.setItem('kc_slicer_mode', 'full'); } catch (_) {}
+      await promoteFullOrcaToExpertIfNeeded(sl.fullConfig || sl.quickConfig || { mode: 0 });
+      renderSlicerTab(true);
+    });
+    const quickPrinterSel = document.getElementById('slQuickPrinterSel');
+    if (quickPrinterSel) {
+      quickPrinterSel.onchange = async (e) => {
+        await slicerPost('/api/slicer/presets/select', { type: 'printer', name: e.target.value });
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      };
+    }
+    const quickProcSel = document.getElementById('slQuickProcessSel');
+    if (quickProcSel) {
+      quickProcSel.onchange = async (e) => {
+        await slicerPost('/api/slicer/presets/select', { type: 'print', name: e.target.value });
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      };
+    }
+    document.querySelectorAll('.sl-fil-sel').forEach(el => {
+      el.onchange = async () => {
+        await slicerPost('/api/slicer/presets/select', { type: 'filament', name: el.value, slot: Number(el.dataset.filSlot) });
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-fil-color').forEach(el => {
+      el.onchange = async () => {
+        await slicerPost('/api/slicer/presets/color', { slot: Number(el.dataset.filSlot), color: el.value });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-q-layer]').forEach(el => {
+      el.onclick = () => setSlicerOption('print', 'layer_height', el.dataset.qLayer);
+    });
+    document.querySelectorAll('[data-q-infill]').forEach(el => {
+      el.onclick = () => setSlicerOption('print', 'sparse_infill_density', el.dataset.qInfill);
+    });
+    bind('slWallDec', () => { if (wallLoops > 1) setSlicerOption('print', 'wall_loops', String(wallLoops - 1)); });
+    bind('slWallInc', () => { if (wallLoops < 12) setSlicerOption('print', 'wall_loops', String(wallLoops + 1)); });
+    const supToggle = document.getElementById('slSupToggle');
+    if (supToggle) supToggle.onchange = (e) => setSlicerOption('print', 'enable_support', e.target.checked ? '1' : '0');
+    document.querySelectorAll('[data-q-suptype]').forEach(el => {
+      el.onclick = () => setSlicerOption('print', 'support_type', el.dataset.qSuptype);
+    });
+    document.querySelectorAll('[data-q-brim]').forEach(el => {
+      el.onclick = () => setSlicerOption('print', 'brim_type', el.dataset.qBrim);
+    });
+
+    // Full Orca Mode bindings
+    const fullPrinterQuickSel = document.getElementById('slFullPrinterQuickSel');
+    if (fullPrinterQuickSel) {
+      fullPrinterQuickSel.onchange = async (e) => {
+        await slicerPost('/api/slicer/presets/select', { type: 'printer', name: e.target.value });
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        sl.imexState = null;
+        renderSlicerTab(true);
+      };
+    }
+    const variantSel = document.getElementById('slVariantSel');
+    if (variantSel) {
+      variantSel.onchange = async (e) => {
+        await slicerPost('/api/slicer/presets/select', { type: 'printer', name: e.target.value });
+        sl.presetLists = {};
+        sl.fullConfigKey = '';
+        sl.imexState = null;
+        renderSlicerTab(true);
+      };
+    }
+    const bedTypeSel = document.getElementById('slBedTypeSel');
+    if (bedTypeSel) {
+      bedTypeSel.onchange = async (e) => {
+        try {
+          const r = await apiJson('/api/slicer/presets/bed-type', { method: 'POST', body: JSON.stringify({ value: Number(e.target.value) }) });
+          sl.state = r;
+          sl.fullConfigKey = '';
+          renderSlicerTab(true);
+        } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+      };
+    }
+    bind('slPurgeModeBtn', () => openSlicerPurgeModeModal());
+    document.querySelectorAll('.sl-fil-edit').forEach(el => {
+      el.onclick = async () => {
+        const nm = el.dataset.filName;
+        if (nm) {
+          try { await slicerPost('/api/slicer/presets/select', { type: 'filament', name: nm }); } catch (_) {}
+        }
+        sl.mode = 'full';
+        sl.fullTab = 'filament';
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-fil-del-slot').forEach(el => {
+      el.onclick = async () => {
+        try {
+          const r = await apiJson('/api/slicer/presets/mixed', { method: 'POST', body: JSON.stringify({ action: 'delete_slot', index: Number(el.dataset.filSlot) }) });
+          sl.state = r;
+          sl.fullConfigKey = '';
+          renderSlicerTab(true);
+        } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+      };
+    });
+    bind('slMixedAddBtn', async () => {
+      try {
+        const r = await apiJson('/api/slicer/presets/mixed', { method: 'POST', body: JSON.stringify({ action: 'add' }) });
+        sl.state = r;
+        renderSlicerTab(true);
+      } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+    });
+    bind('slMixedClearBtn', async () => {
+      try {
+        const r = await apiJson('/api/slicer/presets/mixed', { method: 'POST', body: JSON.stringify({ action: 'remove_all' }) });
+        sl.state = r;
+        renderSlicerTab(true);
+      } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+    });
+
+    document.querySelectorAll('[data-sl-subtab]').forEach(el => {
+      el.onclick = () => {
+        sl.fullTab = el.dataset.slSubtab;
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-sl-ext]').forEach(el => {
+      el.onclick = () => {
+        sl.extruderIdx = Number(el.dataset.slExt);
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-sl-page]').forEach(el => {
+      el.onclick = () => {
+        const k = objTarget ? 'object' : ((sl.fullTab === 'objects' || sl.fullTab === 'process') ? 'print' : sl.fullTab);
+        sl.fullPageIdx[k] = Number(el.dataset.slPage);
+        renderSlicerTab(true);
+      };
+    });
+    const searchEl = document.getElementById('slParamSearch');
+    if (searchEl) {
+      searchEl.oninput = (e) => {
+        sl.search = e.target.value;
+        renderSlicerTab(true);
+        const again = document.getElementById('slParamSearch');
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+      };
+    }
+    const fullPresetSel = document.getElementById('slFullPresetSel');
+    if (fullPresetSel) {
+      fullPresetSel.onchange = async (e) => {
+        await slicerPost('/api/slicer/presets/select', { type: cfgType, name: e.target.value });
+        if (cfgType === 'printer') sl.presetLists = {};
+        else sl.presetLists[cfgType] = null;
+        sl.fullConfigKey = '';
+        sl.imexState = null;
+        renderSlicerTab(true);
+      };
+    }
+    bind('slSavePresetBtn', async () => {
+      const name = prompt(s.slicerSavePresetPrompt || 'Preset name:', cfg?.preset || '');
+      if (!name || !name.trim()) return;
+      try {
+        await slicerPost('/api/slicer/presets/save', { type: cfgType, name: name.trim(), toProject: false });
+        sl.presetLists[cfgType] = null;
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slDelPresetBtn', async () => {
+      if (!confirm(`${s.slicerDeletePreset || 'Delete'} "${cfg?.preset || ''}"?`)) return;
+      try {
+        await slicerPost('/api/slicer/presets/delete', { type: cfgType, name: cfg?.preset || '' });
+        sl.presetLists[cfgType] = null;
+        sl.fullConfigKey = '';
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slDiscardPresetBtn', async () => {
+      await slicerPost('/api/slicer/presets/discard', { type: cfgType });
+      sl.fullConfigKey = '';
+      sl.imexState = null;
+      renderSlicerTab(true);
+    });
+    document.querySelectorAll('.sl-opt-reset').forEach(el => {
+      el.onclick = () => resetSlicerOption(cfgType, el.dataset.resetKey, el.dataset.resetTo || 'saved', objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+    });
+    document.querySelectorAll('.sl-opt-override').forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.optIdx);
+        const val = el.checked ? (el.dataset.ovDefault || '0') : 'nil';
+        setSlicerOption(cfgType, el.dataset.optKey, val, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-opt-bool').forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.optIdx);
+        setSlicerOption(cfgType, el.dataset.optKey, el.checked ? '1' : '0', idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-opt-select').forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.optIdx);
+        setSlicerOption(cfgType, el.dataset.optKey, el.value, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-opt-open-sel').forEach(el => {
+      el.onchange = () => {
+        if (!el.value) return;
+        const idx = Number(el.dataset.optIdx);
+        setSlicerOption(cfgType, el.dataset.optKey, el.value, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-opt-color').forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.optIdx);
+        setSlicerOption(cfgType, el.dataset.optKey, el.value, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-opt-input').forEach(el => {
+      const commit = (fromBlur = false) => {
+        if (fromBlur && el.value === el.defaultValue) return;
+        const idx = Number(el.dataset.optIdx);
+        const val = el.dataset.optVec === '1'
+          ? el.value.split(',').map(x => x.trim()).filter(Boolean)
+          : el.value;
+        setSlicerOption(cfgType, el.dataset.optKey, val, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(false); } });
+      el.addEventListener('blur', () => commit(true));
+    });
+    document.querySelectorAll('.sl-opt-code').forEach(el => {
+      el.onclick = () => {
+        const idx = Number(el.dataset.optIdx);
+        openSlicerCodeModal(el.dataset.optLabel || el.dataset.optKey, el.dataset.optVal || '', (nextVal) => {
+          setSlicerOption(cfgType, el.dataset.optKey, nextVal, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+        });
+      };
+    });
+    document.querySelectorAll('.sl-plugin-add').forEach(el => {
+      el.onclick = async () => {
+        const key = el.dataset.pluginKey;
+        try {
+          const r = await apiJson('/api/slicer/plugins/pick', { method: 'POST', body: JSON.stringify({ key }) });
+          if (r.value) {
+            const cur = Array.isArray(cfg?.values?.[key]) ? cfg.values[key].filter(Boolean) : [];
+            await setSlicerOption(cfgType, key, [...cur, r.value], null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+          }
+        } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+      };
+    });
+    document.querySelectorAll('.sl-plugin-rem').forEach(el => {
+      el.onclick = () => {
+        const key = el.dataset.pluginKey;
+        const pIdx = Number(el.dataset.pluginIdx);
+        const cur = Array.isArray(cfg?.values?.[key]) ? cfg.values[key].filter(Boolean) : [];
+        cur.splice(pIdx, 1);
+        setSlicerOption(cfgType, key, cur, null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+      };
+    });
+    document.querySelectorAll('.sl-plugin-cfg').forEach(el => {
+      el.onclick = () => {
+        const idx = Number(el.dataset.optIdx);
+        openSlicerPluginConfigModal(el.dataset.optKey, el.dataset.optVal || '[]', (nextVal) => {
+          setSlicerOption(cfgType, el.dataset.optKey, nextVal, idx >= 0 ? idx : null, objTarget ? objTarget.obj : null, objTarget ? (objTarget.vol ?? -1) : -1, activeRange);
+        });
+      };
+    });
+    document.querySelectorAll('.sl-app-bool').forEach(el => {
+      el.onchange = async () => {
+        const appKey = el.dataset.appKey;
+        sl.appConfigs[appKey] = el.checked;
+        try {
+          await apiJson('/api/slicer/app-config', { method: 'POST', body: JSON.stringify({ key: appKey, value: el.checked ? 'true' : 'false' }) });
+        } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+      };
+    });
+    document.querySelectorAll('.sl-custom-btn').forEach(el => {
+      el.onclick = () => {
+        const ck = el.dataset.customKey;
+        if (ck === 'printable_area') {
+          openSlicerBedShapeModal(cfg, (pts) => setSlicerOption(cfgType, 'printable_area', pts));
+        } else if (ck === 'compatible_printers' || ck === 'compatible_prints') {
+          openSlicerCompatibleModal(ck, cfg, (vals) => setSlicerOption(cfgType, ck, vals));
+        } else if (ck === 'filament_ramming_parameters') {
+          openSlicerRammingModal(slicerValue(cfg, 'filament_ramming_parameters', 0), (val) => setSlicerOption(cfgType, 'filament_ramming_parameters', [val]));
+        }
+      };
+    });
+    const runImex = async (payload) => {
+      try {
+        const r = await apiJson('/api/slicer/custom/imex', { method: 'POST', body: JSON.stringify(payload) });
+        sl.imexState = r;
+        if (r.config) sl.fullConfig = r.config;
+        if (r.state) sl.state = r.state;
+        renderSlicerTab(true);
+      } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+    };
+    bind('slImexAddBtn', () => runImex({ what: 'add' }));
+    document.querySelectorAll('.sl-imex-name').forEach(el => {
+      el.onchange = async () => {
+        const row = Number(el.dataset.imexRow);
+        try {
+          await apiJson('/api/slicer/custom/imex', { method: 'POST', body: JSON.stringify({ what: 'name', row, value: el.value }) });
+        } catch (_) {}
+        runImex({ what: 'name_commit', row });
+      };
+    });
+    document.querySelectorAll('.sl-imex-tile').forEach(el => {
+      el.onclick = () => runImex({ what: 'tile', row: Number(el.dataset.imexRow), tile: Number(el.dataset.imexTile) });
+    });
+    document.querySelectorAll('.sl-imex-gcode').forEach(el => {
+      el.onchange = () => runImex({ what: 'gcode', row: Number(el.dataset.imexRow), value: el.value });
+    });
+    document.querySelectorAll('.sl-imex-rem').forEach(el => {
+      el.onclick = () => runImex({ what: 'remove', row: Number(el.dataset.imexRow) });
+    });
+    document.querySelectorAll('.sl-imex-reset').forEach(el => {
+      el.onclick = () => runImex({ what: 'reset', row: Number(el.dataset.imexRow) });
+    });
+
+    // Objects & View options bindings
+    document.querySelectorAll('[data-sl-plate]').forEach(el => {
+      el.onclick = async () => {
+        await slicerPost('/api/slicer/project/action', { action: 'plate_select', plate: Number(el.dataset.slPlate) });
+        renderSlicerTab(true);
+      };
+    });
+    bind('slPlateAdd', async () => { await slicerPost('/api/slicer/project/action', { action: 'plate_add' }); renderSlicerTab(true); });
+    bind('slPlateDup', async () => { await slicerPost('/api/slicer/project/action', { action: 'plate_duplicate' }); renderSlicerTab(true); });
+    bind('slPlateDel', async () => { await slicerPost('/api/slicer/project/action', { action: 'plate_delete', plate: curPlate }); renderSlicerTab(true); });
+    bind('slSelAll', async () => { await slicerPost('/api/slicer/project/action', { action: 'select_all' }); renderSlicerTab(true); });
+    bind('slSelNone', async () => { await slicerPost('/api/slicer/project/action', { action: 'deselect' }); sl.selectedObj = null; sl.objectLayerMode = false; sl.selectedRange = null; renderSlicerTab(true); });
+    bind('slInstAdd', async () => { await slicerPost('/api/slicer/project/action', { action: 'add_instance' }); renderSlicerTab(true); });
+    bind('slInstRem', async () => { await slicerPost('/api/slicer/project/action', { action: 'remove_instance' }); renderSlicerTab(true); });
+    bind('slObjMenuBtn', () => openSlicerObjectMenuModal());
+    bind('slSelDel', async () => { await slicerPost('/api/slicer/project/action', { action: 'delete_selected' }); sl.selectedObj = null; sl.objectLayerMode = false; sl.selectedRange = null; renderSlicerTab(true); });
+    document.querySelectorAll('.slicer-filament-row[data-sl-obj]:not(.sl-vol-row):not(.sl-ranges-root):not(.sl-range-pick)').forEach(el => {
+      el.onclick = async (e) => {
+        if (e.target.closest('button, select, input')) return;
+        const idx = Number(el.dataset.slObj);
+        sl.selectedObj = { obj: idx, vol: -1 };
+        sl.objectLayerMode = false;
+        sl.selectedRange = null;
+        sl.fullConfigKey = '';
+        sl.gizmoInfoKey = '';
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-obj-exp').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const idx = Number(el.dataset.slObj);
+        sl.expandedObjs[idx] = sl.expandedObjs[idx] === false;
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-obj-printable').forEach(el => {
+      el.onclick = (e) => e.stopPropagation();
+      el.onchange = async () => {
+        const idx = Number(el.dataset.slObj);
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        await slicerRunObjectMenu('printable');
+      };
+    });
+    document.querySelectorAll('.sl-obj-ext').forEach(el => {
+      el.onclick = (e) => e.stopPropagation();
+      el.onchange = async () => {
+        const idx = Number(el.dataset.slObj);
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        await slicerRunObjectMenu(`filament:${el.value}`);
+      };
+    });
+    document.querySelectorAll('.sl-obj-layers').forEach(el => {
+      el.onclick = async (e) => {
+        e.stopPropagation();
+        const idx = Number(el.dataset.slObj);
+        const turnOn = !(sl.objectLayerMode && objTarget?.obj === idx);
+        sl.selectedObj = { obj: idx, vol: -1 };
+        sl.selectedRange = null;
+        sl.objectLayerMode = turnOn;
+        sl.layersObjKey = '';
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        if (turnOn) {
+          await slicerRunObjectMenu('layers');
+        } else {
+          renderSlicerTab(true);
+        }
+      };
+    });
+    document.querySelectorAll('.sl-obj-rename').forEach(el => {
+      el.onclick = async (e) => {
+        e.stopPropagation();
+        const idx = Number(el.dataset.slObj);
+        const nextName = prompt(s.newPathLabel || 'New name:', objects[idx]?.name || '');
+        if (nextName && nextName.trim()) {
+          await slicerPost('/api/slicer/gizmo', { action: 'rename', obj: idx, vol: -1, name: nextName.trim() });
+          sl.fullConfigKey = '';
+          renderSlicerTab(true);
+        }
+      };
+    });
+    document.querySelectorAll('.sl-vol-row').forEach(el => {
+      el.onclick = async (e) => {
+        if (e.target.closest('select, button, input')) return;
+        const idx = Number(el.dataset.slObj);
+        const vi = Number(el.dataset.slVol);
+        sl.selectedObj = { obj: idx, vol: vi };
+        sl.objectLayerMode = false;
+        sl.selectedRange = null;
+        sl.fullConfigKey = '';
+        sl.gizmoInfoKey = '';
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx, vol: vi });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-vol-ext').forEach(el => {
+      el.onclick = (e) => e.stopPropagation();
+      el.onchange = async () => {
+        const idx = Number(el.dataset.slObj);
+        const vi = Number(el.dataset.slVol);
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx, vol: vi });
+        await slicerRunObjectMenu(`filament:${el.value}`);
+      };
+    });
+    document.querySelectorAll('.sl-ranges-root').forEach(el => {
+      el.onclick = async () => {
+        const idx = Number(el.dataset.slObj);
+        sl.selectedObj = { obj: idx, vol: -1 };
+        sl.objectLayerMode = true;
+        sl.selectedRange = null;
+        sl.layersObjKey = '';
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('.sl-range-pick').forEach(el => {
+      el.onclick = async () => {
+        const idx = Number(el.dataset.slObj);
+        sl.selectedObj = { obj: idx, vol: -1 };
+        sl.objectLayerMode = false;
+        sl.selectedRange = [Number(el.dataset.rMin), Number(el.dataset.rMax)];
+        sl.fullConfigKey = '';
+        await slicerPost('/api/slicer/project/action', { action: 'select_object', obj: idx });
+        renderSlicerTab(true);
+      };
+    });
+    document.querySelectorAll('[data-gz-tab]').forEach(el => {
+      el.onclick = () => {
+        sl.gizmoTab = el.dataset.gzTab;
+        sl.gizmoInfoKey = '';
+        renderSlicerTab(true);
+      };
+    });
+    const gizmoCoordsSel = document.getElementById('slGizmoCoords');
+    if (gizmoCoordsSel) {
+      gizmoCoordsSel.onchange = (e) => {
+        sl.gizmoCoords = e.target.value;
+        sl.gizmoInfoKey = '';
+        renderSlicerTab(true);
+      };
+    }
+    const gizmoUniformCb = document.getElementById('slGizmoUniform');
+    if (gizmoUniformCb) {
+      gizmoUniformCb.onchange = (e) => { sl.uniformScale = e.target.checked; };
+    }
+    const sendGizmoInput = async (field, axis = 0, value = 0, coordsOverride = null) => {
+      try {
+        const single = !!sl.gizmoInfo?.single;
+        const coords = coordsOverride || ((sl.gizmoTab === 'rotate' || !single) ? 'world' : sl.gizmoCoords);
+        const r = await apiJson('/api/slicer/gizmo', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'input', field, axis, value, coords, uniform: sl.uniformScale })
+        });
+        if (r.state) sl.state = r.state;
+        sl.gizmoInfoKey = '';
+        sl.gizmoDataKey = '';
+        renderSlicerTab(true);
+      } catch (err) { toast(s.slicerTitle || 'OrcaSlicer', err.message, 'error'); }
+    };
+    bind('slGizmoDrop', () => sendGizmoInput('drop', 0, 0));
+    bind('slGizmoResetRot', () => sendGizmoInput('reset_rotation', 0, 0, 'world'));
+    bind('slGizmoResetScale', () => sendGizmoInput('reset_scale', 0, 0));
+    document.querySelectorAll('.sl-gizmo-inp').forEach(el => {
+      const commit = () => {
+        const val = Number(String(el.value).replace(',', '.'));
+        const prev = Number(el.dataset.gzPrev);
+        if (!Number.isFinite(val) || Math.abs(val - prev) <= 1e-6) return;
+        const field = el.dataset.gzField;
+        if (field === 'rotation' && Math.abs(val) <= 1e-6) return;
+        sendGizmoInput(field, Number(el.dataset.gzAxis), val);
+      };
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+      el.addEventListener('blur', commit);
+    });
+    bind('slLayerModeClose', () => {
+      sl.objectLayerMode = false;
+      renderSlicerTab(true);
+    });
+    const runLayerAct = async (action, idx, extra = {}) => {
+      if (!objTarget) return;
+      const rg = (sl.layersState?.ranges || [])[idx];
+      if (!rg) return;
+      try {
+        const r = await apiJson('/api/slicer/objects/layers', {
+          method: 'POST',
+          body: JSON.stringify({ action, obj: objTarget.obj, range: [rg.min, rg.max], ...extra })
+        });
+        if (r.layers) sl.layersState = r.layers;
+        if (r.state) sl.state = r.state;
+        if (r.notice) toast(s.slicerHeightRanges || 'Height Ranges', r.notice, 'info');
+        sl.layersObjKey = '';
+        renderSlicerTab(true);
+      } catch (err) { toast(s.slicerHeightRanges || 'Height Ranges', err.message, 'error'); }
+    };
+    document.querySelectorAll('.sl-layer-inp').forEach(el => {
+      el.onchange = () => {
+        const val = Number(String(el.value).replace(',', '.'));
+        if (!Number.isFinite(val)) return;
+        runLayerAct('edit', Number(el.dataset.lIdx), { [el.dataset.lField]: val });
+      };
+    });
+    document.querySelectorAll('.sl-layer-add').forEach(el => {
+      el.onclick = () => runLayerAct('add_after', Number(el.dataset.lIdx));
+    });
+    document.querySelectorAll('.sl-layer-del').forEach(el => {
+      el.onclick = () => runLayerAct('delete', Number(el.dataset.lIdx));
+    });
+    document.querySelectorAll('.sl-view-opt').forEach(el => {
+      el.onchange = async () => {
+        await slicerPost('/api/slicer/project/action', { action: 'view_set', key: el.dataset.viewKey, on: el.checked });
+        renderSlicerTab(true);
+      };
+    });
+
+    // Bottom Action Bar bindings
+    bind('slSliceBtn', async () => {
+      if (st.canExport && !st.previewShown) {
+        await doVp({ action: 'preview_toggle', shown: true });
+        return;
+      }
+      try {
+        await slicerPost('/api/slicer/slice', { plate: curPlate, printAfter: false });
+        renderSlicerTab(true);
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slSlicePrintBtn', async () => {
+      try {
+        if (st.canExport) {
+          const res = await apiJson('/api/slicer/upload-klipper', { method: 'POST', body: JSON.stringify({ plate: curPlate, startPrint: true }) });
+          if (res?.status === 'picker_required' && res.picker) {
+            openPreflightPickerModal(res);
+          } else {
+            toast(s.slicerTitle || 'OrcaSlicer', res.filename || 'OK', 'success');
+          }
+        } else {
+          await slicerPost('/api/slicer/slice', { plate: curPlate, printAfter: true });
+          renderSlicerTab(true);
+        }
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slUploadKlipperBtn', async () => {
+      try {
+        const res = await apiJson('/api/slicer/upload-klipper', { method: 'POST', body: JSON.stringify({ plate: curPlate, startPrint: false }) });
+        if (res?.status === 'picker_required' && res.picker) {
+          openPreflightPickerModal(res);
+        } else {
+          toast(s.slicerTitle || 'OrcaSlicer', res.filename || 'OK', 'success');
+        }
+      } catch (e) { toast(s.slicerTitle || 'OrcaSlicer', e.message, 'error'); }
+    });
+    bind('slCancelSliceBtn', async () => {
+      await slicerPost('/api/slicer/slice/cancel');
+      renderSlicerTab(true);
+    });
+    bind('slExportGcodeBtn', () => {
+      window.open(`/api/slicer/export/gcode?plate=${curPlate}`, '_blank');
+    });
+    bind('slExport3mfBtn', () => {
+      window.open('/api/slicer/export/3mf', '_blank');
+    });
+
+    if (!sl.vpBlobUrl || sl.vpLastVer !== (st.viewportVersion || 0)) {
+      scheduleViewportFrame(10);
     }
   }
 
@@ -7445,11 +12507,11 @@
     switch (appState.tab) {
       case 'printer': renderPrinterTab(fullRebuild); break;
       case 'files': loadFiles(); break;
-      case 'slicer': renderSlicerTab(); break;
       case 'control': renderControlTab(); break;
       case 'console': renderConsoleTab(fullRebuild); break;
       case 'heads': renderHeadsTab(); break;
       case 'history': loadHistory(); break;
+      case 'slicer': renderSlicerTab(fullRebuild); break;
       case 'fw': renderFwTab(); break;
       case 'settings': renderSettingsTab(); break;
     }
@@ -7463,17 +12525,8 @@
     applyBootstrap(data);
     appState.camIndex = null;
     appState.camMode = null;
-    appState.slicer.initialized = false;
     renderChrome();
     renderActiveTab(true);
-  };
-
-  document.getElementById('btnModeToggle').onclick = async () => {
-    const data = await apiJson('/api/profiles/toggle-remote', { method: 'POST', body: '{}' });
-    applyBootstrap(data);
-    appState.camMode = null;
-    renderChrome();
-    renderActiveTab(false);
   };
 
   document.getElementById('btnFleet').onclick = openFleetModal;
@@ -7482,6 +12535,164 @@
       sendCmd('estop');
     }
   };
+
+  function openPreflightPickerModal(payload) {
+    const s = S();
+    const picker = payload?.picker;
+    const sessionId = payload?.sessionId;
+    const startPrint = !!payload?.startPrint;
+    if (!picker || !sessionId) return;
+
+    const targets = picker.targets || [];
+    const targetById = new Map(targets.map(t => [String(t.id), t]));
+    const filaments = picker.filaments || [];
+    const plans = picker.plans || [];
+    let selectedPlan = picker.defaultPlan || (picker.mode === 'head' ? 'loadout' : 'slicer');
+    const assignment = {};
+    filaments.forEach(f => {
+      const k = String(f.t);
+      if (picker.defaults && picker.defaults[k] !== undefined) {
+        assignment[k] = String(picker.defaults[k]);
+      }
+    });
+
+    let confirmed = false;
+    appState.preflightCancelCb = () => {
+      if (!confirmed) {
+        apiJson('/api/slicer/preflight/cancel', {
+          method: 'POST',
+          body: JSON.stringify({ sessionId })
+        }).catch(() => {});
+      }
+    };
+
+    const formatTargetOption = (t) => {
+      const src = (t.ace != null && t.slot != null)
+        ? `ACE #${t.ace + 1} #${t.slot + 1}`
+        : `Feeder T${(t.head || 0) + 1}`;
+      const noz = t.nozzle != null ? ` (${t.nozzle}mm)` : '';
+      const star = t.loaded ? ' ★' : '';
+      const nm = t.name ? ` — ${t.name}` : '';
+      return `${src}${noz} • ${t.material || '?'} ${t.color || ''}${nm}${star}`;
+    };
+
+    const renderPicker = () => {
+      const counts = new Map();
+      Object.values(assignment).forEach(tid => {
+        if (tid) counts.set(tid, (counts.get(tid) || 0) + 1);
+      });
+      const missingCount = filaments.filter(f => !assignment[String(f.t)]).length;
+
+      openModal(`
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">${esc(s.preflightTitle || 'multiACE Preflight — Přiřazení cívek')}</h3>
+            <div class="subtext">${esc(picker.filename || '')} • <span class="badge">${esc(picker.mode === 'head' ? (s.preflightModeHead || 'Režim hlav (T0..T3)') : (s.preflightModeMulti || 'Režim multi (ACE sloty)'))}</span></div>
+          </div>
+          <button class="btn btn-sm" id="pfClose">✕</button>
+        </div>
+        <div class="col-stack">
+          ${picker.reason ? `<div class="preflight-warn-banner"><strong>${esc(s.preflightWarningLabel || 'Upozornění')}:</strong> ${esc(picker.reason)}</div>` : ''}
+          ${plans.length > 0 ? `
+            <div class="row" style="flex-wrap:wrap;gap:6px;align-items:center">
+              <span class="subtext" style="font-weight:600">${esc(s.preflightPlanLabel || 'Strategie plánu')}:</span>
+              ${plans.map(pl => `
+                <button type="button" class="chip ${selectedPlan === pl.id ? 'active' : ''}" data-pf-plan="${esc(pl.id)}">${esc(pl.label || pl.id)}</button>
+              `).join('')}
+            </div>
+          ` : ''}
+          <div class="col-stack">
+            ${filaments.map(f => {
+              const k = String(f.t);
+              const chosenId = assignment[k] || '';
+              const chosenTarget = targetById.get(chosenId);
+              const dup = chosenId && (counts.get(chosenId) || 0) > 1;
+              const matWarn = chosenTarget && f.material && chosenTarget.material &&
+                f.material.toUpperCase() !== chosenTarget.material.toUpperCase();
+              const nozWarn = chosenTarget && f.nozzle != null && chosenTarget.nozzle != null &&
+                Math.abs(Number(f.nozzle) - Number(chosenTarget.nozzle)) > 1e-4;
+              const warnMsgs = [];
+              if (dup) warnMsgs.push(s.preflightDuplicateWarn || 'Stejná cívka je přiřazena více filamentům.');
+              if (matWarn) warnMsgs.push(`${s.preflightMatMismatch || 'Neshoda materiálu'}: ${f.material} ≠ ${chosenTarget.material}`);
+              if (nozWarn) warnMsgs.push(`${s.preflightNozzleMismatch || 'Neshoda průměru trysky'}: ${f.nozzle}mm ≠ ${chosenTarget.nozzle}mm`);
+
+              return `
+                <div class="preflight-row">
+                  <div class="row" style="gap:8px;min-width:180px">
+                    <span class="spool-dot-sm" style="background:${esc(f.hex || '#64748b')}"></span>
+                    <div>
+                      <div style="font-weight:700;font-size:13px">T${f.t + 1} • ${esc(f.material || '?')} ${esc(f.hex || '')}</div>
+                      <div class="subtext">${[f.name, f.nozzle != null ? `${f.nozzle}mm` : ''].filter(Boolean).join(' • ')}</div>
+                    </div>
+                  </div>
+                  <div class="col-stack" style="flex:1;min-width:240px;gap:4px">
+                    <div class="row" style="gap:8px">
+                      <span class="spool-dot-sm" style="background:${esc(chosenTarget?.color || '#334155')}"></span>
+                      <select class="select" data-pf-select="${esc(k)}" style="flex:1">
+                        <option value="">— ${esc(s.preflightNoMatch || 'Nevybráno / není k dispozici')} —</option>
+                        ${targets.map(t => `<option value="${esc(String(t.id))}" ${chosenId === String(t.id) ? 'selected' : ''}>${esc(formatTargetOption(t))}</option>`).join('')}
+                      </select>
+                    </div>
+                    ${warnMsgs.length ? `<div class="subtext" style="color:var(--warning);font-weight:600">⚠ ${esc(warnMsgs.join(' • '))}</div>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+          <div class="row-between" style="margin-top:6px">
+            <span class="subtext">★ = ${esc(s.preflightLoadedStar || 'zavedeno v hlavě')}</span>
+            <div class="row" style="gap:8px">
+              <button type="button" class="btn" id="pfCancel">${esc(s.cancel || 'Zrušit')}</button>
+              <button type="button" class="btn btn-primary" id="pfConfirm" ${missingCount > 0 ? 'disabled' : ''}>
+                ${esc(startPrint ? (s.preflightConfirmPrint || 'Použít mapování a tisknout') : (s.preflightConfirmUpload || 'Použít mapování a nahrát'))}
+              </button>
+            </div>
+          </div>
+        </div>
+      `, true);
+
+      document.getElementById('pfClose').onclick = () => closeModal();
+      document.getElementById('pfCancel').onclick = () => closeModal();
+      document.querySelectorAll('[data-pf-plan]').forEach(btn => {
+        btn.onclick = () => {
+          const pid = btn.dataset.pfPlan;
+          const found = plans.find(p => p.id === pid);
+          if (found) {
+            selectedPlan = pid;
+            Object.entries(found.mapping || {}).forEach(([k, v]) => {
+              assignment[String(k)] = String(v);
+            });
+            renderPicker();
+          }
+        };
+      });
+      document.querySelectorAll('[data-pf-select]').forEach(sel => {
+        sel.onchange = () => {
+          assignment[String(sel.dataset.pfSelect)] = String(sel.value || '');
+          renderPicker();
+        };
+      });
+      document.getElementById('pfConfirm').onclick = async () => {
+        const confirmBtn = document.getElementById('pfConfirm');
+        if (confirmBtn) confirmBtn.disabled = true;
+        try {
+          const res = await apiJson('/api/slicer/preflight/confirm', {
+            method: 'POST',
+            body: JSON.stringify({ sessionId, assignment, plan: selectedPlan })
+          });
+          confirmed = true;
+          appState.preflightCancelCb = null;
+          closeModal();
+          toast(s.slicerTitle || 'OrcaSlicer', res.filename || 'OK', 'success');
+        } catch (err) {
+          toast('multiACE Preflight', err.message, 'error');
+          if (confirmBtn) confirmBtn.disabled = false;
+        }
+      };
+    };
+
+    renderPicker();
+  }
 
   // ---- WebSocket Live Sync ----
   function connectWs() {
@@ -7494,9 +12705,56 @@
           toast(msg.title, msg.message, msg.level || 'info');
           return;
         }
+        if (msg.type === 'slicer_preflight' && msg.picker && msg.sessionId) {
+          openPreflightPickerModal(msg);
+          return;
+        }
+        if (msg.type === 'slicer' && msg.state) {
+          const prevSig = appState.slicer.renderSig;
+          const prevVer = appState.slicer.vpLastVer;
+          const prevCloudSig = JSON.stringify(appState.slicer.state?.cloud || {});
+          appState.slicer.state = msg.state;
+          if (JSON.stringify(msg.state.cloud || {}) !== prevCloudSig) {
+            appState.slicer.presetLists = {};
+            appState.slicer.fullConfigKey = '';
+          }
+          if (msg.state.overlay) {
+            appState.slicer.overlay = msg.state.overlay;
+          }
+          if (Array.isArray(msg.state.asks) && msg.state.asks.length > 0) {
+            handleSlicerAsk(msg.state.asks);
+          }
+          if (appState.tab === 'slicer') {
+            if (msg.state.viewportVersion && msg.state.viewportVersion !== prevVer) {
+              scheduleViewportFrame(15);
+            }
+            renderSlicerOverlayDom();
+            if (msg.state.slicing) {
+              const pct = Math.max(0, Math.min(100, msg.state.sliceEvent?.percent || 0));
+              const txt = msg.state.sliceEvent?.text || (S().slicerSlicing || 'Slicing...');
+              const t1 = document.getElementById('slStageProgText');
+              const p1 = document.getElementById('slStageProgPct');
+              const b1 = document.getElementById('slStageProgBar');
+              const t2 = document.getElementById('slBarProgText');
+              const b2 = document.getElementById('slBarProgBar');
+              if (t1) t1.textContent = txt;
+              if (p1) p1.textContent = `${pct}%`;
+              if (b1) b1.style.width = `${pct}%`;
+              if (t2) t2.textContent = txt;
+              if (b2) b2.style.width = `${pct}%`;
+            }
+            const nextSig = slicerViewSig(msg.state);
+            if (nextSig !== prevSig && !document.activeElement?.matches('#mainContent input, #mainContent select, #mainContent textarea')) {
+              renderSlicerTab(false);
+            }
+          }
+          return;
+        }
         if (msg.type === 'state') {
           const prevFw = appState.printer.hasExtendedFw;
           const prevProfId = appState.activeProfile?.id;
+          const prevConnMode = appState.activeProfile?.connection_mode || (appState.activeProfile?.use_remote ? 'cf' : 'lan');
+          const prevPrinterSlicerSig = slicerPrinterSummarySig();
           const prevQueueSig = `${appState.printer.jobQueueState}|${(appState.printer.jobQueue || []).map(j => j.jobId).join(',')}`;
           const prevCtrlSig = `${appState.printer.hasBedMesh}|${appState.printer.bedMesh?.activeProfile}|${(appState.printer.bedMesh?.profiles || []).join(',')}|${(appState.printer.bedMesh?.probedMatrix || []).length}|${appState.printer.hasProbe}|${appState.printer.hasInputShaper}|${appState.printer.shaperFreqX}|${appState.printer.shaperFreqY}|${(appState.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${appState.printer.printState}`;
           appState.printer = msg.printer;
@@ -7504,7 +12762,14 @@
           appState.autoPowerOff = !!msg.autoPowerOff;
           if (appState.activeProfile && msg.activeProfileId === appState.activeProfile.id) {
             appState.activeProfile.use_remote = !!msg.useRemote;
+            if (msg.connectionMode) appState.activeProfile.connection_mode = msg.connectionMode;
+            const matchProf = (appState.config.profiles || []).find(pr => pr.id === msg.activeProfileId);
+            if (matchProf) {
+              matchProf.use_remote = !!msg.useRemote;
+              if (msg.connectionMode) matchProf.connection_mode = msg.connectionMode;
+            }
           }
+          const nextConnMode = appState.activeProfile?.connection_mode || (appState.activeProfile?.use_remote ? 'cf' : 'lan');
           notifyPluginListeners();
           renderChrome();
           if (appState.tab === 'printer') renderPrinterTab(false);
@@ -7512,12 +12777,15 @@
           else if (appState.tab === 'heads' && !document.activeElement?.matches('input,select')) renderHeadsTab();
           else if (appState.tab === 'files') {
             const nextQueueSig = `${msg.printer.jobQueueState}|${(msg.printer.jobQueue || []).map(j => j.jobId).join(',')}`;
-            if (nextQueueSig !== prevQueueSig) {
+            if (nextQueueSig !== prevQueueSig || prevConnMode !== nextConnMode) {
               renderFilesTab(document.activeElement?.id === 'inpFileSearch');
             }
           }
+          else if (appState.tab === 'history' && prevConnMode !== nextConnMode) {
+            loadHistory();
+          }
           else if (appState.tab === 'control' && !document.activeElement?.matches('input,select')) {
-            const nextCtrlSig = `${msg.printer.hasBedMesh}|${msg.printer.bedMesh?.activeProfile}|${(msg.printer.bedMesh?.profiles || []).join(',')}|${(msg.printer.bedMesh?.probedMatrix || []).length}|${msg.printer.hasProbe}|${msg.printer.hasInputShaper}|${msg.printer.shaperFreqX}|${msg.printer.shaperFreqY}|${(msg.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${msg.printer.printState}`;
+            const nextCtrlSig = `${msg.printer.hasBedMesh}|${msg.printer.bedMesh?.activeProfile}|${(msg.printer.bedMesh?.profiles || []).join(',')}|${(msg.printer.bedMesh?.probedMatrix || []).length}|${msg.printer.hasProbe}|${msg.printer.hasInputShaper}|${msg.printer.shaperFreqX}|${msg.printer.shaperFreqY}|${(msg.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${msg.printer.printState}|${(msg.printer.fans || []).length}|${(msg.printer.lights || []).length}|${!!msg.printer.hasFirmwareRetraction}`;
             if (nextCtrlSig !== prevCtrlSig) {
               renderControlTab();
             } else {
@@ -7525,8 +12793,21 @@
               if (coordLine && msg.printer) {
                 const p = msg.printer;
                 coordLine.textContent = `Homed: ${p.homedAxes ? p.homedAxes.toUpperCase() : '—'} • X:${p.toolheadX?.toFixed(1) ?? '—'} Y:${p.toolheadY?.toFixed(1) ?? '—'} Z:${p.toolheadZ?.toFixed(2) ?? '—'}`;
+                const zEl = document.getElementById('ctrlZOffsetReadout');
+                if (zEl) zEl.innerHTML = `Z-Offset: <strong>${(Number(p.zOffset) || 0) >= 0 ? '+' : ''}${(Number(p.zOffset) || 0).toFixed(3)} mm</strong>`;
+                const spVal = document.getElementById('ctrlSpeedVal');
+                if (spVal) spVal.textContent = `${Number(p.speedFactor) || 100}%`;
+                const flVal = document.getElementById('ctrlFlowVal');
+                if (flVal) flVal.textContent = `${Number(p.extrudeFactor) || 100}%`;
                 drawBedMeshCanvas(p.bedMesh);
               }
+            }
+          }
+          else if (appState.tab === 'slicer' && !document.activeElement?.matches('#mainContent input, #mainContent select, #mainContent textarea')) {
+            if (prevProfId !== msg.activeProfileId) {
+              renderSlicerTab(true);
+            } else if (prevPrinterSlicerSig !== slicerPrinterSummarySig()) {
+              renderSlicerTab(false);
             }
           }
           if (prevFw !== appState.printer.hasExtendedFw || prevProfId !== msg.activeProfileId) {
@@ -7541,6 +12822,38 @@
     ws.onclose = () => setTimeout(connectWs, 2000);
   }
 
+  let _shiftHeld = false;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Shift' && !_shiftHeld) {
+      _shiftHeld = true;
+      if (appState.tab === 'slicer' && !appState.slicer.state?.previewShown) {
+        apiJson('/api/slicer/viewport/action', { method: 'POST', body: JSON.stringify({ action: 'shift', down: true }) }).catch(() => {});
+      }
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift' && _shiftHeld) {
+      _shiftHeld = false;
+      if (appState.tab === 'slicer' && !appState.slicer.state?.previewShown) {
+        apiJson('/api/slicer/viewport/action', { method: 'POST', body: JSON.stringify({ action: 'shift', down: false }) }).catch(() => {});
+      }
+    }
+  });
+  window.addEventListener('blur', () => {
+    if (_shiftHeld) {
+      _shiftHeld = false;
+      if (appState.tab === 'slicer' && !appState.slicer.state?.previewShown) {
+        apiJson('/api/slicer/viewport/action', { method: 'POST', body: JSON.stringify({ action: 'shift', down: false }) }).catch(() => {});
+      }
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (appState.tab === 'slicer' && appState.slicer.openMenu && !e.target?.closest?.('.slicer-menu-wrap')) {
+      appState.slicer.openMenu = '';
+      renderSlicerTab(true);
+    }
+  });
+
   window.addEventListener('beforeunload', () => stopCameraMedia(true));
 
   // ---- Boot ----
@@ -7549,7 +12862,7 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
     try {
-      const boot = await apiJson('/api/bootstrap');
+      const boot = await apiJson(`/api/bootstrap?lang=${encodeURIComponent(effectiveWebLang())}`);
       applyBootstrap(boot);
       if (!appState.config.profiles || appState.config.profiles.length === 0) {
         appState.tab = 'settings';

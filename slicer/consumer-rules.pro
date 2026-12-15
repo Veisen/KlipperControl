@@ -1,3 +1,6 @@
-# Keep all JNI-bound classes, fields, constructors, and callbacks used by libprusaslicer-jni.so
--keep class com.u1.slicer.** { *; }
--keepclassmembers class com.u1.slicer.** { *; }
+# Keep all JNI-bound classes, methods, and callbacks used by liborcacore.so
+-keep class org.orcaport.mobile.engine.** { *; }
+-keepclassmembers class org.orcaport.mobile.engine.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

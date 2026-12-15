@@ -18,11 +18,18 @@ data class WearPrinterProfile(
     val port: String = "7125",
     val remoteUrl: String = "",
     val useRemote: Boolean = false,
+    val connectionMode: String = if (useRemote) "cf" else "lan",
     val remoteToken: String = "",
+    val snapmakerSn: String = "",
     val powerMode: String = "NONE"
 ) {
+    val isSnapmakerCloud: Boolean
+        get() = connectionMode.equals("snapmaker", ignoreCase = true) ||
+            connectionMode.equals("snapmaker_cloud", ignoreCase = true)
+
     fun effectiveEndpoint(): String {
-        if (useRemote && remoteUrl.isNotBlank()) {
+        if (isSnapmakerCloud) return ""
+        if ((connectionMode.equals("cf", ignoreCase = true) || useRemote) && remoteUrl.isNotBlank()) {
             val trimmed = remoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -36,7 +43,7 @@ data class WearPrinterProfile(
     }
 
     fun fallbackRemoteEndpoint(): String {
-        if (remoteUrl.isBlank()) return ""
+        if (isSnapmakerCloud || remoteUrl.isBlank()) return ""
         val trimmed = remoteUrl.trim().trimEnd('/')
         return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
             trimmed
@@ -143,6 +150,14 @@ object WearJsonParser {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val legacyUseRemote = o.optBoolean("use_remote", false)
+                    val modeRaw = o.optString("connection_mode", "").trim().lowercase()
+                    val resolvedMode = when (modeRaw) {
+                        "lan", "cf", "snapmaker", "snapmaker_cloud" -> modeRaw
+                        "remote", "cloudflare" -> "cf"
+                        "cloud" -> "snapmaker"
+                        else -> if (legacyUseRemote) "cf" else "lan"
+                    }
                     add(
                         WearPrinterProfile(
                             id = o.optString("id", "p_$i"),
@@ -150,8 +165,10 @@ object WearJsonParser {
                             host = o.optString("host", ""),
                             port = o.optString("port", "7125").ifBlank { "7125" },
                             remoteUrl = o.optString("remote_url", ""),
-                            useRemote = o.optBoolean("use_remote", false),
+                            useRemote = resolvedMode == "cf",
+                            connectionMode = resolvedMode,
                             remoteToken = o.optString("remote_token", ""),
+                            snapmakerSn = o.optString("snapmaker_sn", ""),
                             powerMode = o.optString("power_mode", "NONE")
                         )
                     )

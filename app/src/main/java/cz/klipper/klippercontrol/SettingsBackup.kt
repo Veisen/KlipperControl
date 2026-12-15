@@ -117,7 +117,12 @@ data class AppBackupData(
     val filaments: List<BackupFilamentSlot> = emptyList(),
     val energySettings: EnergySettings? = null,
     val energyRecords: List<MeasuredPrintEnergy>? = null,
-    val dashboardCards: List<DashboardCardConfig>? = null
+    val dashboardCards: List<DashboardCardConfig>? = null,
+    val themeId: String? = null,
+    val slicerMode: String? = null,
+    val multiacePreflight: Boolean? = null,
+    val multiaceSelect: String? = null,
+    val multiaceTolerance: String? = null
 )
 
 object AppLanguageStore {
@@ -187,7 +192,17 @@ object SettingsBackup {
         snapshotIntervalMs: Long,
         autoSwitchLanCf: Boolean,
         dashboardCards: List<DashboardCardConfig> = loadDashboardCards(context),
-        languageCode: String = language.code
+        languageCode: String = language.code,
+        themeId: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("app_theme", "dark") ?: "dark",
+        slicerMode: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("slicer_ui_mode", "quick") ?: "quick",
+        multiacePreflight: Boolean = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getBoolean("multiace_preflight", false),
+        multiaceSelect: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("multiace_select", "auto") ?: "auto",
+        multiaceTolerance: String = context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE)
+            .getString("multiace_tolerance", "exact") ?: "exact"
     ): String {
         val profilesArr = JSONArray()
         profiles.forEach { p ->
@@ -197,8 +212,12 @@ object SettingsBackup {
                 put("host", p.host)
                 put("port", p.port)
                 put("remote_url", p.remoteUrl)
-                put("use_remote", p.useRemote)
+                put("use_remote", p.connectionMode == PrinterConnectionMode.CF || p.useRemote)
+                put("connection_mode", p.connectionMode.wire)
                 put("remote_token", p.remoteToken)
+                put("snapmaker_sn", p.snapmakerSn)
+                put("snapmaker_device_id", p.snapmakerDeviceId)
+                put("snapmaker_device_name", p.snapmakerDeviceName)
                 put("cam_url", p.fallbackCamUrl)
                 put("cam_mode", p.fallbackCamMode.name)
                 put("power_mode", p.powerMode.name)
@@ -231,6 +250,30 @@ object SettingsBackup {
             })
         }
 
+        val langsArr = JSONArray().apply {
+            AppLanguageStore.listPacks(context).forEach { pack ->
+                put(JSONObject().apply {
+                    put("code", pack.code)
+                    put("name", pack.name)
+                    if (pack.author.isNotBlank()) put("author", pack.author)
+                    put("strings", JSONObject().apply {
+                        pack.strings.forEach { (k, v) -> put(k, v) }
+                    })
+                })
+            }
+        }
+        val pluginsArr = JSONArray().apply {
+            AppPluginStore.listPlugins(context).forEach { plugin ->
+                put(PluginJsonHelper.toJsonObject(plugin))
+            }
+        }
+        val downloadedKeys = context.getSharedPreferences("u1_downloaded_files", Context.MODE_PRIVATE)
+            .getStringSet("keys", emptySet())
+            .orEmpty()
+        val snapmakerCloudJson = runCatching {
+            SnapmakerCloudStore.account(context).exportSessionJson()
+        }.getOrNull()
+
         val root = JSONObject().apply {
             put("version", 3)
             put("active_profile_id", activeProfileId)
@@ -255,11 +298,23 @@ object SettingsBackup {
             })
             put("energy_records", energyRecordsArr)
             put("dashboard_cards", dashboardCardsToJsonArray(dashboardCards))
+            put("theme_id", themeId)
+            put("app_theme", themeId)
+            put("slicer_mode", slicerMode)
+            put("multiace_preflight", multiacePreflight)
+            put("multiace_select", multiaceSelect)
+            put("multiace_tolerance", multiaceTolerance)
+            if (langsArr.length() > 0) put("custom_languages", langsArr)
+            if (pluginsArr.length() > 0) put("plugins", pluginsArr)
+            if (downloadedKeys.isNotEmpty()) {
+                put("downloaded_files", JSONArray().apply { downloadedKeys.forEach { put(it) } })
+            }
+            snapmakerCloudJson?.let { put("snapmaker_cloud", it) }
         }
         return root.toString(2)
     }
 
-    fun importFromJson(jsonText: String): Result<AppBackupData> {
+    fun importFromJson(jsonText: String, context: Context? = null): Result<AppBackupData> {
         return try {
             val root = JSONObject(jsonText)
             val arr = root.optJSONArray("profiles")
@@ -268,6 +323,8 @@ object SettingsBackup {
             val profiles = mutableListOf<PrinterProfile>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val legacyUseRemote = o.optBoolean("use_remote", false)
+                val connMode = PrinterConnectionMode.fromWire(o.optString("connection_mode", ""), legacyUseRemote)
                 profiles.add(
                     PrinterProfile(
                         id = o.optString("id", "p_$i"),
@@ -275,8 +332,12 @@ object SettingsBackup {
                         host = o.optString("host", ""),
                         port = o.optString("port", "7125").ifBlank { "7125" },
                         remoteUrl = o.optString("remote_url", ""),
-                        useRemote = o.optBoolean("use_remote", false),
+                        useRemote = (connMode == PrinterConnectionMode.CF),
+                        connectionMode = connMode,
                         remoteToken = o.optString("remote_token", ""),
+                        snapmakerSn = o.optString("snapmaker_sn", ""),
+                        snapmakerDeviceId = o.optString("snapmaker_device_id", ""),
+                        snapmakerDeviceName = o.optString("snapmaker_device_name", ""),
                         fallbackCamUrl = o.optString("cam_url", ""),
                         fallbackCamMode = WebRtcMode.entries.firstOrNull { it.name == o.optString("cam_mode") } ?: WebRtcMode.CAMERA_STREAMER,
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
@@ -370,6 +431,86 @@ object SettingsBackup {
                 null
             }
 
+            val rawTheme = root.optString(
+                "app_theme",
+                root.optString("theme_id", root.optJSONObject("theme")?.optString("presetId", "").orEmpty())
+            ).trim()
+            val themeId = if (rawTheme.isNotBlank()) {
+                val mapped = if (rawTheme.equals("default", true)) "dark" else rawTheme
+                AppThemePreset.fromId(mapped).id
+            } else {
+                null
+            }
+            val slicerMode = if (root.has("slicer_mode") || root.has("slicer_ui_mode")) {
+                val raw = root.optString("slicer_mode", root.optString("slicer_ui_mode", "quick")).trim().lowercase()
+                if (raw == "full") "full" else "quick"
+            } else {
+                null
+            }
+            val multiacePreflight = if (root.has("multiace_preflight")) {
+                root.optBoolean("multiace_preflight", false)
+            } else {
+                null
+            }
+            val multiaceSelect = if (root.has("multiace_select")) {
+                when (root.optString("multiace_select", "auto").lowercase()) {
+                    "on_mismatch", "manual", "auto" -> root.optString("multiace_select", "auto").lowercase()
+                    else -> "auto"
+                }
+            } else {
+                null
+            }
+            val multiaceTolerance = if (root.has("multiace_tolerance")) {
+                when (root.optString("multiace_tolerance", "exact").lowercase()) {
+                    "exact", "near", "material" -> root.optString("multiace_tolerance", "exact").lowercase()
+                    else -> "exact"
+                }
+            } else {
+                null
+            }
+
+            if (context != null) {
+                if (slicerMode != null) {
+                    context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
+                        putString("slicer_ui_mode", slicerMode)
+                    }
+                }
+                root.optJSONArray("custom_languages")?.let { lArr ->
+                    for (i in 0 until lArr.length()) {
+                        val lObj = lArr.optJSONObject(i) ?: continue
+                        val hint = lObj.optString("code", lObj.optJSONObject("_meta")?.optString("code", "") ?: "custom_$i")
+                        AppLanguageStore.savePack(context, lObj.toString(), fileNameHint = hint)
+                    }
+                }
+                root.optJSONArray("plugins")?.let { pArr ->
+                    for (i in 0 until pArr.length()) {
+                        val pObj = pArr.optJSONObject(i) ?: continue
+                        val hint = pObj.optString("id", "plugin_$i")
+                        AppPluginStore.savePlugin(context, pObj.toString(), fileNameHint = hint)
+                    }
+                }
+                root.optJSONArray("downloaded_files")?.let { dArr ->
+                    val importedKeys = buildSet {
+                        for (i in 0 until dArr.length()) {
+                            val k = dArr.optString(i, "").trim()
+                            if (k.isNotBlank()) add(k)
+                        }
+                    }
+                    if (importedKeys.isNotEmpty()) {
+                        val dlPrefs = context.getSharedPreferences("u1_downloaded_files", Context.MODE_PRIVATE)
+                        val existing = dlPrefs.getStringSet("keys", emptySet()).orEmpty()
+                        dlPrefs.edit {
+                            putStringSet("keys", existing + importedKeys)
+                        }
+                    }
+                }
+                root.optJSONObject("snapmaker_cloud")?.let { smObj ->
+                    runCatching {
+                        SnapmakerCloudStore.account(context).importSessionJson(smObj)
+                    }
+                }
+            }
+
             Result.success(
                 AppBackupData(
                     profiles = profiles,
@@ -384,7 +525,12 @@ object SettingsBackup {
                     filaments = filaments,
                     energySettings = energySettings,
                     energyRecords = energyRecords,
-                    dashboardCards = dashboardCards
+                    dashboardCards = dashboardCards,
+                    themeId = themeId,
+                    slicerMode = slicerMode,
+                    multiacePreflight = multiacePreflight,
+                    multiaceSelect = multiaceSelect,
+                    multiaceTolerance = multiaceTolerance
                 )
             )
         } catch (e: Exception) {

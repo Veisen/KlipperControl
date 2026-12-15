@@ -101,7 +101,11 @@ class CarCameraScreen(carContext: CarContext) : Screen(carContext) {
         val st = PrinterSession.moonraker.state.value
         val profile = CarPrinterHelper.activeProfile(carContext)
         val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
-        val modeLabel = if (profile != null && profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
+        val modeLabel = when {
+            profile?.isSnapmakerCloud == true -> "SM Cloud"
+            profile != null && profile.useRemote && profile.remoteUrl.isNotBlank() -> "CF"
+            else -> "LAN"
+        }
 
         val paneBuilder = Pane.Builder()
         val bmp = latestBitmap

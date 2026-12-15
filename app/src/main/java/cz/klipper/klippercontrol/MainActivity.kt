@@ -14,6 +14,9 @@ import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -45,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +59,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -72,6 +77,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import org.orcaport.mobile.ui.Tr
+
+enum class PrinterConnectionMode(val wire: String) {
+    LAN("lan"),
+    CF("cf"),
+    SNAPMAKER_CLOUD("snapmaker");
+
+    companion object {
+        fun fromWire(raw: String?, fallbackUseRemote: Boolean = false): PrinterConnectionMode {
+            val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when (clean) {
+                "lan" -> LAN
+                "cf", "remote", "cloudflare" -> CF
+                "snapmaker", "snapmaker_cloud", "cloud" -> SNAPMAKER_CLOUD
+                else -> if (fallbackUseRemote) CF else LAN
+            }
+        }
+    }
+}
 
 data class PrinterProfile(
     val id: String,
@@ -80,7 +104,11 @@ data class PrinterProfile(
     val port: String = "7125",
     val remoteUrl: String = "",
     val useRemote: Boolean = false,
+    val connectionMode: PrinterConnectionMode = if (useRemote) PrinterConnectionMode.CF else PrinterConnectionMode.LAN,
     val remoteToken: String = "",
+    val snapmakerSn: String = "",
+    val snapmakerDeviceId: String = "",
+    val snapmakerDeviceName: String = "",
     val fallbackCamUrl: String = "",
     val fallbackCamMode: WebRtcMode = WebRtcMode.CAMERA_STREAMER,
     val powerMode: PowerMode = PowerMode.NONE,
@@ -88,8 +116,23 @@ data class PrinterProfile(
     val shellyRemoteUrl: String = "",
     val mqttPrefix: String = ""
 ) {
+    val isSnapmakerCloud: Boolean
+        get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
+
+    fun withConnectionMode(mode: PrinterConnectionMode): PrinterProfile = copy(
+        useRemote = (mode == PrinterConnectionMode.CF),
+        connectionMode = mode
+    )
+
+    fun availableModes(): List<PrinterConnectionMode> = buildList {
+        if (host.isNotBlank() || connectionMode == PrinterConnectionMode.LAN) add(PrinterConnectionMode.LAN)
+        if (remoteUrl.isNotBlank() || connectionMode == PrinterConnectionMode.CF) add(PrinterConnectionMode.CF)
+        if (snapmakerSn.isNotBlank() || connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD) add(PrinterConnectionMode.SNAPMAKER_CLOUD)
+    }.distinct()
+
     fun effectiveEndpoint(): String {
-        if (useRemote && remoteUrl.isNotBlank()) {
+        if (isSnapmakerCloud) return ""
+        if ((connectionMode == PrinterConnectionMode.CF || useRemote) && remoteUrl.isNotBlank()) {
             val trimmed = remoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -99,12 +142,13 @@ data class PrinterProfile(
         }
         val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
         if (cleanHost.isBlank()) return ""
+        if (cleanHost.contains(":")) return "http://$cleanHost"
         val cleanPort = port.trim().ifBlank { "7125" }
         return "http://$cleanHost:$cleanPort"
     }
 
     fun effectiveShellyUrl(): String {
-        if (useRemote && shellyRemoteUrl.isNotBlank()) {
+        if ((useRemote || isSnapmakerCloud) && shellyRemoteUrl.isNotBlank()) {
             val trimmed = shellyRemoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -132,6 +176,8 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
             val list = mutableListOf<PrinterProfile>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val legacyUseRemote = o.optBoolean("use_remote", false)
+                val connMode = PrinterConnectionMode.fromWire(o.optString("connection_mode", ""), legacyUseRemote)
                 list.add(
                     PrinterProfile(
                         id = o.optString("id", "p_$i"),
@@ -144,8 +190,12 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
                         shellyHost = o.optString("shelly_host", ""),
                         mqttPrefix = o.optString("mqtt_prefix", ""),
                         remoteUrl = o.optString("remote_url", ""),
-                        useRemote = o.optBoolean("use_remote", false),
+                        useRemote = (connMode == PrinterConnectionMode.CF),
+                        connectionMode = connMode,
                         remoteToken = o.optString("remote_token", ""),
+                        snapmakerSn = o.optString("snapmaker_sn", ""),
+                        snapmakerDeviceId = o.optString("snapmaker_device_id", ""),
+                        snapmakerDeviceName = o.optString("snapmaker_device_name", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", "")
                     )
                 )
@@ -190,8 +240,12 @@ internal fun saveProfiles(context: Context, profiles: List<PrinterProfile>, acti
             put("shelly_host", p.shellyHost)
             put("mqtt_prefix", p.mqttPrefix)
             put("remote_url", p.remoteUrl)
-            put("use_remote", p.useRemote)
+            put("use_remote", p.connectionMode == PrinterConnectionMode.CF || p.useRemote)
+            put("connection_mode", p.connectionMode.wire)
             put("remote_token", p.remoteToken)
+            put("snapmaker_sn", p.snapmakerSn)
+            put("snapmaker_device_id", p.snapmakerDeviceId)
+            put("snapmaker_device_name", p.snapmakerDeviceName)
             put("shelly_remote_url", p.shellyRemoteUrl)
         })
     }
@@ -235,6 +289,100 @@ private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Bo
     }
 }
 
+enum class AppThemePreset(
+    val id: String,
+    val labelCs: String,
+    val labelEn: String,
+    val accentColor: Color
+) {
+    DARK("dark", "Tmavý (Oceán)", "Dark (Ocean)", Color(0xFF38BDF8)),
+    MIDNIGHT("midnight", "Půlnoc (Fialová)", "Midnight (Violet)", Color(0xFFA78BFA)),
+    SLATE("slate", "Břidlice (Teal)", "Slate (Teal)", Color(0xFF2DD4BF)),
+    AMBER("amber", "Jantar (Průmyslový)", "Amber (Industrial)", Color(0xFFF59E0B)),
+    EMERALD("emerald", "Smaragd (Matrix)", "Emerald (Matrix)", Color(0xFF34D399)),
+    DAYLIGHT("daylight", "Světlý (Den)", "Daylight (Light)", Color(0xFF2563EB));
+
+    companion object {
+        fun fromId(id: String?): AppThemePreset =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DARK
+    }
+}
+
+fun appThemeColorScheme(themeId: String): ColorScheme = when (AppThemePreset.fromId(themeId)) {
+    AppThemePreset.DARK -> darkColorScheme(
+        primary = Color(0xFF38BDF8),
+        onPrimary = Color(0xFF04131E),
+        primaryContainer = Color(0xFF0C4A6E),
+        onPrimaryContainer = Color(0xFFE0F2FE),
+        secondary = Color(0xFF34D399),
+        background = Color(0xFF0B0F17),
+        surface = Color(0xFF121824),
+        surfaceVariant = Color(0xFF1E2636),
+        onBackground = Color(0xFFE5ECF6),
+        onSurface = Color(0xFFE5ECF6)
+    )
+    AppThemePreset.MIDNIGHT -> darkColorScheme(
+        primary = Color(0xFFA78BFA),
+        onPrimary = Color(0xFF140B29),
+        primaryContainer = Color(0xFF3B1F7A),
+        onPrimaryContainer = Color(0xFFEDE9FE),
+        secondary = Color(0xFF38BDF8),
+        background = Color(0xFF0C0A18),
+        surface = Color(0xFF151226),
+        surfaceVariant = Color(0xFF221D3A),
+        onBackground = Color(0xFFECE9FA),
+        onSurface = Color(0xFFECE9FA)
+    )
+    AppThemePreset.SLATE -> darkColorScheme(
+        primary = Color(0xFF2DD4BF),
+        onPrimary = Color(0xFF04201C),
+        primaryContainer = Color(0xFF115E59),
+        onPrimaryContainer = Color(0xFFCCFBF1),
+        secondary = Color(0xFF60A5FA),
+        background = Color(0xFF0A1116),
+        surface = Color(0xFF111C24),
+        surfaceVariant = Color(0xFF1D2C38),
+        onBackground = Color(0xFFE4EFF5),
+        onSurface = Color(0xFFE4EFF5)
+    )
+    AppThemePreset.AMBER -> darkColorScheme(
+        primary = Color(0xFFF59E0B),
+        onPrimary = Color(0xFF1F1202),
+        primaryContainer = Color(0xFF78350F),
+        onPrimaryContainer = Color(0xFFFEF3C7),
+        secondary = Color(0xFFFB923C),
+        background = Color(0xFF110E0A),
+        surface = Color(0xFF1B1610),
+        surfaceVariant = Color(0xFF292118),
+        onBackground = Color(0xFFF5EFE6),
+        onSurface = Color(0xFFF5EFE6)
+    )
+    AppThemePreset.EMERALD -> darkColorScheme(
+        primary = Color(0xFF34D399),
+        onPrimary = Color(0xFF032116),
+        primaryContainer = Color(0xFF065F46),
+        onPrimaryContainer = Color(0xFFD1FAE5),
+        secondary = Color(0xFF22D3EE),
+        background = Color(0xFF08120F),
+        surface = Color(0xFF0F1E19),
+        surfaceVariant = Color(0xFF182E26),
+        onBackground = Color(0xFFE4F4EE),
+        onSurface = Color(0xFFE4F4EE)
+    )
+    AppThemePreset.DAYLIGHT -> lightColorScheme(
+        primary = Color(0xFF2563EB),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFDBEAFE),
+        onPrimaryContainer = Color(0xFF1E3A8A),
+        secondary = Color(0xFF059669),
+        background = Color(0xFFF1F5F9),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFE2E8F0),
+        onBackground = Color(0xFF0F172A),
+        onSurface = Color(0xFF0F172A)
+    )
+}
+
 class MainActivity : ComponentActivity() {
     private val sharedUriState = mutableStateOf<Uri?>(null)
 
@@ -248,15 +396,46 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            val prefs = remember { getSharedPreferences("u1_prefs", MODE_PRIVATE) }
+            var rootThemeId by remember {
+                mutableStateOf(prefs.getString("app_theme", "dark") ?: "dark")
+            }
+            DisposableEffect(prefs) {
+                val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+                    if (key == "app_theme") {
+                        rootThemeId = sp.getString("app_theme", "dark") ?: "dark"
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            }
+            MaterialTheme(colorScheme = appThemeColorScheme(rootThemeId)) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     U1ControlApp(
                         sharedUri = sharedUriState.value,
                         onClearSharedUri = { sharedUriState.value = null }
                     )
                 }
+                CrashReportDialog()
             }
-            CrashReportDialog()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost.activeStateOrNull()?.let { app ->
+            if (app.ready) app.call("project.backup_now")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        return cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost.handleKeyEvent(
+            event = event,
+            isAcceptingText = imm.isAcceptingText
+        ) {
+            super.dispatchKeyEvent(event)
         }
     }
 
@@ -317,6 +496,15 @@ fun U1ControlApp(
     var autoSwitchLanCf by remember {
         mutableStateOf(prefs.getBoolean("auto_switch_lan_cf", true))
     }
+    var multiacePreflight by remember {
+        mutableStateOf(prefs.getBoolean("multiace_preflight", false))
+    }
+    var multiaceSelect by remember {
+        mutableStateOf(prefs.getString("multiace_select", "auto") ?: "auto")
+    }
+    var multiaceTolerance by remember {
+        mutableStateOf(prefs.getString("multiace_tolerance", "exact") ?: "exact")
+    }
     var networkChangeTick by remember { mutableIntStateOf(0) }
 
     var profiles by remember { mutableStateOf(loadProfiles(context)) }
@@ -327,6 +515,9 @@ fun U1ControlApp(
 
     var selectedLangCode by remember {
         mutableStateOf(prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code)
+    }
+    var themeId by remember {
+        mutableStateOf(prefs.getString("app_theme", AppThemePreset.DARK.id) ?: AppThemePreset.DARK.id)
     }
     var customLanguagePacks by remember { mutableStateOf(AppLanguageStore.listPacks(context)) }
     var plugins by remember { mutableStateOf(AppPluginStore.listPlugins(context)) }
@@ -344,7 +535,11 @@ fun U1ControlApp(
             onExternalTabHandled()
         }
     }
-    val guiCam = remember(state.webcams) { state.webcams.firstOrNull { it.isRemoteScreen } }
+    val guiCam = remember(state.webcams) {
+        state.webcams.firstOrNull {
+            it.isRemoteScreen && (it.streamUrl.contains("/screen", true) || it.name.equals("gui", true))
+        } ?: state.webcams.firstOrNull { it.isRemoteScreen }
+    }
 
     DisposableEffect(Unit) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -383,8 +578,13 @@ fun U1ControlApp(
         )
     }
 
-    LaunchedEffect(activeProfile?.id, autoSwitchLanCf, networkChangeTick) {
-        if (autoSwitchLanCf && activeProfile != null && activeProfile.remoteUrl.isNotBlank() && activeProfile.host.isNotBlank()) {
+    LaunchedEffect(activeProfile?.id, activeProfile?.connectionMode, autoSwitchLanCf, networkChangeTick) {
+        if (autoSwitchLanCf &&
+            activeProfile != null &&
+            !activeProfile.isSnapmakerCloud &&
+            activeProfile.remoteUrl.isNotBlank() &&
+            activeProfile.host.isNotBlank()
+        ) {
             // Chvíli počkej, než Android dokončí přepnutí routovací tabulky na Wi-Fi
             kotlinx.coroutines.delay(800)
             var lanOk = withContext(Dispatchers.IO) {
@@ -397,12 +597,12 @@ fun U1ControlApp(
                     isLanReachable(activeProfile.host, activeProfile.port)
                 }
             }
-            val desiredRemote = !lanOk
-            if (activeProfile.useRemote != desiredRemote) {
-                val updated = activeProfile.copy(useRemote = desiredRemote)
+            val desiredMode = if (lanOk) PrinterConnectionMode.LAN else PrinterConnectionMode.CF
+            if (activeProfile.connectionMode != desiredMode || activeProfile.useRemote != !lanOk) {
+                val updated = activeProfile.withConnectionMode(desiredMode)
                 profiles = profiles.map { if (it.id == updated.id) updated else it }
                 saveProfiles(context, profiles, activeProfileId)
-                PrinterSession.applyProfile(updated, mqttConfig)
+                PrinterSession.applyProfile(updated, mqttConfig, context)
                 PrinterStatusWidget.requestAllUpdates(context)
                 PrinterCameraWidget.requestAllUpdates(context)
             }
@@ -410,7 +610,7 @@ fun U1ControlApp(
     }
 
     LaunchedEffect(activeProfile, mqttConfig) {
-        PrinterSession.applyProfile(activeProfile, mqttConfig)
+        PrinterSession.applyProfile(activeProfile, mqttConfig, context)
         cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
     }
 
@@ -431,8 +631,10 @@ fun U1ControlApp(
         }
     }
 
-    LaunchedEffect(state.hasExtendedFw) {
-        if (!state.hasExtendedFw && selectedTab == 3) {
+    val isSnapmakerCloud = activeProfile?.isSnapmakerCloud == true
+
+    LaunchedEffect(state.hasExtendedFw, isSnapmakerCloud) {
+        if ((!state.hasExtendedFw || isSnapmakerCloud) && selectedTab == 3) {
             selectedTab = 0
         }
     }
@@ -477,23 +679,21 @@ fun U1ControlApp(
         }
     }
 
-    val (resolvedStrings, extraStrings) = remember(selectedLangCode, customLanguagePacks) {
+    val configuration = LocalConfiguration.current
+    val (resolvedStrings, extraStrings) = remember(selectedLangCode, customLanguagePacks, configuration) {
         resolveStringsWithPacks(selectedLangCode, customLanguagePacks)
     }
+    LaunchedEffect(selectedLangCode, configuration) {
+        Tr.setLanguage(selectedLangCode)
+    }
 
+    MaterialTheme(colorScheme = appThemeColorScheme(themeId)) {
+    Surface(modifier = Modifier.fillMaxSize()) {
     CompositionLocalProvider(
         LocalStrings provides resolvedStrings,
         LocalExtraStrings provides extraStrings
     ) {
         val s = LocalStrings.current
-
-        val slicerWorkspace = remember(activeProfile?.id) {
-            AndroidSlicerWorkspaceState(
-                context = context,
-                printerKey = activeProfile?.id.orEmpty(),
-                initialState = state
-            )
-        }
 
         val navItems = buildList {
             add(Triple(0, Icons.Default.Home, s.tabPrinter))
@@ -504,7 +704,7 @@ fun U1ControlApp(
             add(Triple(1, Icons.Default.Build, s.tabControl))
             add(Triple(6, Icons.Default.PlayArrow, s.tabConsole))
             add(Triple(2, Icons.Default.Menu, s.tabHeads))
-            if (state.hasExtendedFw) {
+            if (state.hasExtendedFw && !isSnapmakerCloud) {
                 add(Triple(3, Icons.Default.Info, s.tabFw))
             }
             add(Triple(4, Icons.Default.Settings, s.tabSettings))
@@ -537,20 +737,25 @@ fun U1ControlApp(
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
-                    onToggleRemote = {
-                        if (activeProfile != null && activeProfile.remoteUrl.isNotBlank()) {
-                            val updated = activeProfile.copy(useRemote = !activeProfile.useRemote)
-                            profiles = profiles.map { if (it.id == updated.id) updated else it }
-                            saveProfiles(context, profiles, activeProfileId)
-                            PrinterSession.applyProfile(updated, mqttConfig)
-                            PrinterStatusWidget.requestAllUpdates(context)
-                            PrinterCameraWidget.requestAllUpdates(context)
+                    onCycleConnectionMode = {
+                        if (activeProfile != null) {
+                            val modes = activeProfile.availableModes()
+                            if (modes.size > 1) {
+                                val idx = modes.indexOf(activeProfile.connectionMode).let { if (it < 0) 0 else it }
+                                val nextMode = modes[(idx + 1) % modes.size]
+                                val updated = activeProfile.withConnectionMode(nextMode)
+                                profiles = profiles.map { if (it.id == updated.id) updated else it }
+                                saveProfiles(context, profiles, activeProfileId)
+                                PrinterSession.applyProfile(updated, mqttConfig, context)
+                                PrinterStatusWidget.requestAllUpdates(context)
+                                PrinterCameraWidget.requestAllUpdates(context)
+                            }
                         }
                     },
                     onOpenSettings = { selectedTab = 4 }
                 )
                 1 -> VisualControlTab(state, moonraker, isWide)
-                2 -> FilamentHeadsTab(state, moonraker, isWide)
+                2 -> FilamentHeadsTab(state, moonraker, isWide, isSnapmakerCloud = isSnapmakerCloud)
                 3 -> ExtendedFwTab(
                     activeProfile = activeProfile,
                     guiCam = guiCam
@@ -560,6 +765,11 @@ fun U1ControlApp(
                     activeProfile = activeProfile,
                     mqttConfig = mqttConfig,
                     selectedLangCode = selectedLangCode,
+                    themeId = themeId,
+                    onThemeChange = { nextTheme ->
+                        themeId = nextTheme
+                        prefs.edit { putString("app_theme", nextTheme) }
+                    },
                     customLanguagePacks = customLanguagePacks,
                     plugins = plugins,
                     onReloadPlugins = { plugins = AppPluginStore.listPlugins(context) },
@@ -568,6 +778,21 @@ fun U1ControlApp(
                     onToggleAutoSwitchLanCf = { enabled ->
                         autoSwitchLanCf = enabled
                         prefs.edit { putBoolean("auto_switch_lan_cf", enabled) }
+                    },
+                    multiacePreflight = multiacePreflight,
+                    onToggleMultiacePreflight = { enabled ->
+                        multiacePreflight = enabled
+                        prefs.edit { putBoolean("multiace_preflight", enabled) }
+                    },
+                    multiaceSelect = multiaceSelect,
+                    onMultiaceSelectChange = { value ->
+                        multiaceSelect = value
+                        prefs.edit { putString("multiace_select", value) }
+                    },
+                    multiaceTolerance = multiaceTolerance,
+                    onMultiaceToleranceChange = { value ->
+                        multiaceTolerance = value
+                        prefs.edit { putString("multiace_tolerance", value) }
                     },
                     dashboardCards = dashboardCards,
                     onDashboardCardsChange = { nextCards ->
@@ -611,7 +836,7 @@ fun U1ControlApp(
                         }
                         activeProfileId = updated.id
                         saveProfiles(context, profiles, updated.id)
-                        PrinterSession.applyProfile(updated, mqttConfig)
+                        PrinterSession.applyProfile(updated, mqttConfig, context)
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
@@ -625,7 +850,7 @@ fun U1ControlApp(
                         }
                         saveProfiles(context, profiles, activeProfileId)
                         val nextActive = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
-                        PrinterSession.applyProfile(nextActive, mqttConfig)
+                        PrinterSession.applyProfile(nextActive, mqttConfig, context)
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
@@ -637,10 +862,17 @@ fun U1ControlApp(
                         profiles = backup.profiles
                         activeProfileId = backup.activeProfileId
                         mqttConfig = backup.mqttConfig
-                        selectedLangCode = backup.languageCode
+                        backup.languageCode.let { selectedLangCode = it }
+                        backup.themeId?.let { importedTheme ->
+                            themeId = importedTheme
+                            prefs.edit { putString("app_theme", importedTheme) }
+                        }
                         backup.runInBackground?.let { runInBackground = it }
                         backup.snapshotIntervalMs?.let { snapshotIntervalMs = it }
                         backup.autoSwitchLanCf?.let { autoSwitchLanCf = it }
+                        backup.multiacePreflight?.let { multiacePreflight = it }
+                        backup.multiaceSelect?.let { multiaceSelect = it }
+                        backup.multiaceTolerance?.let { multiaceTolerance = it }
                         backup.dashboardCards?.let { importedCards ->
                             val normalized = normalizeDashboardCards(importedCards)
                             dashboardCards = normalized
@@ -654,6 +886,9 @@ fun U1ControlApp(
                             backup.runInBackground?.let { putBoolean("run_in_background", it) }
                             backup.snapshotIntervalMs?.let { putLong("snapshot_interval_ms", it) }
                             backup.autoSwitchLanCf?.let { putBoolean("auto_switch_lan_cf", it) }
+                            backup.multiacePreflight?.let { putBoolean("multiace_preflight", it) }
+                            backup.multiaceSelect?.let { putString("multiace_select", it) }
+                            backup.multiaceTolerance?.let { putString("multiace_tolerance", it) }
                         }
 
                         backup.energySettings?.let { PrintEnergyTracker.saveSettings(context, it) }
@@ -662,18 +897,22 @@ fun U1ControlApp(
                             cz.klipper.klippercontrol.auto.CarMediaBridge.setEnabled(context, it)
                         }
 
+                        customLanguagePacks = AppLanguageStore.listPacks(context)
+                        plugins = AppPluginStore.listPlugins(context)
                         val newActive = backup.profiles.firstOrNull { it.id == backup.activeProfileId }
                             ?: backup.profiles.firstOrNull()
-                        PrinterSession.applyProfile(newActive, backup.mqttConfig)
+                        PrinterSession.applyProfile(newActive, backup.mqttConfig, context)
                         SettingsBackup.restoreFilaments(context, backup.filaments)
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
+                        cz.klipper.klippercontrol.wear.PhoneWearSyncManager.syncConfig(context)
                     }
                 )
                 5 -> key(activeProfile?.id ?: "empty") {
                     FilesTab(
                         moonraker = moonraker,
                         profileId = activeProfile?.id.orEmpty(),
+                        isSnapmakerCloud = isSnapmakerCloud,
                         onPrintStarted = { selectedTab = 0 },
                         onOpenSlicerTab = { selectedTab = 7 }
                     )
@@ -684,10 +923,12 @@ fun U1ControlApp(
                     isWide = isWide
                 )
                 7 -> SlicerTab(
-                    workspace = slicerWorkspace,
                     moonraker = moonraker,
                     printerState = state,
-                    isWide = isWide,
+                    activeProfile = activeProfile,
+                    multiacePreflight = multiacePreflight,
+                    multiaceSelect = multiaceSelect,
+                    multiaceTolerance = multiaceTolerance,
                     onPrintStarted = { selectedTab = 0 }
                 )
             }
@@ -861,6 +1102,8 @@ fun U1ControlApp(
         }
         sharedUri?.let { uri ->
             val fileName = remember(uri) { getFileNameFromUri(context, uri) ?: "shared.gcode" }
+            val ext = remember(fileName) { fileName.substringAfterLast('.', "").lowercase() }
+            val canOpenInSlicer = !isCarSurface && ext in setOf("stl", "3mf", "obj", "step", "stp", "amf", "svg", "zip")
             var uploading by remember(uri) { mutableStateOf(false) }
 
             fun doUpload(startPrint: Boolean) {
@@ -891,6 +1134,19 @@ fun U1ControlApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(fileName, fontWeight = FontWeight.Bold)
+                        if (canOpenInSlicer) {
+                            FilledTonalButton(
+                                enabled = !uploading,
+                                onClick = {
+                                    cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost.openUri(context, uri)
+                                    selectedTab = 7
+                                    onClearSharedUri()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Otevřít v Orca Sliceru")
+                            }
+                        }
                         if (uploading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 },
@@ -910,6 +1166,8 @@ fun U1ControlApp(
             )
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -927,17 +1185,20 @@ fun PrinterTab(
     plugins: List<PrinterPlugin> = emptyList(),
     onToggleAutoPowerOff: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
-    onToggleRemote: () -> Unit,
+    onCycleConnectionMode: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val filamentSlots = remember(state.toolheads) { loadFilamentSlots(context) }
+    val isSnapmakerCloud = activeProfile?.isSnapmakerCloud == true
 
     val fallbackCamUrl = activeProfile?.fallbackCamUrl.orEmpty()
     val fallbackCamMode = activeProfile?.fallbackCamMode ?: WebRtcMode.CAMERA_STREAMER
-    val effectiveCams = remember(state.webcams, fallbackCamUrl, fallbackCamMode) {
-        if (state.webcams.isNotEmpty()) {
+    val effectiveCams = remember(isSnapmakerCloud, state.webcams, fallbackCamUrl, fallbackCamMode) {
+        if (isSnapmakerCloud) {
+            emptyList()
+        } else if (state.webcams.isNotEmpty()) {
             state.webcams
         } else if (fallbackCamUrl.isNotBlank()) {
             val svc = when (fallbackCamMode) {
@@ -1136,6 +1397,8 @@ fun PrinterTab(
 
     @OptIn(ExperimentalLayoutApi::class)
     val cameraCard = remember(
+        isSnapmakerCloud,
+        s.snapmakerNoCamHint,
         effectiveCams,
         safeCamIndex,
         activeCamMode,
@@ -1155,7 +1418,7 @@ fun PrinterTab(
         availableCamModes
     ) {
         movableContentOf {
-            if (hasCameraContent || effectiveCams.isNotEmpty()) {
+            if (isSnapmakerCloud || hasCameraContent || effectiveCams.isNotEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(if (isCarSurface) 6.dp else 10.dp),
@@ -1169,6 +1432,14 @@ fun PrinterTab(
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
+                            if (isSnapmakerCloud) {
+                                Text(
+                                    text = s.snapmakerNoCamHint,
+                                    color = Color.LightGray,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            } else {
                             when (activeCamMode) {
                                 AndroidCamMode.REMOTE_SCREEN -> {
                                     if (!showFullscreenCam && remoteScreenUrl.isNotBlank()) {
@@ -1272,8 +1543,16 @@ fun PrinterTab(
                                     )
                                 }
                             }
+                            }
                         }
 
+                        if (isSnapmakerCloud) {
+                            Text(
+                                text = "Snapmaker Cloud",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.Gray
+                            )
+                        } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1324,7 +1603,8 @@ fun PrinterTab(
                             ) {
                                 if (effectiveCams.size > 1) {
                                     effectiveCams.forEachIndexed { idx, cam ->
-                                        val chipLabel = if (cam.isRemoteScreen) "${cam.name} (GUI)" else cam.name
+                                        val isMultiAceWeb = cam.streamUrl.contains("/multiace", true) || cam.name.contains("multiace", true)
+                                        val chipLabel = if (cam.isRemoteScreen && !isMultiAceWeb) "${cam.name} (GUI)" else cam.name
                                         FilterChip(
                                             selected = idx == safeCamIndex,
                                             onClick = {
@@ -1357,6 +1637,7 @@ fun PrinterTab(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -1374,7 +1655,15 @@ fun PrinterTab(
                                     p.name,
                                     fontWeight = if (p.id == activeProfile?.id) FontWeight.Bold else FontWeight.Normal
                                 )
-                                Text("${p.host}:${p.port}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                Text(
+                                    if (p.isSnapmakerCloud) {
+                                        "Snapmaker Cloud • ${p.snapmakerDeviceName.ifBlank { p.snapmakerSn }}"
+                                    } else {
+                                        "${p.host}:${p.port}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.Gray
+                                )
                             }
                         },
                         trailingIcon = {
@@ -1419,7 +1708,11 @@ fun PrinterTab(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                         )
                                         Text(
-                                            "${p.host}:${p.port}",
+                                            if (p.isSnapmakerCloud) {
+                                                "Snapmaker Cloud • ${p.snapmakerDeviceName.ifBlank { p.snapmakerSn }}"
+                                            } else {
+                                                "${p.host}:${p.port}"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.Gray
                                         )
@@ -1512,11 +1805,17 @@ fun PrinterTab(
                         }
                         profileMenuOverlay()
                     }
-                    if (activeProfile.remoteUrl.isNotBlank()) {
+                    val modes = activeProfile.availableModes()
+                    if (modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
+                        val modeLabel = when (activeProfile.connectionMode) {
+                            PrinterConnectionMode.LAN -> "LAN"
+                            PrinterConnectionMode.CF -> "CF"
+                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+                        }
                         FilterChip(
-                            selected = activeProfile.useRemote,
-                            onClick = onToggleRemote,
-                            label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) }
+                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
+                            onClick = { if (modes.size > 1) onCycleConnectionMode() },
+                            label = { Text(modeLabel, maxLines = 1, softWrap = false) }
                         )
                     }
                     AssistChip(
@@ -1631,7 +1930,7 @@ fun PrinterTab(
                         val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
                         Text("${s.excludeBtn}$countText", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (state.filename.isNotBlank()) {
+                    if (state.filename.isNotBlank() && !isSnapmakerCloud) {
                         OutlinedButton(
                             onClick = { showGcodePreviewDialog = true },
                             modifier = Modifier.weight(1f)
@@ -1971,7 +2270,7 @@ fun PrinterTab(
                         val countText = if (state.excludeObjects.isNotEmpty()) " (${state.excludeObjects.size})" else ""
                         Text("${s.excludeBtn}$countText", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (state.filename.isNotBlank()) {
+                    if (state.filename.isNotBlank() && !isSnapmakerCloud) {
                         OutlinedButton(
                             onClick = { showGcodePreviewDialog = true },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -2024,11 +2323,17 @@ fun PrinterTab(
                         }
                         profileMenuOverlay()
                     }
-                    if (activeProfile.remoteUrl.isNotBlank()) {
+                    val modes = activeProfile.availableModes()
+                    if (modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
+                        val modeLabel = when (activeProfile.connectionMode) {
+                            PrinterConnectionMode.LAN -> "LAN"
+                            PrinterConnectionMode.CF -> "CF"
+                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+                        }
                         FilterChip(
-                            selected = activeProfile.useRemote,
-                            onClick = onToggleRemote,
-                            label = { Text(if (activeProfile.useRemote) "CF" else "LAN", maxLines = 1, softWrap = false) },
+                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
+                            onClick = { if (modes.size > 1) onCycleConnectionMode() },
+                            label = { Text(modeLabel, maxLines = 1, softWrap = false) },
                             modifier = Modifier.height(34.dp)
                         )
                     }
@@ -2086,13 +2391,13 @@ fun PrinterTab(
         }
     }
 
-    val visibleCardIds = remember(dashboardCards, hasCameraContent, effectiveCams.size, powerState.configured, state.sensors.size) {
+    val visibleCardIds = remember(isSnapmakerCloud, dashboardCards, hasCameraContent, effectiveCams.size, powerState.configured, state.sensors.size) {
         normalizeDashboardCards(dashboardCards)
             .filter { it.enabled }
             .map { it.id }
             .filter { id ->
                 when (id) {
-                    DashboardCardIds.CAMERA -> hasCameraContent || effectiveCams.isNotEmpty()
+                    DashboardCardIds.CAMERA -> isSnapmakerCloud || hasCameraContent || effectiveCams.isNotEmpty()
                     DashboardCardIds.POWER -> powerState.configured
                     DashboardCardIds.SENSORS -> state.sensors.isNotEmpty()
                     DashboardCardIds.CONSOLE -> false
@@ -2294,12 +2599,13 @@ fun PrinterTab(
             profiles = profiles,
             activeProfileId = activeProfile?.id.orEmpty(),
             isWide = isWide,
+            activeState = state,
             onSelectProfile = onSelectProfile,
             onDismiss = { showFleetDialog = false }
         )
     }
 
-    if (showFullscreenCam && hasCameraContent) {
+    if (showFullscreenCam && hasCameraContent && !isSnapmakerCloud) {
         when (activeCamMode) {
             AndroidCamMode.REMOTE_SCREEN -> {
                 FullscreenRemoteScreenDialog(
@@ -2390,6 +2696,7 @@ fun ExtendedFwTab(
     guiCam: WebcamInfo?
 ) {
     val s = LocalStrings.current
+    val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("firmware-config") }
     var reloadTrigger by remember { mutableIntStateOf(0) }
     var showFullscreenScreen by rememberSaveable { mutableStateOf(false) }
@@ -2397,6 +2704,7 @@ fun ExtendedFwTab(
     val targetUrl = remember(
         activeProfile?.id,
         activeProfile?.host,
+        activeProfile?.port,
         activeProfile?.useRemote,
         activeProfile?.remoteUrl,
         page,
@@ -2427,6 +2735,16 @@ fun ExtendedFwTab(
                 label = { Text(s.remoteScreen) }
             )
             Spacer(modifier = Modifier.weight(1f))
+            if (targetUrl.isNotBlank()) {
+                AssistChip(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                        }
+                    },
+                    label = { Text(if (s.tabPrinter == "Tiskárna") "Prohlížeč" else "Browser") }
+                )
+            }
             if (page == "firmware-config") {
                 AssistChip(
                     onClick = { reloadTrigger++ },
@@ -2463,6 +2781,7 @@ fun ExtendedFwTab(
                                     url = targetUrl,
                                     remoteToken = activeToken,
                                     reloadTrigger = reloadTrigger,
+                                    wideViewport = false,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -2518,6 +2837,7 @@ fun ExtendedFwTab(
                     url = targetUrl,
                     remoteToken = activeToken,
                     reloadTrigger = reloadTrigger,
+                    wideViewport = true,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2554,12 +2874,20 @@ fun SettingsTab(
     activeProfile: PrinterProfile?,
     mqttConfig: MqttConfig,
     selectedLangCode: String,
+    themeId: String,
+    onThemeChange: (String) -> Unit,
     customLanguagePacks: List<CustomLanguagePack>,
     plugins: List<PrinterPlugin>,
     onReloadPlugins: () -> Unit,
     runInBackground: Boolean,
     autoSwitchLanCf: Boolean,
     onToggleAutoSwitchLanCf: (Boolean) -> Unit,
+    multiacePreflight: Boolean,
+    onToggleMultiacePreflight: (Boolean) -> Unit,
+    multiaceSelect: String,
+    onMultiaceSelectChange: (String) -> Unit,
+    multiaceTolerance: String,
+    onMultiaceToleranceChange: (String) -> Unit,
     dashboardCards: List<DashboardCardConfig>,
     onDashboardCardsChange: (List<DashboardCardConfig>) -> Unit,
     snapshotIntervalMs: Long,
@@ -2579,8 +2907,12 @@ fun SettingsTab(
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var editingProfile by remember { mutableStateOf<PrinterProfile?>(null) }
     val selectedLang = AppLanguage.entries.firstOrNull { it.code == selectedLangCode } ?: AppLanguage.AUTO
+    val snapmakerAccount = remember(context) { SnapmakerCloudStore.account(context) }
+    var snapmakerSessionVersion by remember { mutableIntStateOf(0) }
+    val snapmakerSession = remember(snapmakerSessionVersion) { snapmakerAccount.currentSession() }
 
     var energySettings by remember(selectedLangCode) {
         mutableStateOf(PrintEnergyTracker.loadSettings(context))
@@ -2604,7 +2936,11 @@ fun SettingsTab(
                     snapshotIntervalMs = snapshotIntervalMs,
                     autoSwitchLanCf = autoSwitchLanCf,
                     dashboardCards = dashboardCards,
-                    languageCode = selectedLangCode
+                    languageCode = selectedLangCode,
+                    themeId = themeId,
+                    multiacePreflight = multiacePreflight,
+                    multiaceSelect = multiaceSelect,
+                    multiaceTolerance = multiaceTolerance
                 )
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
@@ -2665,10 +3001,11 @@ fun SettingsTab(
             try {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     ?: throw IllegalStateException(s.emptyResponse)
-                SettingsBackup.importFromJson(text)
+                SettingsBackup.importFromJson(text, context)
                     .onSuccess { backup ->
                         onImportBackup(backup)
                         energySettings = PrintEnergyTracker.loadSettings(context)
+                        snapmakerSessionVersion++
                         Toast.makeText(context, s.backupImportSuccess, Toast.LENGTH_SHORT).show()
                     }
                     .onFailure { err ->
@@ -2755,6 +3092,11 @@ fun SettingsTab(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     profiles.forEach { p ->
                         val isActive = p.id == activeProfile?.id
+                        val subtitleText = when {
+                            p.isSnapmakerCloud -> "Snapmaker Cloud • ${p.snapmakerDeviceName.ifBlank { p.snapmakerSn }}"
+                            p.useRemote && p.remoteUrl.isNotBlank() -> "CF • ${p.remoteUrl}"
+                            else -> "LAN • ${p.host}:${p.port}"
+                        }
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2795,7 +3137,7 @@ fun SettingsTab(
                                         }
                                     }
                                     Text(
-                                        text = "${p.host}:${p.port}",
+                                        text = subtitleText,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -2813,6 +3155,308 @@ fun SettingsTab(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    val snapmakerCloudCard: @Composable () -> Unit = {
+        var region by remember(snapmakerSession?.region) {
+            mutableStateOf(snapmakerSession?.region ?: "global")
+        }
+        var authMode by remember { mutableStateOf("password") }
+        var smEmail by remember(snapmakerSession?.email) { mutableStateOf(snapmakerSession?.email.orEmpty()) }
+        var smPassword by remember { mutableStateOf("") }
+        var smCode by remember { mutableStateOf("") }
+        var smWebToken by remember { mutableStateOf("") }
+        var smDevices by remember { mutableStateOf<List<SnapmakerDevice>>(emptyList()) }
+        var smBusy by remember { mutableStateOf(false) }
+        var smMsg by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(snapmakerSession?.accessToken) {
+            if (snapmakerSession != null) {
+                runCatching {
+                    withContext(Dispatchers.IO) { snapmakerAccount.devices() }
+                }.onSuccess { smDevices = it }
+            } else {
+                smDevices = emptyList()
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        s.snapmakerCloudTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AssistChip(
+                        onClick = {},
+                        label = {
+                            Text(
+                                if (snapmakerSession != null) "${s.snapmakerSignedIn}: ${snapmakerSession.email}"
+                                else s.snapmakerSignedOut,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (snapmakerSession != null) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
+                }
+
+                Text(
+                    s.snapmakerCloudDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(s.snapmakerRegionLabel, style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = region == "global",
+                        onClick = { region = "global" },
+                        label = { Text(s.snapmakerRegionGlobal, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = region == "cn",
+                        onClick = { region = "cn" },
+                        label = { Text(s.snapmakerRegionCn, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (snapmakerSession == null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = authMode == "password",
+                            onClick = { authMode = "password" },
+                            label = { Text(s.snapmakerAuthPassword) }
+                        )
+                        FilterChip(
+                            selected = authMode == "code",
+                            onClick = { authMode = "code" },
+                            label = { Text(s.snapmakerAuthCode) }
+                        )
+                        FilterChip(
+                            selected = authMode == "token",
+                            onClick = { authMode = "token" },
+                            label = { Text(s.snapmakerAuthToken) }
+                        )
+                    }
+
+                    when (authMode) {
+                        "password" -> {
+                            OutlinedTextField(
+                                value = smEmail,
+                                onValueChange = { smEmail = it },
+                                label = { Text(s.snapmakerEmailLabel) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = smPassword,
+                                onValueChange = { smPassword = it },
+                                label = { Text(s.snapmakerPasswordLabel) },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        "code" -> {
+                            Text(s.snapmakerCodeHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(
+                                value = smEmail,
+                                onValueChange = { smEmail = it },
+                                label = { Text(s.snapmakerEmailLabel) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = smCode,
+                                    onValueChange = { smCode = it },
+                                    label = { Text(s.snapmakerCodeLabel) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    enabled = !smBusy,
+                                    onClick = {
+                                        smBusy = true
+                                        smMsg = null
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                runCatching { snapmakerAccount.sendVerificationCode(smEmail, region) }
+                                            }
+                                            smBusy = false
+                                            smMsg = res.fold(
+                                                onSuccess = { s.snapmakerCodeSent },
+                                                onFailure = { "${s.errorPrefix}: ${it.message}" }
+                                            )
+                                        }
+                                    }
+                                ) { Text(s.snapmakerSendCode) }
+                            }
+                        }
+                        else -> {
+                            Text(s.snapmakerTokenHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(
+                                onClick = {
+                                    val url = SnapmakerCloudAccount.REGIONS[region]?.webLoginUrl
+                                        ?: "https://id.snapmaker.com?from=orca"
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }.onFailure { smMsg = url }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(s.snapmakerOpenWebLogin) }
+                            OutlinedTextField(
+                                value = smWebToken,
+                                onValueChange = { smWebToken = it },
+                                label = { Text(s.snapmakerWebTokenLabel) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    Button(
+                        enabled = !smBusy,
+                        onClick = {
+                            smBusy = true
+                            smMsg = null
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        when (authMode) {
+                                            "password" -> snapmakerAccount.signInPassword(smEmail, smPassword, region)
+                                            "code" -> snapmakerAccount.signInCode(smEmail, smCode, region)
+                                            else -> snapmakerAccount.signInWebToken(smWebToken, region)
+                                        }
+                                        snapmakerAccount.devices()
+                                    }
+                                }
+                                smBusy = false
+                                res.onSuccess { devs ->
+                                    smPassword = ""
+                                    smCode = ""
+                                    smWebToken = ""
+                                    smDevices = devs
+                                    snapmakerSessionVersion++
+                                    smMsg = "${s.snapmakerSignedIn}: ${snapmakerAccount.currentSession()?.email.orEmpty()}"
+                                }.onFailure { err ->
+                                    smMsg = "${s.errorPrefix}: ${err.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(s.snapmakerLoginBtn) }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            enabled = !smBusy,
+                            onClick = {
+                                smBusy = true
+                                smMsg = null
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) { runCatching { snapmakerAccount.devices() } }
+                                    smBusy = false
+                                    res.onSuccess { devs ->
+                                        smDevices = devs
+                                        if (devs.isEmpty()) smMsg = s.snapmakerNoDevices
+                                    }.onFailure { err ->
+                                        smMsg = "${s.errorPrefix}: ${err.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(s.snapmakerRefreshDevices) }
+
+                        OutlinedButton(
+                            enabled = !smBusy,
+                            onClick = {
+                                snapmakerAccount.signOut()
+                                smDevices = emptyList()
+                                snapmakerSessionVersion++
+                                smMsg = s.snapmakerSignedOut
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(s.snapmakerLogoutBtn) }
+                    }
+
+                    Text(s.snapmakerDevicesTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    if (smDevices.isEmpty()) {
+                        Text(s.snapmakerNoDevices, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            smDevices.forEach { dev ->
+                                val isBound = activeProfile?.snapmakerSn.equals(dev.sn, ignoreCase = true)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    ),
+                                    border = if (isBound && activeProfile?.isSnapmakerCloud == true) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${dev.name} ${if (dev.online) "• ${s.online}" else "• ${s.offline}"}",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "${dev.sn}${if (dev.model.isNotBlank()) " • ${dev.model}" else ""}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val target = activeProfile
+                                                if (target != null) {
+                                                    val updated = target.copy(
+                                                        snapmakerSn = dev.sn,
+                                                        snapmakerDeviceId = dev.id,
+                                                        snapmakerDeviceName = dev.name
+                                                    ).withConnectionMode(PrinterConnectionMode.SNAPMAKER_CLOUD)
+                                                    onSaveProfile(updated)
+                                                } else {
+                                                    val created = PrinterProfile(
+                                                        id = "p_${System.currentTimeMillis()}",
+                                                        name = dev.name.ifBlank { "Snapmaker U1" },
+                                                        host = "",
+                                                        port = "7125",
+                                                        connectionMode = PrinterConnectionMode.SNAPMAKER_CLOUD,
+                                                        snapmakerSn = dev.sn,
+                                                        snapmakerDeviceId = dev.id,
+                                                        snapmakerDeviceName = dev.name
+                                                    )
+                                                    onSaveProfile(created)
+                                                }
+                                                smMsg = "${s.snapmakerBoundToast}: ${dev.name}"
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) { Text(s.snapmakerBindBtn, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (smBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                smMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             }
         }
     }
@@ -2971,11 +3615,87 @@ fun SettingsTab(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            s.autoLanCfSnapmakerNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Switch(
                         checked = autoSwitchLanCf,
                         onCheckedChange = onToggleAutoSwitchLanCf
                     )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.multiacePreflightTitle, fontWeight = FontWeight.Bold)
+                        Text(
+                            s.multiacePreflightDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = multiacePreflight,
+                        onCheckedChange = onToggleMultiacePreflight
+                    )
+                }
+
+                if (multiacePreflight) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            s.multiaceSelectLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(
+                                "auto" to s.multiaceSelectAuto,
+                                "on_mismatch" to s.multiaceSelectOnMismatch,
+                                "manual" to s.multiaceSelectManual
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = multiaceSelect == key,
+                                    onClick = { onMultiaceSelectChange(key) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        Text(
+                            s.multiaceToleranceLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(
+                                "exact" to s.multiaceToleranceExact,
+                                "near" to s.multiaceToleranceNear,
+                                "material" to s.multiaceToleranceMaterial
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = multiaceTolerance == key,
+                                    onClick = { onMultiaceToleranceChange(key) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider()
@@ -3038,6 +3758,36 @@ fun SettingsTab(
                     }
                     OutlinedButton(onClick = { showEnergyDialog = true }) {
                         Text(s.set)
+                    }
+                }
+
+                HorizontalDivider()
+
+                val isCsUi = s.tabPrinter == "Tiskárna"
+                Text(
+                    text = if (isCsUi) "Vzhled aplikace" else "App Theme",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                AppThemePreset.entries.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { preset ->
+                            FilterChip(
+                                selected = themeId.equals(preset.id, ignoreCase = true),
+                                onClick = { onThemeChange(preset.id) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(preset.accentColor)
+                                    )
+                                },
+                                label = { Text(if (isCsUi) preset.labelCs else preset.labelEn, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(2 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
 
@@ -3351,6 +4101,7 @@ fun SettingsTab(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         printersCard()
+                        snapmakerCloudCard()
                         mqttCard()
                         dashboardLayoutCard()
                     }
@@ -3374,6 +4125,7 @@ fun SettingsTab(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     printersCard()
+                    snapmakerCloudCard()
                     mqttCard()
                     dashboardLayoutCard()
                 }
@@ -3396,6 +4148,7 @@ fun SettingsTab(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             printersCard()
+            snapmakerCloudCard()
             mqttCard()
             dashboardLayoutCard()
             printerSystemCard()
@@ -3407,6 +4160,7 @@ fun SettingsTab(
     if (showSystemUpdatesDialog) {
         SystemHealthAndUpdatesDialog(
             moonraker = moonraker,
+            isSnapmakerCloud = activeProfile?.isSnapmakerCloud == true,
             onDismiss = { showSystemUpdatesDialog = false }
         )
     }
@@ -3421,9 +4175,13 @@ fun SettingsTab(
         var editShelly by remember(prof.id) { mutableStateOf(prof.shellyHost) }
         var editMqttPrefix by remember(prof.id) { mutableStateOf(prof.mqttPrefix) }
         var editRemoteUrl by remember(prof.id) { mutableStateOf(prof.remoteUrl) }
-        var editUseRemote by remember(prof.id) { mutableStateOf(prof.useRemote) }
+        var editConnMode by remember(prof.id) { mutableStateOf(prof.connectionMode) }
         var editRemoteToken by remember(prof.id) { mutableStateOf(prof.remoteToken) }
         var editShellyRemoteUrl by remember(prof.id) { mutableStateOf(prof.shellyRemoteUrl) }
+        var editSnapmakerSn by remember(prof.id) { mutableStateOf(prof.snapmakerSn) }
+        var editSnapmakerDeviceId by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceId) }
+        var editSnapmakerDeviceName by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceName) }
+        var dialogError by remember(prof.id) { mutableStateOf<String?>(null) }
 
         AppAlertDialog(
             onDismissRequest = { editingProfile = null },
@@ -3440,6 +4198,27 @@ fun SettingsTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text(s.connectionModeLabel, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = editConnMode == PrinterConnectionMode.LAN,
+                            onClick = { editConnMode = PrinterConnectionMode.LAN },
+                            label = { Text(s.connectionModeLan) }
+                        )
+                        FilterChip(
+                            selected = editConnMode == PrinterConnectionMode.CF,
+                            onClick = { editConnMode = PrinterConnectionMode.CF },
+                            label = { Text(s.connectionModeCf) }
+                        )
+                        FilterChip(
+                            selected = editConnMode == PrinterConnectionMode.SNAPMAKER_CLOUD,
+                            onClick = { editConnMode = PrinterConnectionMode.SNAPMAKER_CLOUD },
+                            label = { Text(s.connectionModeSnapmaker) }
+                        )
+                    }
                     OutlinedTextField(
                         value = editHost,
                         onValueChange = { editHost = it },
@@ -3468,18 +4247,27 @@ fun SettingsTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(s.useRemoteLabel, style = MaterialTheme.typography.labelLarge)
-                        Switch(
-                            checked = editUseRemote,
-                            enabled = editRemoteUrl.isNotBlank(),
-                            onCheckedChange = { editUseRemote = it }
-                        )
-                    }
+                    OutlinedTextField(
+                        value = editSnapmakerSn,
+                        onValueChange = { editSnapmakerSn = it },
+                        label = { Text(s.snapmakerSnLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editSnapmakerDeviceId,
+                        onValueChange = { editSnapmakerDeviceId = it },
+                        label = { Text(s.snapmakerDeviceIdLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editSnapmakerDeviceName,
+                        onValueChange = { editSnapmakerDeviceName = it },
+                        label = { Text(s.snapmakerDeviceNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(
                         value = editCam,
                         onValueChange = { editCam = it },
@@ -3562,25 +4350,49 @@ fun SettingsTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    dialogError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
+                    val cleanHost = editHost.trim()
+                    val cleanRemote = editRemoteUrl.trim()
+                    val cleanSn = editSnapmakerSn.trim()
+                    if (editConnMode == PrinterConnectionMode.SNAPMAKER_CLOUD && cleanSn.isBlank()) {
+                        dialogError = s.profileSnapmakerSnRequired
+                        return@Button
+                    }
+                    if (cleanHost.isBlank() && cleanRemote.isBlank() && cleanSn.isBlank()) {
+                        dialogError = s.profileEndpointRequiredExtended
+                        return@Button
+                    }
+                    val resolvedMode = when {
+                        editConnMode == PrinterConnectionMode.CF && cleanRemote.isBlank() -> PrinterConnectionMode.LAN
+                        editConnMode == PrinterConnectionMode.SNAPMAKER_CLOUD && cleanSn.isBlank() -> PrinterConnectionMode.LAN
+                        else -> editConnMode
+                    }
                     onSaveProfile(
                         PrinterProfile(
                             id = prof.id,
-                            name = editName.trim().ifBlank { editHost.trim().ifBlank { "Klipper" } },
-                            host = editHost.trim(),
+                            name = editName.trim().ifBlank { cleanHost.ifBlank { editSnapmakerDeviceName.trim().ifBlank { cleanSn.ifBlank { "Klipper" } } } },
+                            host = cleanHost,
                             port = editPort.trim().ifBlank { "7125" },
                             fallbackCamUrl = editCam.trim(),
                             fallbackCamMode = editMode,
                             powerMode = editPowerMode,
                             shellyHost = editShelly.trim(),
                             mqttPrefix = editMqttPrefix.trim(),
-                            remoteUrl = editRemoteUrl.trim(),
-                            useRemote = editUseRemote && editRemoteUrl.isNotBlank(),
+                            remoteUrl = cleanRemote,
+                            useRemote = (resolvedMode == PrinterConnectionMode.CF),
+                            connectionMode = resolvedMode,
                             remoteToken = editRemoteToken.trim(),
-                            shellyRemoteUrl = editShellyRemoteUrl.trim()
+                            shellyRemoteUrl = editShellyRemoteUrl.trim(),
+                            snapmakerSn = cleanSn,
+                            snapmakerDeviceId = editSnapmakerDeviceId.trim(),
+                            snapmakerDeviceName = editSnapmakerDeviceName.trim()
                         )
                     )
                     editingProfile = null
@@ -3876,13 +4688,22 @@ private fun resolveAndroidExtendedFwUrl(profile: PrinterProfile?, page: String):
         }
         "$base/$page/"
     } else {
-        val cleanHost = profile.host
+        val clean = profile.host
             .removePrefix("http://")
             .removePrefix("https://")
             .trim()
             .trimEnd('/')
-            .substringBefore(":")
-        if (cleanHost.isBlank()) "" else "http://$cleanHost/$page/"
+            .substringBefore("/")
+        if (clean.isBlank()) {
+            ""
+        } else {
+            val hostPort = if (clean.endsWith(":7125") || clean.endsWith(":7126")) {
+                clean.substringBefore(":")
+            } else {
+                clean
+            }
+            "http://$hostPort/$page/"
+        }
     }
 }
 
@@ -3913,7 +4734,7 @@ private fun resolveAndroidRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProf
         !lower.contains("webrtc") &&
         !lower.contains("action=stream") &&
         !lower.contains("action=snapshot") &&
-        (rawUrl.startsWith("/") || lower.contains("/screen") || lower.contains("/gui") || cam?.service?.contains("web", true) == true || cam?.service?.contains("iframe", true) == true)
+        (rawUrl.startsWith("/") || lower.contains("/screen") || lower.contains("/gui") || lower.contains("/multiace") || cam?.service?.contains("web", true) == true || cam?.service?.contains("iframe", true) == true)
 
     if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
         val trimmedRemote = profile.remoteUrl.trim().trimEnd('/')
@@ -3937,6 +4758,10 @@ private fun resolveAndroidRemoteScreenUrl(cam: WebcamInfo?, profile: PrinterProf
 
     if (isAlreadyWebPage && rawUrl.startsWith("http", true)) return rawUrl
     val fwScreenUrl = resolveAndroidExtendedFwUrl(profile, "screen")
+    if (rawUrl.startsWith("/") && fwScreenUrl.isNotBlank()) {
+        val origin = extractWebOrigin(fwScreenUrl)
+        if (origin.isNotBlank()) return "$origin$rawUrl"
+    }
     if (fwScreenUrl.isNotBlank()) return fwScreenUrl
     return rawUrl
 }
@@ -3963,8 +4788,11 @@ fun RemoteScreenWebView(
     url: String,
     remoteToken: String = "",
     reloadTrigger: Int = 0,
+    wideViewport: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val s = LocalStrings.current
     val authHeader = remember(remoteToken) { formatWebAuthHeader(remoteToken) }
     val targetOrigin = remember(url) { extractWebOrigin(url) }
     val proxy = remember(targetOrigin, authHeader) {
@@ -3986,6 +4814,8 @@ fun RemoteScreenWebView(
     }
 
     val holder = remember { WebViewHolder() }
+    var isLoading by remember(effectiveUrl) { mutableStateOf(effectiveUrl.isNotBlank()) }
+    var loadError by remember(effectiveUrl) { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -3995,59 +4825,127 @@ fun RemoteScreenWebView(
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            WebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                isFocusable = true
-                isFocusableInTouchMode = true
-                setBackgroundColor(android.graphics.Color.BLACK)
+    Box(modifier = modifier) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    setBackgroundColor(android.graphics.Color.BLACK)
 
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.useWideViewPort = false
-                settings.loadWithOverviewMode = false
-                settings.setSupportZoom(false)
-                settings.builtInZoomControls = false
-                settings.mediaPlaybackRequiresUserGesture = false
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.useWideViewPort = wideViewport
+                    settings.loadWithOverviewMode = wideViewport
+                    settings.setSupportZoom(wideViewport)
+                    settings.builtInZoomControls = wideViewport
+                    settings.displayZoomControls = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.mediaPlaybackRequiresUserGesture = false
 
-                setOnTouchListener { v, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                            if (!v.hasFocus()) v.requestFocus()
+                    setOnTouchListener { v, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                if (!v.hasFocus()) v.requestFocus()
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
                         }
-                        MotionEvent.ACTION_MOVE -> {
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        false
+                    }
+
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            isLoading = true
+                            loadError = null
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            isLoading = false
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                isLoading = false
+                                loadError = error?.description?.toString()?.ifBlank { null } ?: "Load error"
+                            }
                         }
                     }
-                    false
+                    holder.lastLoadedUrl = effectiveUrl
+                    holder.lastReloadTrigger = reloadTrigger
+                    holder.view = this
+                    if (effectiveUrl.isNotBlank()) loadUrl(effectiveUrl)
                 }
+            },
+            update = { webView ->
+                holder.view = webView
+                if (effectiveUrl.isNotBlank() && holder.lastLoadedUrl != effectiveUrl) {
+                    holder.lastLoadedUrl = effectiveUrl
+                    isLoading = true
+                    loadError = null
+                    webView.loadUrl(effectiveUrl)
+                }
+                if (reloadTrigger != holder.lastReloadTrigger) {
+                    holder.lastReloadTrigger = reloadTrigger
+                    isLoading = true
+                    loadError = null
+                    webView.reload()
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
-                webChromeClient = WebChromeClient()
-                webViewClient = WebViewClient()
-                holder.lastLoadedUrl = effectiveUrl
-                holder.lastReloadTrigger = reloadTrigger
-                holder.view = this
-                if (effectiveUrl.isNotBlank()) loadUrl(effectiveUrl)
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+            )
+        }
+
+        if (loadError != null) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "${s.errorPrefix}: $loadError",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            loadError = null
+                            isLoading = true
+                            holder.view?.reload()
+                        }) { Text(s.refresh) }
+                        if (url.isNotBlank()) {
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            }) { Text(if (s.tabPrinter == "Tiskárna") "Prohlížeč" else "Browser") }
+                        }
+                    }
+                }
             }
-        },
-        update = { webView ->
-            holder.view = webView
-            if (effectiveUrl.isNotBlank() && holder.lastLoadedUrl != effectiveUrl) {
-                holder.lastLoadedUrl = effectiveUrl
-                webView.loadUrl(effectiveUrl)
-            }
-            if (reloadTrigger != holder.lastReloadTrigger) {
-                holder.lastReloadTrigger = reloadTrigger
-                webView.reload()
-            }
-        },
-        modifier = modifier
-    )
+        }
+    }
 }
 
 @Composable

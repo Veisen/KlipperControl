@@ -92,6 +92,7 @@ private enum class FileTypeFilter {
 fun FilesTab(
     moonraker: MoonrakerClient,
     profileId: String = "",
+    isSnapmakerCloud: Boolean = false,
     onPrintStarted: () -> Unit,
     onOpenSlicerTab: (() -> Unit)? = null
 ) {
@@ -345,7 +346,7 @@ fun FilesTab(
                     label = { Text(f.hideBackups) }
                 )
             }
-            if (currentRoot == "gcodes" || currentRoot == "config") {
+            if (currentRoot == "gcodes" || (!isSnapmakerCloud && currentRoot == "config")) {
                 AssistChip(
                     onClick = {
                         newFolderName = ""
@@ -368,7 +369,7 @@ fun FilesTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (currentRoot == "gcodes" || currentRoot == "config") {
+                if (currentRoot == "gcodes" || (!isSnapmakerCloud && currentRoot == "config")) {
                     Button(
                         onClick = {
                             uploadAndPrint = false
@@ -434,32 +435,34 @@ fun FilesTab(
                     }) {
                         Text(if (selectedPaths.size == filesInDir.size) s.deselectAll else s.selectAll)
                     }
-                    FilledTonalButton(onClick = {
-                        val targets = files.filter { it.path in selectedPaths }
-                        if (targets.isEmpty()) return@FilledTonalButton
-                        isLoading = true
-                        var remaining = targets.size
-                        var savedCount = 0
-                        targets.forEach { file ->
-                            moonraker.downloadFileBytes(currentRoot, file.path) { bytes, _ ->
-                                if (bytes != null) {
-                                    val ok = saveBytesToDownloads(context, file.path.substringAfterLast("/"), bytes)
-                                    if (ok) {
-                                        markAsDownloaded(currentRoot, file.path)
-                                        savedCount++
+                    if (!isSnapmakerCloud) {
+                        FilledTonalButton(onClick = {
+                            val targets = files.filter { it.path in selectedPaths }
+                            if (targets.isEmpty()) return@FilledTonalButton
+                            isLoading = true
+                            var remaining = targets.size
+                            var savedCount = 0
+                            targets.forEach { file ->
+                                moonraker.downloadFileBytes(currentRoot, file.path) { bytes, _ ->
+                                    if (bytes != null) {
+                                        val ok = saveBytesToDownloads(context, file.path.substringAfterLast("/"), bytes)
+                                        if (ok) {
+                                            markAsDownloaded(currentRoot, file.path)
+                                            savedCount++
+                                        }
+                                    }
+                                    remaining--
+                                    if (remaining <= 0) {
+                                        isLoading = false
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                        statusMessage = "${s.saved}: $savedCount/${targets.size} (Downloads/KlipperControl)"
                                     }
                                 }
-                                remaining--
-                                if (remaining <= 0) {
-                                    isLoading = false
-                                    selectionMode = false
-                                    selectedPaths = emptySet()
-                                    statusMessage = "${s.saved}: $savedCount/${targets.size} (Downloads/KlipperControl)"
-                                }
                             }
+                        }) {
+                            Text("${s.save} (${selectedPaths.size})")
                         }
-                    }) {
-                        Text("${s.save} (${selectedPaths.size})")
                     }
                     OutlinedButton(onClick = {
                         moveTargetFiles = files.filter { it.path in selectedPaths }
@@ -769,14 +772,14 @@ fun FilesTab(
                                 )
                             }
                             when {
-                                isImage -> RemoteImageThumbnail(
+                                isImage && !isSnapmakerCloud -> RemoteImageThumbnail(
                                     root = currentRoot,
                                     path = file.path,
                                     moonraker = moonraker,
                                     isVideo = false,
                                     onClick = if (!selectionMode) ({ openImage() }) else null
                                 )
-                                isVideo -> RemoteImageThumbnail(
+                                isVideo && !isSnapmakerCloud -> RemoteImageThumbnail(
                                     root = currentRoot,
                                     path = videoThumbPath,
                                     moonraker = moonraker,
@@ -808,14 +811,16 @@ fun FilesTab(
                             if (!selectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
-                                        IconButton(onClick = { previewGcodePath = file.path }) {
-                                            Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        if (!isSnapmakerCloud) {
+                                            IconButton(onClick = { previewGcodePath = file.path }) {
+                                                Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            }
                                         }
                                         IconButton(onClick = { confirmPrintFile = file }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.printAction)
                                         }
                                     }
-                                    if (currentRoot == "timelapse" && isVideo) {
+                                    if (!isSnapmakerCloud && currentRoot == "timelapse" && isVideo) {
                                         IconButton(onClick = {
                                             isLoading = true
                                             statusMessage = s.downloadingTimelapse
@@ -834,38 +839,40 @@ fun FilesTab(
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.playAction)
                                         }
                                     }
-                                    if (isImage) {
+                                    if (!isSnapmakerCloud && isImage) {
                                         IconButton(onClick = { openImage() }) {
                                             Icon(Icons.Default.Search, contentDescription = displayName)
                                         }
                                     }
-                                    // Uložit libovolný soubor do telefonu
-                                    IconButton(onClick = {
-                                        isLoading = true
-                                        statusMessage = s.downloadingForSave
-                                        moonraker.downloadFileBytes(currentRoot, file.path) { bytes, err ->
-                                            isLoading = false
-                                            if (bytes != null) {
-                                                statusMessage = null
-                                                pendingSave = file.path to bytes
-                                                saveFileLauncher.launch(file.path.substringAfterLast("/"))
-                                            } else {
-                                                statusMessage = "${s.errorPrefix}: $err"
-                                            }
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.Share, contentDescription = s.save)
-                                    }
-                                    if (isTextEditable) {
+                                    if (!isSnapmakerCloud) {
+                                        // Uložit libovolný soubor do telefonu
                                         IconButton(onClick = {
                                             isLoading = true
-                                            moonraker.downloadFileText(currentRoot, file.path) { text, err ->
+                                            statusMessage = s.downloadingForSave
+                                            moonraker.downloadFileBytes(currentRoot, file.path) { bytes, err ->
                                                 isLoading = false
-                                                if (text != null) editingFile = file.path to text
-                                                else statusMessage = "${s.errorPrefix}: $err"
+                                                if (bytes != null) {
+                                                    statusMessage = null
+                                                    pendingSave = file.path to bytes
+                                                    saveFileLauncher.launch(file.path.substringAfterLast("/"))
+                                                } else {
+                                                    statusMessage = "${s.errorPrefix}: $err"
+                                                }
                                             }
                                         }) {
-                                            Icon(Icons.Default.Edit, contentDescription = null)
+                                            Icon(Icons.Default.Share, contentDescription = s.save)
+                                        }
+                                        if (isTextEditable) {
+                                            IconButton(onClick = {
+                                                isLoading = true
+                                                moonraker.downloadFileText(currentRoot, file.path) { text, err ->
+                                                    isLoading = false
+                                                    if (text != null) editingFile = file.path to text
+                                                    else statusMessage = "${s.errorPrefix}: $err"
+                                                }
+                                            }) {
+                                                Icon(Icons.Default.Edit, contentDescription = null)
+                                            }
                                         }
                                     }
                                     IconButton(onClick = { confirmDeleteFile = file }) {

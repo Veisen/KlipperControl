@@ -39,7 +39,11 @@ class KlipperCarMediaService : MediaBrowserServiceCompat() {
             val subtitle = if (isActive) {
                 "${CarPrinterHelper.localizedStateLabel(st)} • $pct%"
             } else {
-                if (profile.useRemote) "Cloudflare" else "LAN ${profile.host}"
+                when {
+                    profile.isSnapmakerCloud -> "Snapmaker Cloud ${profile.snapmakerSn}".trim()
+                    profile.useRemote -> "Cloudflare"
+                    else -> "LAN ${profile.host}"
+                }
             }
             val desc = MediaDescriptionCompat.Builder()
                 .setMediaId("profile_${profile.id}")

@@ -55,12 +55,21 @@ object PrinterSession {
     var currentToken: String = ""
         private set
 
-    fun applyProfile(profile: PrinterProfile?, mqttConfig: MqttConfig) {
+    @Volatile
+    var currentSnapmakerKey: String = ""
+        private set
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun applyProfile(profile: PrinterProfile?, mqttConfig: MqttConfig, context: Context? = null) {
+        if (context != null) appContext = context.applicationContext
         if (profile == null) {
             currentProfileId = ""
             currentProfileName = "Klipper"
             currentHostPort = ""
             currentToken = ""
+            currentSnapmakerKey = ""
             _autoPowerOff.value = false
             moonraker.setRemoteToken("")
             moonraker.reset()
@@ -68,12 +77,7 @@ object PrinterSession {
             return
         }
 
-        val hostPort = profile.effectiveEndpoint()
-        val token = if (profile.useRemote) profile.remoteToken.trim() else ""
         val profileChanged = profile.id != currentProfileId
-        val hostChanged = hostPort != currentHostPort
-        val tokenChanged = token != currentToken
-
         currentProfileId = profile.id
         currentProfileName = profile.name.ifBlank { "Klipper" }
 
@@ -81,16 +85,41 @@ object PrinterSession {
             _autoPowerOff.value = false
         }
 
-        moonraker.setRemoteToken(token)
-
-        if (hostPort.isNotBlank() && (profileChanged || hostChanged || tokenChanged || !moonraker.state.value.connected)) {
-            currentHostPort = hostPort
-            currentToken = token
-            moonraker.connect(hostPort)
-        } else if (hostPort.isBlank()) {
+        if (profile.isSnapmakerCloud) {
+            val ctx = appContext
+            val account = ctx?.let { SnapmakerCloudStore.account(it) }
+            val sn = profile.snapmakerSn.trim()
+            val devId = profile.snapmakerDeviceId.trim()
+            val smKey = "sm:${sn}:${devId}:${account?.currentSession()?.accessToken.orEmpty()}"
+            val smChanged = smKey != currentSnapmakerKey
             currentHostPort = ""
             currentToken = ""
-            moonraker.reset()
+            moonraker.setRemoteToken("")
+            if (account == null || sn.isBlank()) {
+                currentSnapmakerKey = ""
+                moonraker.reset()
+            } else if (profileChanged || smChanged || !moonraker.state.value.connected) {
+                currentSnapmakerKey = smKey
+                moonraker.connectSnapmakerCloud(account, sn, devId, profile.snapmakerDeviceName)
+            }
+        } else {
+            currentSnapmakerKey = ""
+            val hostPort = profile.effectiveEndpoint()
+            val token = if (profile.useRemote) profile.remoteToken.trim() else ""
+            val hostChanged = hostPort != currentHostPort
+            val tokenChanged = token != currentToken
+
+            moonraker.setRemoteToken(token)
+
+            if (hostPort.isNotBlank() && (profileChanged || hostChanged || tokenChanged || !moonraker.state.value.connected)) {
+                currentHostPort = hostPort
+                currentToken = token
+                moonraker.connect(hostPort)
+            } else if (hostPort.isBlank()) {
+                currentHostPort = ""
+                currentToken = ""
+                moonraker.reset()
+            }
         }
 
         powerController.configure(profile, mqttConfig)

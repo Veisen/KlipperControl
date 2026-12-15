@@ -37,16 +37,22 @@ private object WidgetHttp {
 }
 
 private data class ActivePrinterTarget(
+    val id: String,
     val name: String,
     val host: String,
     val port: String,
     val remoteUrl: String,
     val useRemote: Boolean,
+    val connectionMode: PrinterConnectionMode,
     val remoteToken: String,
+    val snapmakerSn: String,
     val fallbackCamUrl: String
 ) {
+    fun isSnapmakerCloud(): Boolean = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
+
     fun effectiveBaseUrl(): String {
-        if (useRemote && remoteUrl.isNotBlank()) {
+        if (isSnapmakerCloud()) return ""
+        if ((connectionMode == PrinterConnectionMode.CF || useRemote) && remoteUrl.isNotBlank()) {
             val trimmed = remoteUrl.trim().trimEnd('/')
             return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
                 trimmed
@@ -62,9 +68,13 @@ private data class ActivePrinterTarget(
     fun cleanLanHost(): String =
         host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
 
-    fun isRemoteActive(): Boolean = useRemote && remoteUrl.isNotBlank()
+    fun isRemoteActive(): Boolean = !isSnapmakerCloud() && (connectionMode == PrinterConnectionMode.CF || useRemote) && remoteUrl.isNotBlank()
 
-    fun modeTag(): String = if (isRemoteActive()) "CF" else "LAN"
+    fun modeTag(): String = when {
+        isSnapmakerCloud() -> "SM"
+        isRemoteActive() -> "CF"
+        else -> "LAN"
+    }
 }
 
 private fun Request.Builder.withRemoteAuth(target: ActivePrinterTarget): Request.Builder {
@@ -91,13 +101,18 @@ private fun readActivePrinter(context: Context): ActivePrinterTarget {
             var fallback: ActivePrinterTarget? = null
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val legacyUseRemote = o.optBoolean("use_remote", false)
+                val connMode = PrinterConnectionMode.fromWire(o.optString("connection_mode", ""), legacyUseRemote)
                 val t = ActivePrinterTarget(
+                    id = o.optString("id", "p_$i"),
                     name = o.optString("name", "Klipper"),
                     host = o.optString("host", ""),
                     port = o.optString("port", "7125").ifBlank { "7125" },
                     remoteUrl = o.optString("remote_url", ""),
-                    useRemote = o.optBoolean("use_remote", false),
+                    useRemote = (connMode == PrinterConnectionMode.CF),
+                    connectionMode = connMode,
                     remoteToken = o.optString("remote_token", ""),
+                    snapmakerSn = o.optString("snapmaker_sn", ""),
                     fallbackCamUrl = o.optString("cam_url", "")
                 )
                 if (fallback == null) fallback = t
@@ -108,12 +123,15 @@ private fun readActivePrinter(context: Context): ActivePrinterTarget {
     }
 
     return ActivePrinterTarget(
+        id = "",
         name = "Klipper",
         host = prefs.getString("host", "") ?: "",
         port = (prefs.getString("port", "7125") ?: "7125").ifBlank { "7125" },
         remoteUrl = "",
         useRemote = false,
+        connectionMode = PrinterConnectionMode.LAN,
         remoteToken = "",
+        snapmakerSn = "",
         fallbackCamUrl = prefs.getString("cam_url", "") ?: ""
     )
 }
@@ -320,6 +338,57 @@ class PrinterStatusWidget : AppWidgetProvider() {
             }
 
             val baseUrl = target.effectiveBaseUrl()
+            if (target.isSnapmakerCloud()) {
+                val st = PrinterSession.moonraker.state.value
+                val matchesActive = target.id.isNotBlank() && PrinterSession.currentProfileId == target.id
+                if (matchesActive && st.connected) {
+                    val progFraction = st.progress.toDouble().coerceIn(0.0, 1.0)
+                    val pct = (progFraction * 100.0).toInt().coerceIn(0, 100)
+                    val etaText = if ((st.printState == "printing" || st.printState == "paused") && progFraction > 0.02 && st.printDurationSec > 10.0) {
+                        val remSec = ((st.printDurationSec * (1.0 - progFraction)) / progFraction).toLong()
+                        formatEtaShort(remSec)
+                    } else {
+                        ""
+                    }
+                    val toolsText = st.toolheads.mapIndexed { idx, t ->
+                        val star = if (st.toolheads.size > 1 && t.objectName == st.activeExtruder) "★" else ""
+                        String.format(Locale.US, "T%d%s: %.0f°/%.0f°", idx, star, t.temp, t.target)
+                    }.ifEmpty { listOf("T0: —") }.joinToString("  •  ")
+                    val (statusLabel, statusColor) = when (st.printState) {
+                        "printing" -> s.statePrinting to 0xFF60A5FA.toInt()
+                        "paused" -> s.statePaused to 0xFFFBBF24.toInt()
+                        "complete" -> s.stateComplete to 0xFF34D399.toInt()
+                        "error" -> (if (st.printMessage.isNotBlank()) "${s.stateError}: ${st.printMessage}" else s.stateError) to 0xFFF87171.toInt()
+                        "cancelled" -> s.stateCancelled to 0xFF94A3B8.toInt()
+                        else -> s.stateReady to 0xFFCBD5E1.toInt()
+                    }
+                    views.setTextViewText(R.id.tv_conn_badge, "SM CLOUD")
+                    views.setTextColor(R.id.tv_conn_badge, 0xFF34D399.toInt())
+                    views.setTextViewText(R.id.tv_print_state, statusLabel)
+                    views.setTextColor(R.id.tv_print_state, statusColor)
+                    views.setTextViewText(R.id.tv_eta, etaText)
+                    views.setViewVisibility(R.id.tv_eta, if (etaText.isNotBlank()) View.VISIBLE else View.GONE)
+                    views.setTextViewText(R.id.tv_progress_pct, "$pct%")
+                    views.setProgressBar(R.id.pb_print_progress, 100, pct, false)
+                    views.setTextViewText(R.id.tv_filename, st.filename.substringAfterLast("/").ifBlank { "—" })
+                    views.setTextViewText(R.id.tv_temps, toolsText)
+                    views.setTextViewText(
+                        R.id.tv_bed_temp,
+                        String.format(Locale.US, "Bed: %.0f°/%.0f°", st.bedTemp, st.bedTarget)
+                    )
+                    views.setTextViewText(R.id.tv_updated_at, nowTime)
+                    mgr.updateAppWidget(widgetId, views)
+                    return st.printState == "printing" || st.printState == "paused"
+                }
+                views.setTextViewText(R.id.tv_conn_badge, "SM CLOUD")
+                views.setTextColor(R.id.tv_conn_badge, 0xFFFBBF24.toInt())
+                views.setTextViewText(R.id.tv_print_state, if (matchesActive) st.statusText.ifBlank { s.offline } else "Snapmaker Cloud")
+                views.setTextViewText(R.id.tv_eta, "")
+                views.setViewVisibility(R.id.tv_eta, View.GONE)
+                views.setTextViewText(R.id.tv_updated_at, nowTime)
+                mgr.updateAppWidget(widgetId, views)
+                return false
+            }
             if (baseUrl.isBlank()) {
                 views.setTextViewText(R.id.tv_conn_badge, "OFFLINE")
                 views.setTextColor(R.id.tv_conn_badge, 0xFFF87171.toInt())
@@ -619,6 +688,14 @@ class PrinterCameraWidget : AppWidgetProvider() {
             val target = readActivePrinter(context)
             val printerTitle = target.name.ifBlank { "Klipper" }
             val baseUrl = target.effectiveBaseUrl()
+
+            if (target.isSnapmakerCloud()) {
+                val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)
+                bindBaseClicks(context, partial, widgetId)
+                partial.setTextViewText(R.id.tv_cam_meta, "$printerTitle • SM • ${s.snapmakerNoCamHint}")
+                mgr.partiallyUpdateAppWidget(widgetId, partial)
+                return
+            }
 
             if (showLoading) {
                 val partial = RemoteViews(context.packageName, R.layout.widget_printer_camera)

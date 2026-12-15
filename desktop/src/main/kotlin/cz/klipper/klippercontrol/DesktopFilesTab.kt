@@ -78,11 +78,8 @@ fun DesktopFilesTab(
     moonraker: MoonrakerClient,
     connected: Boolean,
     profileId: String = "",
-    profileName: String = "",
-    config: DesktopConfig = DesktopConfig(),
-    onUpdateConfig: (DesktopConfig) -> Unit = {},
+    isSnapmakerCloud: Boolean = false,
     onPrintStarted: () -> Unit,
-    onOpenSlicerTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -119,7 +116,6 @@ fun DesktopFilesTab(
     var editingFile by remember { mutableStateOf<Pair<String, String>?>(null) }
     var viewingImage by remember { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
     var previewGcodePath by remember { mutableStateOf<String?>(null) }
-    var showSlicerDialog by remember { mutableStateOf(false) }
 
     fun markAsDownloaded(root: String, path: String) {
         val updated = downloadedKeys + "$root:$path"
@@ -279,7 +275,7 @@ fun DesktopFilesTab(
                     label = { Text(f.hideBackups) }
                 )
             }
-            if (currentRoot == "gcodes" || currentRoot == "config") {
+            if (currentRoot == "gcodes" || (!isSnapmakerCloud && currentRoot == "config")) {
                 AssistChip(
                     onClick = {
                         newFolderName = ""
@@ -303,7 +299,7 @@ fun DesktopFilesTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (currentRoot == "gcodes" || currentRoot == "config") {
+                if (currentRoot == "gcodes" || (!isSnapmakerCloud && currentRoot == "config")) {
                     Button(onClick = { pickAndUpload(false) }, enabled = connected) {
                         Text(if (currentRoot == "gcodes") s.uploadGcode else s.uploadConfig, maxLines = 1)
                     }
@@ -311,11 +307,6 @@ fun DesktopFilesTab(
                 if (currentRoot == "gcodes") {
                     FilledTonalButton(onClick = { pickAndUpload(true) }, enabled = connected) {
                         Text(s.uploadAndPrint, maxLines = 1)
-                    }
-                    FilledTonalButton(onClick = {
-                        if (onOpenSlicerTab != null) onOpenSlicerTab() else showSlicerDialog = true
-                    }) {
-                        Text("Orca Slicer", maxLines = 1)
                     }
                 }
                 FilterChip(
@@ -346,28 +337,30 @@ fun DesktopFilesTab(
                     }) {
                         Text(if (selectedPaths.size == filesInDir.size) s.deselectAll else s.selectAll)
                     }
-                    FilledTonalButton(onClick = {
-                        val targets = files.filter { it.path in selectedPaths }
-                        if (targets.isEmpty()) return@FilledTonalButton
-                        isLoading = true
-                        var remaining = targets.size
-                        var savedCount = 0
-                        targets.forEach { file ->
-                            moonraker.downloadFileBytes(currentRoot, file.path) { bytes, _ ->
-                                if (bytes != null && saveBytesToDesktopDownloads(file.path.substringAfterLast("/"), bytes)) {
-                                    markAsDownloaded(currentRoot, file.path)
-                                    savedCount++
-                                }
-                                remaining--
-                                if (remaining <= 0) {
-                                    isLoading = false
-                                    selectionMode = false
-                                    selectedPaths = emptySet()
-                                    statusMessage = "${s.saved}: $savedCount/${targets.size} (Downloads/KlipperControl)"
+                    if (!isSnapmakerCloud) {
+                        FilledTonalButton(onClick = {
+                            val targets = files.filter { it.path in selectedPaths }
+                            if (targets.isEmpty()) return@FilledTonalButton
+                            isLoading = true
+                            var remaining = targets.size
+                            var savedCount = 0
+                            targets.forEach { file ->
+                                moonraker.downloadFileBytes(currentRoot, file.path) { bytes, _ ->
+                                    if (bytes != null && saveBytesToDesktopDownloads(file.path.substringAfterLast("/"), bytes)) {
+                                        markAsDownloaded(currentRoot, file.path)
+                                        savedCount++
+                                    }
+                                    remaining--
+                                    if (remaining <= 0) {
+                                        isLoading = false
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                        statusMessage = "${s.saved}: $savedCount/${targets.size} (Downloads/KlipperControl)"
+                                    }
                                 }
                             }
-                        }
-                    }) { Text("${s.save} (${selectedPaths.size})") }
+                        }) { Text("${s.save} (${selectedPaths.size})") }
+                    }
                     OutlinedButton(onClick = {
                         moveTargetFiles = files.filter { it.path in selectedPaths }
                     }) { Text(s.moveAction) }
@@ -608,8 +601,8 @@ fun DesktopFilesTab(
                                 )
                             }
                             when {
-                                isImage -> RemoteImageThumbnail(currentRoot, file.path, moonraker, false, if (!selectionMode) ({ openImage() }) else null)
-                                isVideo -> RemoteImageThumbnail(currentRoot, videoThumbPath, moonraker, true)
+                                !isSnapmakerCloud && isImage -> RemoteImageThumbnail(currentRoot, file.path, moonraker, false, if (!selectionMode) ({ openImage() }) else null)
+                                !isSnapmakerCloud && isVideo -> RemoteImageThumbnail(currentRoot, videoThumbPath, moonraker, true)
                                 currentRoot == "gcodes" -> GcodeThumbnail(file.path, moonraker)
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -624,14 +617,16 @@ fun DesktopFilesTab(
                             if (!selectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
-                                        IconButton(onClick = { previewGcodePath = file.path }) {
-                                            Text(desktopGcodePreviewButtonLabel(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        if (!isSnapmakerCloud) {
+                                            IconButton(onClick = { previewGcodePath = file.path }) {
+                                                Text(desktopGcodePreviewButtonLabel(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            }
                                         }
                                         IconButton(onClick = { confirmPrintFile = file }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = s.printAction, tint = Color(0xFF34D399))
                                         }
                                     }
-                                    if (currentRoot == "timelapse" && isVideo) {
+                                    if (!isSnapmakerCloud && currentRoot == "timelapse" && isVideo) {
                                         IconButton(onClick = {
                                             isLoading = true
                                             statusMessage = s.downloadingTimelapse
@@ -647,32 +642,34 @@ fun DesktopFilesTab(
                                             }
                                         }) { Icon(Icons.Default.PlayArrow, contentDescription = s.playAction) }
                                     }
-                                    if (isImage) {
+                                    if (!isSnapmakerCloud && isImage) {
                                         IconButton(onClick = { openImage() }) {
                                             Icon(Icons.Default.Search, contentDescription = displayName)
                                         }
                                     }
-                                    IconButton(onClick = {
-                                        isLoading = true
-                                        statusMessage = s.downloadingForSave
-                                        moonraker.downloadFileBytes(currentRoot, file.path) { bytes, err ->
-                                            isLoading = false
-                                            if (bytes != null) {
-                                                statusMessage = null
-                                                val fd = FileDialog(null as Frame?, s.save, FileDialog.SAVE)
-                                                fd.file = file.path.substringAfterLast("/")
-                                                fd.isVisible = true
-                                                if (fd.directory != null && fd.file != null) {
-                                                    runCatching {
-                                                        File(fd.directory, fd.file).writeBytes(bytes)
-                                                        markAsDownloaded(currentRoot, file.path)
-                                                        statusMessage = "${s.saved}: ${fd.file}"
-                                                    }.onFailure { statusMessage = "${s.errorPrefix}: ${it.message}" }
-                                                }
-                                            } else statusMessage = "${s.errorPrefix}: $err"
-                                        }
-                                    }) { Icon(Icons.Default.Download, contentDescription = s.save) }
-                                    if (isTextEditable) {
+                                    if (!isSnapmakerCloud) {
+                                        IconButton(onClick = {
+                                            isLoading = true
+                                            statusMessage = s.downloadingForSave
+                                            moonraker.downloadFileBytes(currentRoot, file.path) { bytes, err ->
+                                                isLoading = false
+                                                if (bytes != null) {
+                                                    statusMessage = null
+                                                    val fd = FileDialog(null as Frame?, s.save, FileDialog.SAVE)
+                                                    fd.file = file.path.substringAfterLast("/")
+                                                    fd.isVisible = true
+                                                    if (fd.directory != null && fd.file != null) {
+                                                        runCatching {
+                                                            File(fd.directory, fd.file).writeBytes(bytes)
+                                                            markAsDownloaded(currentRoot, file.path)
+                                                            statusMessage = "${s.saved}: ${fd.file}"
+                                                        }.onFailure { statusMessage = "${s.errorPrefix}: ${it.message}" }
+                                                    }
+                                                } else statusMessage = "${s.errorPrefix}: $err"
+                                            }
+                                        }) { Icon(Icons.Default.Download, contentDescription = s.save) }
+                                    }
+                                    if (!isSnapmakerCloud && isTextEditable) {
                                         IconButton(onClick = {
                                             isLoading = true
                                             moonraker.downloadFileText(currentRoot, file.path) { text, err ->
@@ -829,21 +826,6 @@ fun DesktopFilesTab(
             moonraker = moonraker,
             state = printerState,
             onDismiss = { previewGcodePath = null }
-        )
-    }
-
-    if (showSlicerDialog) {
-        DesktopSlicerDialog(
-            moonraker = moonraker,
-            state = printerState,
-            profileName = profileName,
-            config = config,
-            onUpdateConfig = onUpdateConfig,
-            onPrintStarted = onPrintStarted,
-            onDismiss = {
-                showSlicerDialog = false
-                if (connected) refresh()
-            }
         )
     }
 

@@ -115,6 +115,16 @@ class OrcaGitHubProfileRepository(
     suspend fun fetchFilamentLibrary(forceRefresh: Boolean = false): Result<OrcaVendorBundle> =
         fetchVendorBundle(FILAMENT_LIBRARY_VENDOR, forceRefresh)
 
+    suspend fun fetchFilamentsWithFallback(
+        vendor: String,
+        forceRefresh: Boolean = false
+    ): List<OrcaProfileEntry> {
+        val primary = fetchVendorBundle(vendor, forceRefresh).getOrNull()?.filaments.orEmpty()
+        if (primary.any { !it.isLikelyBaseTemplate }) return primary
+        val lib = fetchFilamentLibrary(forceRefresh).getOrNull()?.filaments.orEmpty()
+        return (primary + lib).distinctBy { "${it.vendor}::${it.subPath}" }
+    }
+
     suspend fun resolveProfile(
         vendor: String,
         entry: OrcaProfileEntry,
@@ -196,8 +206,8 @@ class OrcaGitHubProfileRepository(
             else -> null
         }
 
-        val inheritsName = json.optString("inherits").trim()
-        if (inheritsName.isEmpty()) {
+        val parentNames = parseInheritsNames(json.opt("inherits"))
+        if (parentNames.isEmpty()) {
             childProps.remove("inherits")
             return ResolvedOrcaProfile(
                 name = currentName,
@@ -209,17 +219,37 @@ class OrcaGitHubProfileRepository(
             )
         }
 
-        val parentResolved = resolveParentProfile(
-            currentVendor = vendor,
-            parentName = inheritsName,
-            type = entry.type,
-            forceRefresh = forceRefresh,
-            visited = visited,
-            depth = depth + 1
-        )
+        val merged = LinkedHashMap<String, Any?>()
+        val combinedChain = ArrayList<String>()
+        var parentInstantiation: Boolean? = null
+        var anyParentResolved = false
 
-        val merged = LinkedHashMap<String, Any?>(parentResolved.properties.size + childProps.size)
-        merged.putAll(parentResolved.properties)
+        for (pName in parentNames) {
+            val parentResolved = runCatching {
+                resolveParentProfile(
+                    currentVendor = vendor,
+                    parentName = pName,
+                    type = entry.type,
+                    forceRefresh = forceRefresh,
+                    visited = visited,
+                    depth = depth + 1
+                )
+            }
+            if (parentResolved.isSuccess) {
+                val pr = parentResolved.getOrThrow()
+                merged.putAll(pr.properties)
+                combinedChain.addAll(pr.inheritanceChain)
+                parentInstantiation = pr.instantiation
+                anyParentResolved = true
+            } else if (parentNames.size == 1) {
+                throw parentResolved.exceptionOrNull()!!
+            }
+        }
+
+        if (!anyParentResolved) {
+            throw NoSuchElementException("Parent profile '${parentNames.joinToString()}' not found")
+        }
+
         for ((k, v) in childProps) {
             if (k != "inherits") {
                 merged[k] = v
@@ -230,10 +260,22 @@ class OrcaGitHubProfileRepository(
             name = currentName,
             type = entry.type,
             vendor = vendor,
-            instantiation = childInstantiation ?: parentResolved.instantiation,
-            inheritanceChain = parentResolved.inheritanceChain + currentName,
+            instantiation = childInstantiation ?: parentInstantiation ?: true,
+            inheritanceChain = combinedChain + currentName,
             properties = merged
         )
+    }
+
+    private fun parseInheritsNames(raw: Any?): List<String> {
+        return when (raw) {
+            null, JSONObject.NULL -> emptyList()
+            is JSONArray -> (0 until raw.length())
+                .mapNotNull { raw.optString(it)?.trim()?.takeIf(String::isNotEmpty) }
+            else -> raw.toString()
+                .split(';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        }
     }
 
     private suspend fun resolveParentProfile(
@@ -261,10 +303,12 @@ class OrcaGitHubProfileRepository(
             }
         }
 
-        // 2. Fallback: base presets (e.g. fdm_process_common, fdm_filament_common) sometimes live
-        // directly under `<vendor>/<type>/<name>.json` even when omitted from `<Vendor>.json`.
+        // 2. Fallback: base presets (e.g. fdm_process_common, fdm_filament_common, base/)
+        // sometimes live directly under `<vendor>/<type>/<name>.json` or `<vendor>/<type>/base/<name>.json`.
         val fallbackSubPaths = listOf(
             "${type.subDir}/$parentName.json",
+            "${type.subDir}/base/$parentName.json",
+            "${type.subDir}/common/$parentName.json",
             "$parentName.json"
         )
         for (candVendor in candidates) {
@@ -315,6 +359,11 @@ class OrcaGitHubProfileRepository(
         }
         list.add(CUSTOM_VENDOR)
         list.add(FILAMENT_LIBRARY_VENDOR)
+        list.add("BBL")
+        list.add("Voron")
+        list.add("Prusa")
+        list.add("Creality")
+        list.add("Snapmaker")
         return list.toList()
     }
 
@@ -414,6 +463,7 @@ class OrcaGitHubProfileRepository(
     private fun parseVendorBundleJson(vendor: String, raw: String): OrcaVendorBundle {
         val root = JSONObject(raw)
         val machines = parseEntryArray(root.optJSONArray("machine_list"), OrcaProfileType.MACHINE, vendor)
+            .ifEmpty { parseEntryArray(root.optJSONArray("machine_model_list"), OrcaProfileType.MACHINE, vendor) }
         val processes = parseEntryArray(root.optJSONArray("process_list"), OrcaProfileType.PROCESS, vendor)
         val filaments = parseEntryArray(root.optJSONArray("filament_list"), OrcaProfileType.FILAMENT, vendor)
         return OrcaVendorBundle(
@@ -504,6 +554,25 @@ class OrcaGitHubProfileRepository(
             "BIQU",
             "Artillery",
             "Flashforge",
+            "Anker",
+            "Flsun",
+            "Geeetech",
+            "Kingroon",
+            "Longer",
+            "LulzBot",
+            "Makerbot",
+            "Modix",
+            "Peopoly",
+            "Phrozen",
+            "Raise3D",
+            "Rostock",
+            "SainSmart",
+            "Tronxy",
+            "TwoTrees",
+            "UltiMaker",
+            "Voxelab",
+            "Wanhao",
+            "Zonestar",
             "OrcaFilamentLibrary"
         )
 
@@ -521,6 +590,9 @@ class OrcaGitHubProfileRepository(
             "ratrig" to "RatRig",
             "biqu" to "BIQU",
             "artillery" to "Artillery",
+            "flashforge" to "Flashforge",
+            "flsun" to "Flsun",
+            "anker" to "Anker",
             "custom" to "Custom",
             "myklipper" to "Custom"
         )

@@ -78,7 +78,11 @@ class CarDashboardScreen(carContext: CarContext) : Screen(carContext) {
         val autoOff = PrinterSession.autoPowerOff.value
         val profile = CarPrinterHelper.activeProfile(carContext)
         val profileName = profile?.name?.ifBlank { "Klipper" } ?: "KlipperControl"
-        val modeTag = if (profile != null && profile.useRemote && profile.remoteUrl.isNotBlank()) "CF" else "LAN"
+        val modeTag = when {
+            profile?.isSnapmakerCloud == true -> "SM Cloud"
+            profile != null && profile.useRemote && profile.remoteUrl.isNotBlank() -> "CF"
+            else -> "LAN"
+        }
         val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
         val fileShort = st.filename.substringAfterLast("/").ifBlank { "—" }
 

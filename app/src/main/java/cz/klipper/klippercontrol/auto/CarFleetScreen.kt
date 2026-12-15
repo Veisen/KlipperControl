@@ -76,6 +76,23 @@ class CarFleetScreen(carContext: CarContext) : Screen(carContext) {
     }
 
     private suspend fun queryProfile(profile: PrinterProfile): FleetRowData = withContext(Dispatchers.IO) {
+        if (profile.isSnapmakerCloud) {
+            val st = PrinterSession.moonraker.state.value
+            return@withContext if (profile.id == PrinterSession.currentProfileId && st.connected) {
+                val ext0 = st.toolheads.firstOrNull()
+                FleetRowData(
+                    profile = profile,
+                    online = true,
+                    printState = st.printState,
+                    progressPct = (st.progress * 100f).toInt().coerceIn(0, 100),
+                    filename = st.filename.substringAfterLast("/"),
+                    extTemp = ext0?.temp ?: 0.0,
+                    bedTemp = st.bedTemp
+                )
+            } else {
+                FleetRowData(profile, false, "SM Cloud", 0, "", 0.0, 0.0)
+            }
+        }
         val base = profile.effectiveEndpoint()
         if (base.isBlank()) {
             return@withContext FleetRowData(profile, false, "offline", 0, "", 0.0, 0.0)
@@ -125,7 +142,11 @@ class CarFleetScreen(carContext: CarContext) : Screen(carContext) {
         val activeId = PrinterSession.currentProfileId
         val rows = rowsData.map { d ->
             val isActive = d.profile.id == activeId
-            val mode = if (d.profile.useRemote && d.profile.remoteUrl.isNotBlank()) "CF" else "LAN"
+            val mode = when {
+                d.profile.isSnapmakerCloud -> "SM Cloud"
+                d.profile.useRemote && d.profile.remoteUrl.isNotBlank() -> "CF"
+                else -> "LAN"
+            }
             val title = if (isActive) "● ${d.profile.name} ($mode)" else "${d.profile.name} ($mode)"
             val subtitle = if (!d.online) {
                 "Offline (${d.printState})"

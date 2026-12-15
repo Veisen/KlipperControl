@@ -34,7 +34,7 @@ object CarPrinterHelper {
     fun ensureSessionInitialized(context: Context): PrinterProfile? {
         val active = activeProfile(context)
         val mqtt = loadMqttConfig(context)
-        PrinterSession.applyProfile(active, mqtt)
+        PrinterSession.applyProfile(active, mqtt, context)
         return active
     }
 
@@ -43,7 +43,7 @@ object CarPrinterHelper {
         val target = profiles.firstOrNull { it.id == profileId } ?: return null
         val mqtt = loadMqttConfig(context)
         saveProfiles(context, profiles, target.id)
-        PrinterSession.applyProfile(target, mqtt)
+        PrinterSession.applyProfile(target, mqtt, context)
         PrinterStatusWidget.requestAllUpdates(context)
         PrinterCameraWidget.requestAllUpdates(context)
         PhoneWearSyncManager.syncConfig(context)
@@ -53,12 +53,15 @@ object CarPrinterHelper {
     fun toggleRemoteMode(context: Context, profileId: String): PrinterProfile? {
         val profiles = loadProfiles(context)
         val current = profiles.firstOrNull { it.id == profileId } ?: return null
-        if (current.remoteUrl.isBlank()) return current
-        val updated = current.copy(useRemote = !current.useRemote)
+        val modes = current.availableModes()
+        if (modes.size <= 1) return current
+        val idx = modes.indexOf(current.connectionMode).let { if (it < 0) 0 else it }
+        val nextMode = modes[(idx + 1) % modes.size]
+        val updated = current.withConnectionMode(nextMode)
         val nextList = profiles.map { if (it.id == updated.id) updated else it }
         val mqtt = loadMqttConfig(context)
         saveProfiles(context, nextList, updated.id)
-        PrinterSession.applyProfile(updated, mqtt)
+        PrinterSession.applyProfile(updated, mqtt, context)
         PrinterStatusWidget.requestAllUpdates(context)
         PrinterCameraWidget.requestAllUpdates(context)
         PhoneWearSyncManager.syncConfig(context)

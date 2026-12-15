@@ -708,10 +708,10 @@ private fun PrintersPage(
                         },
                         secondaryLabel = {
                             Text(
-                                if (profile.useRemote && profile.remoteUrl.isNotBlank()) {
-                                    "Cloudflare"
-                                } else {
-                                    "LAN ${profile.host}"
+                                when {
+                                    profile.isSnapmakerCloud -> "SM Cloud ${profile.snapmakerSn}".trim()
+                                    profile.useRemote && profile.remoteUrl.isNotBlank() -> "Cloudflare"
+                                    else -> "LAN ${profile.host}"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

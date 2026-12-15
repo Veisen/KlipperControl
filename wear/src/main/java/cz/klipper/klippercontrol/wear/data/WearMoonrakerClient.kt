@@ -402,6 +402,7 @@ class WearMoonrakerClient {
     }
 
     fun fetchOneShotSnapshot(profile: WearPrinterProfile): WearPrinterSnapshot? {
+        if (profile.isSnapmakerCloud) return null
         val candidates = buildList {
             val primary = profile.effectiveEndpoint().trim()
             if (primary.isNotBlank()) add(primary)
