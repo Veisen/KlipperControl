@@ -1694,7 +1694,7 @@ fun MjpegStreamView(
                     }
                 }
                 if (!switchedToAlternate) {
-                    delay(1500L)
+                    delay(3000L)
                 }
             }
         }

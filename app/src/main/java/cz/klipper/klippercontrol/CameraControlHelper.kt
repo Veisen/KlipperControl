@@ -69,6 +69,8 @@ fun withMjpegFps(url: String, fps: Int): String {
     val clamped = fps.coerceIn(0, 60)
     if (clamped > 0) {
         params.add("fps=$clamped")
+    } else if (pathOnly.contains("/stream.mjpg")) {
+        params.add("fps=5")
     }
     return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
 }

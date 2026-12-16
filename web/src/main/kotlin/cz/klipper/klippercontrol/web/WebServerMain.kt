@@ -73,10 +73,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
-private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
-    val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
-    if (cleanHost.isBlank()) return false
-    val portNum = port.trim().toIntOrNull() ?: 7125
+private fun isLanReachable(host: String, port: String, timeoutMs: Int = 3000): Boolean {
+    val trimmed = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+    if (trimmed.isBlank()) return false
+    val cleanHost = trimmed.substringBefore(":")
+    val inlinePort = trimmed.substringAfter(":", "").substringBefore("/").toIntOrNull()
+    val portNum = inlinePort ?: port.trim().toIntOrNull() ?: 7125
     return try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(cleanHost, portNum), timeoutMs)
@@ -126,6 +128,7 @@ class KlipperWebBackend {
     val snapmakerCloud = SnapmakerCloudAccount()
     val powerController = PowerController()
     val autoPowerOffFlow = MutableStateFlow(false)
+    val mjpegFailCooldownUntil = ConcurrentHashMap<String, Long>()
     val eventBus = MutableSharedFlow<JSONObject>(extraBufferCapacity = 256)
     val stateChangeTick = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
     val manualCfOverrideProfiles: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -188,7 +191,11 @@ class KlipperWebBackend {
                     if (prof.connectionMode == PrinterConnectionMode.CF && prof.id in manualCfOverrideProfiles) {
                         continue
                     }
-                    val lanOk = isLanReachable(prof.host, prof.port)
+                    var lanOk = isLanReachable(prof.host, prof.port)
+                    if (!lanOk) {
+                        delay(1200)
+                        lanOk = isLanReachable(prof.host, prof.port)
+                    }
                     val desiredMode = if (lanOk) PrinterConnectionMode.LAN else PrinterConnectionMode.CF
                     if (prof.connectionMode != desiredMode) {
                         val updated = prof.withConnectionMode(desiredMode)
@@ -567,6 +574,7 @@ class KlipperWebBackend {
         }
         val clamped = fps.coerceIn(0, 60)
         if (clamped > 0) params.add("fps=$clamped")
+        else if (pathOnly.contains("/stream.mjpg")) params.add("fps=5")
         return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
     }
 
@@ -2354,6 +2362,12 @@ fun main(args: Array<String>) {
                         }
                         return@get
                     }
+                    val cooldownKey = "${profile?.id.orEmpty()}:$idx"
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs < (backend.mjpegFailCooldownUntil[cooldownKey] ?: 0L)) {
+                        call.respond(HttpStatusCode.BadGateway)
+                        return@get
+                    }
                     val reqFps = call.request.queryParameters["fps"]?.toIntOrNull()?.coerceIn(0, 60)
                         ?: backend.config.mjpegFps
                     val (mjpegUrl, altMjpegUrl) = backend.resolveCamMjpegUrls(cam, profile, reqFps)
@@ -2361,36 +2375,51 @@ fun main(args: Array<String>) {
                         call.respond(HttpStatusCode.NotFound)
                         return@get
                     }
-                    fun openMjpeg(url: String) = runCatching {
+                    var activeCall: okhttp3.Call? = null
+                    fun openMjpeg(url: String): okhttp3.Response? {
                         val r = backend.buildTargetRequest(url, profile).get().build()
-                        backend.streamClient().newCall(r).execute()
-                    }.getOrNull()
+                        val c = backend.streamClient().newCall(r)
+                        activeCall = c
+                        return runCatching { c.execute() }.getOrElse {
+                            c.cancel()
+                            null
+                        }
+                    }
                     var upstreamRes = withContext(Dispatchers.IO) { openMjpeg(mjpegUrl) }
                     if ((upstreamRes == null || upstreamRes.code == 404 || upstreamRes.code == 502) && altMjpegUrl.isNotBlank()) {
                         upstreamRes?.close()
+                        activeCall?.cancel()
                         upstreamRes = withContext(Dispatchers.IO) { openMjpeg(altMjpegUrl) }
                     }
                     if (upstreamRes == null || !upstreamRes.isSuccessful) {
                         upstreamRes?.close()
+                        activeCall?.cancel()
+                        backend.mjpegFailCooldownUntil[cooldownKey] = System.currentTimeMillis() + 2500L
                         call.respond(HttpStatusCode.BadGateway)
                         return@get
                     }
+                    backend.mjpegFailCooldownUntil.remove(cooldownKey)
                     val ctype = upstreamRes.header("Content-Type") ?: "multipart/x-mixed-replace; boundary=frame"
                     try {
                         call.respondOutputStream(contentType = ContentType.parse(ctype)) {
-                            upstreamRes.use { resp ->
-                                resp.body.byteStream().use { input ->
-                                    val buf = ByteArray(8192)
-                                    while (true) {
-                                        val n = input.read(buf)
-                                        if (n <= 0) break
-                                        write(buf, 0, n)
-                                        flush()
+                            try {
+                                upstreamRes.use { resp ->
+                                    resp.body.byteStream().use { input ->
+                                        val buf = ByteArray(8192)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n <= 0) break
+                                            write(buf, 0, n)
+                                            flush()
+                                        }
                                     }
                                 }
+                            } finally {
+                                activeCall?.cancel()
                             }
                         }
                     } catch (t: Throwable) {
+                        activeCall?.cancel()
                         upstreamRes.close()
                         throw t
                     }

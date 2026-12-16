@@ -98,6 +98,7 @@ fun withDesktopMjpegFps(url: String, fps: Int): String {
     }
     val clamped = fps.coerceIn(0, 60)
     if (clamped > 0) params.add("fps=$clamped")
+    else if (pathOnly.contains("/stream.mjpg")) params.add("fps=5")
     return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
 }
 
@@ -964,7 +965,7 @@ fun DesktopCameraPanel(
                                     statusMsg = "MJPEG HTTP ${res.code}"
                                     errCount++
                                     if (errCount >= 2) triggerAutoFallback("http-${res.code}")
-                                    delay(2.seconds)
+                                    delay(3.seconds)
                                     return@use
                                 }
                                 val input = res.body.byteStream()
@@ -1004,6 +1005,9 @@ fun DesktopCameraPanel(
                                     }
                                 }
                             }
+                            if (isActive) {
+                                delay(3.seconds)
+                            }
                         } catch (e: Exception) {
                             if (!useAltMjpeg && altMjpegUrl.isNotBlank()) {
                                 useAltMjpeg = true
@@ -1012,7 +1016,7 @@ fun DesktopCameraPanel(
                             statusMsg = e.message ?: "Stream error"
                             errCount++
                             if (errCount >= 2) triggerAutoFallback(e.message ?: "mjpeg-err")
-                            delay(2.seconds)
+                            delay(3.seconds)
                         }
                     }
                 }

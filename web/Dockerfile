@@ -49,6 +49,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /src/web/build/install/web ./
 COPY web/native ./native
 
+ARG TARGETARCH
+ARG REQUIRE_NATIVE=0
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) keep="linux-x86_64"; drop="linux-aarch64" ;; \
+      arm64) keep="linux-aarch64"; drop="linux-x86_64" ;; \
+      *) keep=""; drop="" ;; \
+    esac; \
+    if [ -n "$drop" ]; then rm -rf "./native/$drop"; fi; \
+    if [ "$REQUIRE_NATIVE" = "1" ]; then \
+      test -n "$keep"; \
+      test -s "./native/$keep/liborcacore.so"; \
+      test -s "./native/assets/resources.zip"; \
+      test -s "./native/assets/settings_layout.json"; \
+    fi
+
 ENV KLIPPER_WEB_PORT=8080
 ENV KLIPPER_DATA_DIR=/data
 ENV KLIPPER_ORCACORE_DIR=/app/native

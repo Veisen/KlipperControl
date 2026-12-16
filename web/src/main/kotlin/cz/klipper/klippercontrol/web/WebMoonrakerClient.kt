@@ -1178,9 +1178,9 @@ class WebMoonrakerClient {
         reconnectExecutor.execute {
             if (lastHostAndPort != epochHost) return@execute
             val probeClient = httpClient.newBuilder()
-                .connectTimeout(2, TimeUnit.SECONDS)
-                .readTimeout(2, TimeUnit.SECONDS)
-                .writeTimeout(2, TimeUnit.SECONDS)
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .writeTimeout(4, TimeUnit.SECONDS)
                 .build()
 
             fun getJson(url: String): JSONObject? = runCatching {

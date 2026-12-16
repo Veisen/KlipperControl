@@ -275,10 +275,12 @@ internal fun saveMqttConfig(context: Context, cfg: MqttConfig) {
     }
 }
 
-private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
-    val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
-    if (cleanHost.isBlank()) return false
-    val portNum = port.trim().toIntOrNull() ?: 7125
+private fun isLanReachable(host: String, port: String, timeoutMs: Int = 3000): Boolean {
+    val trimmed = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+    if (trimmed.isBlank()) return false
+    val cleanHost = trimmed.substringBefore(":")
+    val inlinePort = trimmed.substringAfter(":", "").substringBefore("/").toIntOrNull()
+    val portNum = inlinePort ?: port.trim().toIntOrNull() ?: 7125
     return try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(cleanHost, portNum), timeoutMs)
@@ -599,9 +601,9 @@ fun U1ControlApp(
             var lanOk = withContext(Dispatchers.IO) {
                 isLanReachable(activeProfile.host, activeProfile.port)
             }
-            // Pokud zrovna nabíhá Wi-Fi, zkus ještě jednou za sekundu
-            if (!lanOk && activeProfile.useRemote) {
-                kotlinx.coroutines.delay(1500)
+            // Při selhání (nabíhající Wi-Fi nebo krátká špička latence) zkus ještě jednou před případným přepnutím
+            if (!lanOk) {
+                kotlinx.coroutines.delay(1200)
                 lanOk = withContext(Dispatchers.IO) {
                     isLanReachable(activeProfile.host, activeProfile.port)
                 }
@@ -1474,6 +1476,7 @@ fun PrinterTab(
         state.connected,
         state.statusText,
         camRunning,
+        showFullscreenCam,
         mjpegFps,
         cfCamMode,
         controlUrl,
@@ -1537,6 +1540,12 @@ fun PrinterTab(
                             } else if (!camRunning) {
                                 Text(
                                     text = s.cameraInactive,
+                                    color = Color.LightGray,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else if (showFullscreenCam) {
+                                Text(
+                                    text = detectedCam?.name?.takeIf { it.isNotBlank() } ?: "Camera",
                                     color = Color.LightGray,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -2842,9 +2851,6 @@ fun PrinterTab(
                     rotation = camRotation,
                     onDismiss = {
                         showFullscreenCam = false
-                        if (activeCamMode == AndroidCamMode.WEBRTC && camRunning) {
-                            webrtcClient?.start(effectiveCamUrl, effectiveWebRtcMode, activeToken)
-                        }
                     }
                 )
             }

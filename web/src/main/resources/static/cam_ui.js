@@ -33,6 +33,13 @@
         kcCam.manualOverrides = Object.create(null);
         kcCam.autoSwitched = Object.create(null);
       }
+      if (data.config.slicerMode && typeof localStorage !== 'undefined') {
+        try {
+          if (!localStorage.getItem('kc_slicer_mode')) {
+            localStorage.setItem('kc_slicer_mode', data.config.slicerMode === 'full' ? 'full' : 'quick');
+          }
+        } catch (_) {}
+      }
     }
     if (Object.prototype.hasOwnProperty.call(data, 'activeProfile')) {
       kcCam.activeProfile = data.activeProfile || null;
@@ -458,6 +465,25 @@
     }
   }
 
+  function abortCameraStreams(selector = '#camViewport, #modalCamViewport') {
+    document.querySelectorAll(`${selector} img`).forEach((img) => {
+      try {
+        const src = img.getAttribute('src') || '';
+        if (src) {
+          img.removeAttribute('src');
+          img.src = '';
+        }
+      } catch (_) {}
+    });
+    document.querySelectorAll(`${selector} iframe`).forEach((ifr) => {
+      try {
+        if (ifr.getAttribute('src')) {
+          ifr.src = 'about:blank';
+        }
+      } catch (_) {}
+    });
+  }
+
   let enhanceScheduled = false;
   function scheduleEnhance() {
     if (enhanceScheduled) return;
@@ -470,18 +496,64 @@
   }
 
   document.addEventListener('click', (e) => {
-    const modeBtn = e.target && e.target.closest ? e.target.closest('#printerGrid [data-card-id="camera"] [data-cam-mode]') : null;
-    if (modeBtn && e.isTrusted) {
-      kcCam.manualOverrides[currentCamStateKey(getActiveCamIdx())] = true;
+    const target = e.target;
+    if (!target || !target.closest) return;
+
+    const modeBtn = target.closest('#printerGrid [data-card-id="camera"] [data-cam-mode]');
+    if (modeBtn) {
+      if (e.isTrusted) {
+        kcCam.manualOverrides[currentCamStateKey(getActiveCamIdx())] = true;
+      }
+      abortCameraStreams('#camViewport, #modalCamViewport');
+      return;
+    }
+
+    if (target.closest('[data-cam-idx]')) {
+      abortCameraStreams('#camViewport, #modalCamViewport');
+      return;
+    }
+
+    if (target.closest('#btnCamToggle')) {
+      if (document.querySelector('#camViewport img, #camViewport iframe')) {
+        abortCameraStreams('#camViewport');
+      }
+      return;
+    }
+
+    if (target.closest('#btnCamFullscreen')) {
+      abortCameraStreams('#camViewport');
+      return;
+    }
+
+    if (target.closest('#mClose') || target.id === 'modalBackdrop') {
+      abortCameraStreams('#modalCamViewport');
+      return;
+    }
+
+    if (target.closest('.nav-item, [data-tab], #profileSelect')) {
+      abortCameraStreams('#camViewport, #modalCamViewport');
     }
   }, true);
 
+  window.addEventListener('pagehide', () => abortCameraStreams('#camViewport, #modalCamViewport'));
+  window.addEventListener('beforeunload', () => abortCameraStreams('#camViewport, #modalCamViewport'));
+
   function startObserver() {
     const main = document.getElementById('mainContent');
-    if (!main) return;
-    const obs = new MutationObserver(() => scheduleEnhance());
-    obs.observe(main, { childList: true, subtree: true });
-    scheduleEnhance();
+    if (main) {
+      const obs = new MutationObserver(() => scheduleEnhance());
+      obs.observe(main, { childList: true, subtree: true });
+      scheduleEnhance();
+    }
+    const backdrop = document.getElementById('modalBackdrop');
+    if (backdrop) {
+      const modalObs = new MutationObserver(() => {
+        if (backdrop.classList.contains('hidden')) {
+          abortCameraStreams('#modalCamViewport');
+        }
+      });
+      modalObs.observe(backdrop, { attributes: true, attributeFilter: ['class'] });
+    }
   }
 
   if (document.readyState === 'loading') {

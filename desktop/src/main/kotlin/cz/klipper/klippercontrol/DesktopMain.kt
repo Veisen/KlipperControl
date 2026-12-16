@@ -38,10 +38,12 @@ import java.util.Locale
 import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.seconds
 
-private fun isLanReachable(host: String, port: String, timeoutMs: Int = 900): Boolean {
-    val cleanHost = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/').substringBefore(":")
-    if (cleanHost.isBlank()) return false
-    val portNum = port.trim().toIntOrNull() ?: 7125
+private fun isLanReachable(host: String, port: String, timeoutMs: Int = 3000): Boolean {
+    val trimmed = host.removePrefix("http://").removePrefix("https://").trim().trimEnd('/')
+    if (trimmed.isBlank()) return false
+    val cleanHost = trimmed.substringBefore(":")
+    val inlinePort = trimmed.substringAfter(":", "").substringBefore("/").toIntOrNull()
+    val portNum = inlinePort ?: port.trim().toIntOrNull() ?: 7125
     return try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(cleanHost, portNum), timeoutMs)
@@ -225,8 +227,14 @@ fun main() = application {
             while (isActive) {
                 val prof = currentActive ?: break
                 if (prof.isSnapmakerCloud) break
-                val lanOk = withContext(Dispatchers.IO) {
+                var lanOk = withContext(Dispatchers.IO) {
                     isLanReachable(prof.host, prof.port)
+                }
+                if (!lanOk) {
+                    delay(1200L)
+                    lanOk = withContext(Dispatchers.IO) {
+                        isLanReachable(prof.host, prof.port)
+                    }
                 }
                 val desiredMode = if (lanOk) PrinterConnectionMode.LAN else PrinterConnectionMode.CF
                 if (prof.connectionMode != desiredMode || prof.useRemote != !lanOk) {

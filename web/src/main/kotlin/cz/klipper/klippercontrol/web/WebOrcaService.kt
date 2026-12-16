@@ -454,6 +454,13 @@ class WebOrcaService(private val backend: KlipperWebBackend) {
         }
     }
 
+    private fun emitSlicerStateDelayed(delayMs: Long = 120L) {
+        scope.launch {
+            delay(delayMs)
+            emitSlicerState()
+        }
+    }
+
     fun buildStateJson(): JSONObject {
         val plate = project.optInt("current_plate", 0)
         val rawSliceRes = sliceResults[plate]
@@ -766,7 +773,7 @@ class WebOrcaService(private val backend: KlipperWebBackend) {
         if (type == "printer") firstRun = false
         invalidateSliceState(allPlates = true)
         viewportVersion.incrementAndGet()
-        emitSlicerState()
+        emitSlicerStateDelayed()
         return buildStateJson()
     }
 
@@ -2356,7 +2363,7 @@ class WebOrcaService(private val backend: KlipperWebBackend) {
         modeVersion++
         presets = engine.obj("presets.state")
         project = engine.obj("project.state")
-        emitSlicerState()
+        emitSlicerStateDelayed()
         return JSONObject().put("ok", true).put("mode", norm).put("state", buildStateJson())
     }
 

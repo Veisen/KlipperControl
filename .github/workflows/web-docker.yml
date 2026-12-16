@@ -14,16 +14,151 @@ on:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
+  prepare-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute native recipe hash
+        id: hash
+        run: |
+          HASH="${{ hashFiles('web/orcacore-linux/**') }}"
+          echo "value=${HASH}" >> "$GITHUB_OUTPUT"
+          echo "arch=${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native artifacts from actions/cache
+        id: cache-native
+        uses: actions/cache@v4
+        with:
+          path: staging
+          key: orcacore-native-${{ matrix.arch }}-${{ steps.hash.outputs.value }}
+
+      - name: Download prebuilt native artifacts from release cache
+        id: rel-native
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          HASH="${{ steps.hash.outputs.value }}"
+          ARCH="${{ matrix.arch }}"
+          mkdir -p staging/native staging/tarballs
+          SO_TAR="orcacore-native-linux-${ARCH}-${HASH}.tar.gz"
+          ASSETS_TAR="orcacore-native-assets-${HASH}.tar.gz"
+          if gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${SO_TAR}" --dir staging/tarballs; then
+            tar -xzf "staging/tarballs/${SO_TAR}" -C staging/native
+            if [ "${ARCH}" = "x86_64" ]; then
+              if gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${ASSETS_TAR}" --dir staging/tarballs; then
+                tar -xzf "staging/tarballs/${ASSETS_TAR}" -C staging/native
+                echo "hit=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "hit=false" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free runner disk space before C++ build
+        if: steps.cache-native.outputs.cache-hit != 'true' && steps.rel-native.outputs.hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          docker system prune -af || true
+          df -h
+
+      - name: Build liborcacore.so for ${{ matrix.arch }}
+        if: steps.cache-native.outputs.cache-hit != 'true' && steps.rel-native.outputs.hit != 'true'
+        run: |
+          HASH="${{ steps.hash.outputs.value }}"
+          ARCH="${{ matrix.arch }}"
+          mkdir -p staging/native staging/tarballs orcacore-work
+          docker build -t "klippercontrol-orcacore-builder:ci" -f web/orcacore-linux/Dockerfile.builder web/orcacore-linux
+          docker run --rm \
+            -v "${PWD}/orcacore-work:/work" \
+            -v "${PWD}/staging/native:/out" \
+            -v "${PWD}/web/orcacore-linux:/harness:ro" \
+            "klippercontrol-orcacore-builder:ci" \
+            bash /harness/build-orcacore-linux.sh
+          tar -C staging/native -czf "staging/tarballs/orcacore-native-linux-${ARCH}-${HASH}.tar.gz" "linux-${ARCH}"
+          if [ "${ARCH}" = "x86_64" ]; then
+            tar -C staging/native -czf "staging/tarballs/orcacore-native-assets-${HASH}.tar.gz" assets
+          else
+            rm -rf staging/native/assets
+          fi
+
+      - name: Verify staged native files for ${{ matrix.arch }}
+        run: |
+          test -s "staging/native/linux-${{ matrix.arch }}/liborcacore.so"
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then
+            test -s "staging/native/assets/resources.zip"
+            test -s "staging/native/assets/settings_layout.json"
+          fi
+
+      - name: Upload native build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orcacore-native-${{ matrix.arch }}
+          path: staging
+          retention-days: 3
+
   build-and-push:
+    needs: [prepare-native]
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download native artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: orcacore-native-*
+          path: downloaded-native
+          merge-multiple: true
+
+      - name: Stage native binaries into web/native
+        run: |
+          mkdir -p web/native
+          cp -a downloaded-native/native/. web/native/
+          ls -lh web/native/linux-x86_64/liborcacore.so \
+                 web/native/linux-aarch64/liborcacore.so \
+                 web/native/assets/resources.zip \
+                 web/native/assets/settings_layout.json
+
+      - name: Publish native tarballs to release cache
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -d downloaded-native/tarballs ] && ls downloaded-native/tarballs/*.tar.gz >/dev/null 2>&1; then
+            if ! gh release view orcacore-native --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release create orcacore-native --repo "${{ github.repository }}" \
+                --title "OrcaCore Linux Native Cache" \
+                --notes "Cached prebuilt liborcacore.so binaries and assets for Linux Docker builds." \
+                --latest=false || true
+            fi
+            for f in downloaded-native/tarballs/*.tar.gz; do
+              name="$(basename "$f")"
+              if ! gh release view orcacore-native --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx "${name}"; then
+                gh release upload orcacore-native "${f}" --repo "${{ github.repository }}" --clobber
+              fi
+            done
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -60,5 +195,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: REQUIRE_NATIVE=1
           cache-from: type=gha
           cache-to: type=gha,mode=max
