@@ -6,6 +6,7 @@ OUT="${OUT:-/out}"
 HARNESS="${HARNESS:-/harness}"
 ARCH="$(uname -m)"
 JOBS="${JOBS:-$(nproc)}"
+BUILD_ASSETS="${BUILD_ASSETS:-1}"
 
 ORCA_ANDROID="$WORK/orcaslicer-android"
 ORCA_SRC="$WORK/orcaslicer-src"
@@ -16,7 +17,18 @@ DL_CACHE="$WORK/dl-cache"
 
 ORCA_COMMIT="1ee0b730a1e6484e55a631dd567b41c986fc1d6a"
 
-mkdir -p "$WORK" "$DEPS_PREFIX" "$DL_CACHE" "$OUT/linux-$ARCH" "$OUT/assets"
+fix_perms() {
+    if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+        chown -R "${HOST_UID}:${HOST_GID}" "$OUT" 2>/dev/null || true
+    fi
+}
+trap fix_perms EXIT
+
+if [ "$BUILD_ASSETS" = "1" ]; then
+    mkdir -p "$WORK" "$DEPS_PREFIX" "$DL_CACHE" "$OUT/linux-$ARCH" "$OUT/assets"
+else
+    mkdir -p "$WORK" "$DEPS_PREFIX" "$DL_CACHE" "$OUT/linux-$ARCH"
+fi
 
 if [ -z "${JAVA_HOME:-}" ] || [ ! -d "$JAVA_HOME" ]; then
     JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
@@ -51,6 +63,8 @@ python3 "$HARNESS/apply-linux-port.py" "$ORCA_SRC" "$ORCA_ANDROID" "$HARNESS"
 echo ">>> Configuring deps ($ARCH)..."
 cmake -S "$ORCA_SRC/deps" -B "$DEPS_BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-Wno-psabi" \
+    -DCMAKE_CXX_FLAGS="-Wno-psabi" \
     -DFLATPAK=ON \
     -DORCA_MOBILE_CORE=ON \
     -DSLIC3R_CAD=ON \
@@ -74,9 +88,14 @@ cmake --build "$DEPS_BUILD" -j "$JOBS" --target \
     dep_Assimp \
     dep_Qhull
 
+# Free intermediate dependency build objects & source tarballs before building liborcacore.so
+rm -rf "$DEPS_BUILD" "$DL_CACHE"
+
 echo ">>> Configuring orcacore engine ($ARCH)..."
 cmake -S "$ORCA_SRC" -B "$ENGINE_BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-Wno-psabi" \
+    -DCMAKE_CXX_FLAGS="-Wno-psabi" \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
     -DORCA_DEPS_PREFIX="$DEPS_PREFIX" \
     -DSLIC3R_GUI=OFF \
@@ -95,22 +114,28 @@ cmake --build "$ENGINE_BUILD" -j "$JOBS" --target orcacore
 
 echo ">>> Stripping & staging liborcacore.so..."
 strip --strip-unneeded -o "$OUT/linux-$ARCH/liborcacore.so" "$ENGINE_BUILD/mobile-core/liborcacore.so"
+rm -rf "$ENGINE_BUILD"
 
-echo ">>> Packaging resources.zip & settings_layout.json..."
-RES_STAGE="$WORK/build/mobile-resources-linux"
-rm -rf "$RES_STAGE"
-mkdir -p "$RES_STAGE"
-cp -a "$ORCA_SRC/resources/." "$RES_STAGE/"
-for d in "$ORCA_SRC"/localization/i18n/*/; do
-    l="$(basename "$d")"
-    if [ -f "$d/OrcaSlicer_${l}.po" ]; then
-        mkdir -p "$RES_STAGE/i18n/$l"
-        cp "$d/OrcaSlicer_${l}.po" "$RES_STAGE/i18n/$l/"
-    fi
-done
+if [ "$BUILD_ASSETS" = "1" ]; then
+    echo ">>> Packaging resources.zip & settings_layout.json..."
+    RES_STAGE="$WORK/build/mobile-resources-linux"
+    rm -rf "$RES_STAGE"
+    mkdir -p "$RES_STAGE"
+    cp -a "$ORCA_SRC/resources/." "$RES_STAGE/"
+    for d in "$ORCA_SRC"/localization/i18n/*/; do
+        l="$(basename "$d")"
+        if [ -f "$d/OrcaSlicer_${l}.po" ]; then
+            mkdir -p "$RES_STAGE/i18n/$l"
+            cp "$d/OrcaSlicer_${l}.po" "$RES_STAGE/i18n/$l/"
+        fi
+    done
 
-python3 "$ORCA_ANDROID/android/app/make_resources_zip.py" "$RES_STAGE" "$OUT/assets/resources.zip"
-python3 "$ORCA_ANDROID/mobile/tools/gen_settings_layout.py" "$ORCA_SRC" "$OUT/assets/settings_layout.json" "$ORCA_ANDROID/mobile/layout/layout_overrides.json"
+    python3 "$ORCA_ANDROID/android/app/make_resources_zip.py" "$RES_STAGE" "$OUT/assets/resources.zip"
+    python3 "$ORCA_ANDROID/mobile/tools/gen_settings_layout.py" "$ORCA_SRC" "$OUT/assets/settings_layout.json" "$ORCA_ANDROID/mobile/layout/layout_overrides.json"
+    rm -rf "$RES_STAGE"
 
-ls -lh "$OUT/linux-$ARCH/liborcacore.so" "$OUT/assets/resources.zip" "$OUT/assets/settings_layout.json"
+    ls -lh "$OUT/linux-$ARCH/liborcacore.so" "$OUT/assets/resources.zip" "$OUT/assets/settings_layout.json"
+else
+    ls -lh "$OUT/linux-$ARCH/liborcacore.so"
+fi
 echo ">>> DONE ($ARCH)"

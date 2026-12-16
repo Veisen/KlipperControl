@@ -36,7 +36,7 @@ jobs:
       - name: Compute native recipe hash
         id: hash
         run: |
-          HASH="${{ hashFiles('web/orcacore-linux/**') }}"
+          HASH="${{ hashFiles('web/orcacore-linux/Dockerfile.builder', 'web/orcacore-linux/apply-linux-port.py', 'web/orcacore-linux/build-orcacore-linux.sh', 'web/orcacore-linux/shim/**', 'web/orcacore-linux/src/**') }}"
           echo "value=${HASH}" >> "$GITHUB_OUTPUT"
           echo "arch=${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
 
@@ -57,19 +57,43 @@ jobs:
           ARCH="${{ matrix.arch }}"
           mkdir -p staging/native staging/tarballs
           SO_TAR="orcacore-native-linux-${ARCH}-${HASH}.tar.gz"
+          SO_TAR_UNHASHED="orcacore-native-linux-${ARCH}.tar.gz"
+          SO_RAW="liborcacore-linux-${ARCH}.so"
           ASSETS_TAR="orcacore-native-assets-${HASH}.tar.gz"
+          ASSETS_TAR_UNHASHED="orcacore-native-assets.tar.gz"
+
+          so_ok=false
           if gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${SO_TAR}" --dir staging/tarballs; then
-            tar -xzf "staging/tarballs/${SO_TAR}" -C staging/native
-            if [ "${ARCH}" = "x86_64" ]; then
-              if gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${ASSETS_TAR}" --dir staging/tarballs; then
-                tar -xzf "staging/tarballs/${ASSETS_TAR}" -C staging/native
-                echo "hit=true" >> "$GITHUB_OUTPUT"
-              else
-                echo "hit=false" >> "$GITHUB_OUTPUT"
-              fi
-            else
-              echo "hit=true" >> "$GITHUB_OUTPUT"
+            tar -xzf "staging/tarballs/${SO_TAR}" -C staging/native && so_ok=true
+          elif gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${SO_TAR_UNHASHED}" --dir staging/tarballs; then
+            tar -xzf "staging/tarballs/${SO_TAR_UNHASHED}" -C staging/native && so_ok=true
+          elif gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${SO_RAW}" --dir staging/tarballs; then
+            mkdir -p "staging/native/linux-${ARCH}"
+            cp "staging/tarballs/${SO_RAW}" "staging/native/linux-${ARCH}/liborcacore.so"
+            tar -C staging/native -czf "staging/tarballs/${SO_TAR}" "linux-${ARCH}"
+            so_ok=true
+          fi
+
+          assets_ok=false
+          if [ "${ARCH}" = "x86_64" ]; then
+            if gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${ASSETS_TAR}" --dir staging/tarballs; then
+              tar -xzf "staging/tarballs/${ASSETS_TAR}" -C staging/native && assets_ok=true
+            elif gh release download orcacore-native --repo "${{ github.repository }}" --pattern "${ASSETS_TAR_UNHASHED}" --dir staging/tarballs; then
+              tar -xzf "staging/tarballs/${ASSETS_TAR_UNHASHED}" -C staging/native && assets_ok=true
+            elif gh release download orcacore-native --repo "${{ github.repository }}" --pattern "resources.zip" --dir staging/tarballs && \
+                 gh release download orcacore-native --repo "${{ github.repository }}" --pattern "settings_layout.json" --dir staging/tarballs; then
+              mkdir -p staging/native/assets
+              cp staging/tarballs/resources.zip staging/native/assets/resources.zip
+              cp staging/tarballs/settings_layout.json staging/native/assets/settings_layout.json
+              tar -C staging/native -czf "staging/tarballs/${ASSETS_TAR}" assets
+              assets_ok=true
             fi
+          else
+            assets_ok=true
+          fi
+
+          if [ "${so_ok}" = "true" ] && [ "${assets_ok}" = "true" ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
@@ -86,9 +110,16 @@ jobs:
         run: |
           HASH="${{ steps.hash.outputs.value }}"
           ARCH="${{ matrix.arch }}"
+          BUILD_ASSETS=1
+          if [ "${ARCH}" != "x86_64" ]; then
+            BUILD_ASSETS=0
+          fi
           mkdir -p staging/native staging/tarballs orcacore-work
           docker build -t "klippercontrol-orcacore-builder:ci" -f web/orcacore-linux/Dockerfile.builder web/orcacore-linux
           docker run --rm \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e BUILD_ASSETS="${BUILD_ASSETS}" \
             -v "${PWD}/orcacore-work:/work" \
             -v "${PWD}/staging/native:/out" \
             -v "${PWD}/web/orcacore-linux:/harness:ro" \
@@ -98,8 +129,9 @@ jobs:
           if [ "${ARCH}" = "x86_64" ]; then
             tar -C staging/native -czf "staging/tarballs/orcacore-native-assets-${HASH}.tar.gz" assets
           else
-            rm -rf staging/native/assets
+            sudo rm -rf staging/native/assets
           fi
+          sudo rm -rf orcacore-work
 
       - name: Verify staged native files for ${{ matrix.arch }}
         run: |
@@ -107,6 +139,26 @@ jobs:
           if [ "${{ matrix.arch }}" = "x86_64" ]; then
             test -s "staging/native/assets/resources.zip"
             test -s "staging/native/assets/settings_layout.json"
+          fi
+
+      - name: Publish ${{ matrix.arch }} tarball to release cache
+        if: github.event_name != 'pull_request' && steps.rel-native.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -d staging/tarballs ] && ls staging/tarballs/*.tar.gz >/dev/null 2>&1; then
+            if ! gh release view orcacore-native --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release create orcacore-native --repo "${{ github.repository }}" \
+                --title "OrcaCore Linux Native Cache" \
+                --notes "Cached prebuilt liborcacore.so binaries and assets for Linux Docker builds." \
+                --latest=false || true
+            fi
+            for f in staging/tarballs/*.tar.gz; do
+              name="$(basename "$f")"
+              if ! gh release view orcacore-native --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx "${name}"; then
+                gh release upload orcacore-native "${f}" --repo "${{ github.repository }}" --clobber || true
+              fi
+            done
           fi
 
       - name: Upload native build artifact
@@ -159,6 +211,14 @@ jobs:
               fi
             done
           fi
+
+      - name: Free runner disk space before Docker build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
