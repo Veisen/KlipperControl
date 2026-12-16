@@ -46,12 +46,22 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-fun QuickSliceScreen(app: AppState) {
+fun QuickSliceScreen(
+    app: AppState,
+    carMode: Boolean = false,
+    onPickPrinterModel: (() -> Unit)? = null
+) {
     if (!app.ready) {
         QuickStartupView(app)
         return
     }
-    RegisterOrcaDocumentLaunchers(app)
+    if (!carMode) {
+        RegisterOrcaDocumentLaunchers(app)
+    } else if (onPickPrinterModel != null) {
+        LaunchedEffect(app, onPickPrinterModel) {
+            app.openImporter = { onPickPrinterModel() }
+        }
+    }
 
     val snap = OrcaKlipperBridge.printerSnapshot
     val plate = app.project.optInt("current_plate")
@@ -124,7 +134,55 @@ fun QuickSliceScreen(app: AppState) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        if (isWide) {
+        if (carMode) {
+            Column(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickViewportCard(
+                        app = app,
+                        previewMode = previewMode,
+                        onPreviewModeChange = { previewMode = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        carMode = true,
+                        onPickPrinterModel = onPickPrinterModel
+                    )
+                    QuickControlsContent(
+                        app = app,
+                        snap = snap,
+                        quickConfig = quickConfig,
+                        configBusy = configBusy,
+                        onSetOption = ::setPrintOption,
+                        onOpenWizard = { showWizardModal = true; app.wizard = "models" }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                QuickActionBar(
+                    app = app,
+                    previewMode = previewMode,
+                    sliceDone = sliceDone,
+                    pendingPrintAfterSlice = pendingPrintAfterSlice,
+                    onPreviewModeChange = { previewMode = it },
+                    onSlice = {
+                        pendingPrintAfterSlice = false
+                        app.slice(plate)
+                    },
+                    onSliceAndPrint = {
+                        if (sliceDone) {
+                            OrcaEmbeddedHost.exportCurrentPlateAndSendToKlipper(app, startPrint = true)
+                        } else {
+                            pendingPrintAfterSlice = true
+                            app.slice(plate)
+                        }
+                    }
+                )
+            }
+        } else if (isWide) {
             Row(Modifier.fillMaxSize()) {
                 QuickViewportCard(
                     app = app,
@@ -133,7 +191,9 @@ fun QuickSliceScreen(app: AppState) {
                     modifier = Modifier
                         .weight(1.15f)
                         .fillMaxHeight()
-                        .padding(10.dp)
+                        .padding(10.dp),
+                    carMode = carMode,
+                    onPickPrinterModel = onPickPrinterModel
                 )
                 Column(
                     Modifier
@@ -186,7 +246,9 @@ fun QuickSliceScreen(app: AppState) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(256.dp)
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    carMode = carMode,
+                    onPickPrinterModel = onPickPrinterModel
                 )
                 Column(
                     Modifier
@@ -291,14 +353,18 @@ private fun QuickViewportCard(
     app: AppState,
     previewMode: Boolean,
     onPreviewModeChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    carMode: Boolean = false,
+    onPickPrinterModel: (() -> Unit)? = null
 ) {
     val str = LocalSlicerStrings.current
     val cs = MaterialTheme.colorScheme
     val plate = app.project.optInt("current_plate")
-    LaunchedEffect(previewMode, plate) {
-        Native.vpPreview(previewMode, plate)
-        app.redraw()
+    if (!carMode) {
+        LaunchedEffect(previewMode, plate) {
+            Native.vpPreview(previewMode, plate)
+            app.redraw()
+        }
     }
     val previewNow by rememberUpdatedState(previewMode)
     val pv = app.preview
@@ -312,6 +378,164 @@ private fun QuickViewportCard(
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
         tonalElevation = 2.dp
     ) {
+        if (carMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cs.surfaceVariant.copy(alpha = 0.7f))
+                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                            .padding(3.dp)
+                    ) {
+                        val items = listOf(false to str.prepareTab, true to str.previewTab)
+                        for ((isPrev, label) in items) {
+                            val active = previewMode == isPrev
+                            val enabled = !isPrev || app.canExport
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(if (active) cs.primary else Color.Transparent)
+                                    .clickable(enabled = enabled) { onPreviewModeChange(isPrev) }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = when {
+                                        active -> cs.onPrimary
+                                        enabled -> cs.onSurface
+                                        else -> cs.onSurface.copy(alpha = 0.38f)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cs.surfaceVariant.copy(alpha = 0.7f))
+                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        QuickIconBtn(Icons.Default.Add, str.addModel) {
+                            onPickPrinterModel?.invoke()
+                        }
+                        if (!previewMode) {
+                            QuickIconBtn(Icons.Default.GridView, str.arrange, enabled = app.hasObjects) {
+                                app.projectCall("arrange")
+                            }
+                            QuickIconBtn(Icons.AutoMirrored.Filled.RotateRight, str.autoOrient, enabled = app.hasObjects) {
+                                app.projectCall("orient")
+                            }
+                            QuickIconBtn(Icons.Default.DeleteOutline, str.clearPlate, enabled = app.hasObjects) {
+                                app.projectCall("objects.delete_all")
+                            }
+                        }
+                    }
+                }
+
+                app.progress?.let { prog ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(cs.surfaceVariant.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = cs.primary, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(Tr.translateEngineText(prog), style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
+                    }
+                }
+
+                if (app.hasObjects) {
+                    val objs = app.project.optJSONArray("objects") ?: JSONArray()
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (i in 0 until objs.length()) {
+                            val o = objs.optJSONObject(i) ?: continue
+                            val name = o.optString("name").ifBlank { "Model #${i + 1}" }
+                            val instCount = o.optJSONArray("instances")?.length() ?: 1
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = cs.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.ViewInAr, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (instCount > 1) "$name ×$instCount" else name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                        if (previewMode && layers.length() > 1) {
+                            Text(
+                                text = str.layerProgressFmt.format(layers.length(), layers.length()),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else if (!previewMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cs.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = str.dropModelHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { onPickPrinterModel?.invoke() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary
+                            )
+                        ) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(str.chooseModelBtn, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        } else {
         Box(Modifier.fillMaxSize().clipToBounds()) {
             AndroidView(
                 factory = { ctx ->
@@ -403,7 +627,9 @@ private fun QuickViewportCard(
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    QuickIconBtn(Icons.Default.Add, str.addModel) { app.openImporter() }
+                    QuickIconBtn(Icons.Default.Add, str.addModel) {
+                        app.openImporter()
+                    }
                     if (!previewMode) {
                         QuickIconBtn(Icons.Default.GridView, str.arrange, enabled = app.hasObjects) {
                             app.projectCall("arrange")
@@ -507,6 +733,7 @@ private fun QuickViewportCard(
                     }
                 }
             }
+        }
         }
     }
 }

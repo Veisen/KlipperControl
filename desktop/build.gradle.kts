@@ -71,7 +71,7 @@ compose.desktop {
                 TargetFormat.Deb
             )
             packageName = "KlipperControl"
-            packageVersion = "1.3.6"
+            packageVersion = "1.3.7"
             description = "Klipper 3D Printer Control"
             vendor = "KlipperControl"
 

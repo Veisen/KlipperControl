@@ -47,6 +47,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.edit
+import cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,6 +103,7 @@ fun FilesTab(
     val s = LocalStrings.current
     val f = rememberPrinterToolsStrings()
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val printerState by moonraker.state.collectAsState()
     val dlPrefs = remember { context.getSharedPreferences("u1_downloaded_files", Context.MODE_PRIVATE) }
 
@@ -400,7 +405,7 @@ fun FilesTab(
                     label = { Text(if (selectionMode) "${s.select} (${selectedPaths.size})" else s.select) }
                 )
             }
-            if (currentRoot == "gcodes" && !LocalIsCarSurface.current) {
+            if (currentRoot == "gcodes" && (!LocalIsCarSurface.current || onOpenSlicerTab != null)) {
                 FilledTonalButton(
                     onClick = {
                         if (onOpenSlicerTab != null) onOpenSlicerTab()
@@ -740,9 +745,14 @@ fun FilesTab(
                             }
                         }
                     }
+                    val lowerName = file.path.substringAfterLast("/").lowercase()
+                    val fileExt = lowerName.substringAfterLast(".", "")
+                    val isGcode3mf = lowerName.endsWith(".gcode.3mf")
+                    val isModelFile = currentRoot == "gcodes" && !isGcode3mf &&
+                            fileExt in setOf("stl", "3mf", "obj", "step", "stp", "amf")
                     val isTextEditable = currentRoot == "config" ||
                             currentRoot == "logs" ||
-                            (currentRoot == "gcodes" && file.size <= 512 * 1024)
+                            (currentRoot == "gcodes" && !isModelFile && file.size <= 512 * 1024)
                     val downloaded = isDownloaded(currentRoot, file.path)
                     val isSelected = file.path in selectedPaths
 
@@ -811,13 +821,55 @@ fun FilesTab(
                             if (!selectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (currentRoot == "gcodes") {
-                                        if (!isSnapmakerCloud) {
-                                            IconButton(onClick = { previewGcodePath = file.path }) {
-                                                Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        if (isModelFile) {
+                                            if (!isSnapmakerCloud) {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        isLoading = true
+                                                        statusMessage = "${s.slicerLoadingModel} ($displayName)"
+                                                        moonraker.downloadFileBytes(currentRoot, file.path) { bytes, err ->
+                                                            if (bytes != null) {
+                                                                coroutineScope.launch {
+                                                                    val outFile = withContext(Dispatchers.IO) {
+                                                                        val dir = File(context.cacheDir, "printer_models").apply { mkdirs() }
+                                                                        val safeName = file.path.substringAfterLast("/")
+                                                                            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                                                        File(dir, safeName).apply { writeBytes(bytes) }
+                                                                    }
+                                                                    isLoading = false
+                                                                    statusMessage = null
+                                                                    OrcaEmbeddedHost.importLocalFile(context, outFile)
+                                                                    if (onOpenSlicerTab != null) onOpenSlicerTab()
+                                                                    else showSlicerDialog = true
+                                                                }
+                                                            } else {
+                                                                isLoading = false
+                                                                statusMessage = "${s.errorPrefix}: $err"
+                                                            }
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(34.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(s.slicerSliceBtn, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                                }
                                             }
-                                        }
-                                        IconButton(onClick = { confirmPrintFile = file }) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = s.printAction)
+                                            if (fileExt == "3mf") {
+                                                IconButton(onClick = { confirmPrintFile = file }) {
+                                                    Icon(Icons.Default.PlayArrow, contentDescription = s.printAction)
+                                                }
+                                            }
+                                        } else {
+                                            if (!isSnapmakerCloud) {
+                                                IconButton(onClick = { previewGcodePath = file.path }) {
+                                                    Text("2D", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                            IconButton(onClick = { confirmPrintFile = file }) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = s.printAction)
+                                            }
                                         }
                                     }
                                     if (!isSnapmakerCloud && currentRoot == "timelapse" && isVideo) {

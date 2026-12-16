@@ -26,8 +26,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import cz.klipper.klippercontrol.slicer.SlicerAlertDialog
+import cz.klipper.klippercontrol.slicer.SlicerModalDialog
 import org.json.JSONArray
 import org.json.JSONObject
 import org.orcaport.mobile.engine.Ask
@@ -77,7 +78,7 @@ private fun StepMeshAsk(ask: Ask) {
         Row(Modifier.fillMaxWidth().clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(value, onChange); Text(label, style = MaterialTheme.typography.bodyMedium)
         }
-    AlertDialog(
+    SlicerAlertDialog(
         onDismissRequest = { },
         title = { Text(tr("Step file import parameters")) },
         text = {
@@ -105,7 +106,7 @@ private fun MessageAsk(ask: Ask) {
     var dsa by remember(ask) { mutableStateOf(false) }
     fun answer(id: Int) = ask.reply(JSONObject().put("id", id).put("dsa", dsa))
     val cancelId = (0 until buttons.length()).map { buttons.getJSONObject(it) }.lastOrNull()?.optInt("id") ?: 5100
-    AlertDialog(
+    SlicerAlertDialog(
         onDismissRequest = { },   // a modal question: answered by its buttons only
         icon = {
             when (r.optString("icon")) {
@@ -146,7 +147,7 @@ private fun UnsavedChangesAsk(ask: Ask) {
     var saving by remember(ask) { mutableStateOf(false) }
     var name by remember(ask) { mutableStateOf(r.optString("preset")) }
     fun reply(action: String) = ask.reply(JSONObject().put("action", action).put("selected", JSONArray(selected.toList())).put("name", name))
-    Dialog(onDismissRequest = { reply("cancel") }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    SlicerModalDialog(onDismissRequest = { reply("cancel") }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.85f), shape = RoundedCornerShape(12.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text(tr("unsaved changes").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -199,7 +200,7 @@ fun ColorPickerDialog(initial: Color?, onDismiss: () -> Unit, onPick: (String) -
     var v by remember { mutableFloatStateOf(hsv[2]) }
     val current = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)))
     var hex by remember(current) { mutableStateOf(colorHex(current)) }
-    AlertDialog(
+    SlicerAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Color")) },
         text = {

@@ -34,11 +34,14 @@ import cz.klipper.klippercontrol.slicer.FilamentSyncSource
 import cz.klipper.klippercontrol.slicer.KlipperAceSlotSnapshot
 import cz.klipper.klippercontrol.slicer.KlipperPrinterSnapshot
 import cz.klipper.klippercontrol.slicer.KlipperToolheadSnapshot
+import cz.klipper.klippercontrol.slicer.LocalSlicerOverlayDelegate
 import cz.klipper.klippercontrol.slicer.LocalSlicerStrings
 import cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost
 import cz.klipper.klippercontrol.slicer.OrcaKlipperBridge
 import cz.klipper.klippercontrol.slicer.OrcaKlipperSync
 import cz.klipper.klippercontrol.slicer.QuickSliceScreen
+import cz.klipper.klippercontrol.slicer.SlicerAlertDialog
+import cz.klipper.klippercontrol.slicer.SlicerOverlayDelegate
 import cz.klipper.klippercontrol.slicer.SlicerStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -263,10 +266,13 @@ fun SlicerTab(
     multiacePreflight: Boolean = false,
     multiaceSelect: String = "auto",
     multiaceTolerance: String = "exact",
+    onPickPrinterModel: (() -> Unit)? = null,
     onPrintStarted: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() } ?: return
+    val isCarSurface = LocalIsCarSurface.current
+    val activity = remember(context) { context.findActivity() }
+    if (!isCarSurface && activity == null) return
     val orcaState = remember { OrcaEmbeddedHost.getOrCreateState(context) }
     val hostScheme = MaterialTheme.colorScheme
     val dark = remember(hostScheme) { hostScheme.background.luminance() < 0.5f }
@@ -285,6 +291,21 @@ fun SlicerTab(
     }
     var slicerMode by remember {
         mutableStateOf(prefs.getString(PREF_SLICER_MODE, MODE_QUICK) ?: MODE_QUICK)
+    }
+    val effectiveMode = if (isCarSurface) MODE_QUICK else slicerMode
+    val carOverlayHost = LocalCarOverlayHost.current
+    val slicerOverlayDelegate = remember(carOverlayHost) {
+        carOverlayHost?.let { host ->
+            object : SlicerOverlayDelegate {
+                override fun upsert(id: Any, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+                    host.upsert(id, onDismiss, content)
+                }
+
+                override fun remove(id: Any) {
+                    host.remove(id)
+                }
+            }
+        }
     }
 
     val snapshot = remember(
@@ -423,10 +444,13 @@ fun SlicerTab(
     }
 
     LaunchedEffect(orcaState.ready) {
-        if (orcaState.ready && orcaState.pendingOpen.isNotEmpty()) {
-            val uris = orcaState.pendingOpen.toList()
-            orcaState.pendingOpen.clear()
-            orcaState.importUris(context, uris)
+        if (orcaState.ready) {
+            if (orcaState.pendingOpen.isNotEmpty()) {
+                val uris = orcaState.pendingOpen.toList()
+                orcaState.pendingOpen.clear()
+                orcaState.importUris(context, uris)
+            }
+            OrcaEmbeddedHost.flushPendingLocalFiles(context)
         }
     }
 
@@ -438,11 +462,15 @@ fun SlicerTab(
         }
     }
 
-    CompositionLocalProvider(LocalSlicerStrings provides slicerStrings) {
+    CompositionLocalProvider(
+        LocalSlicerStrings provides slicerStrings,
+        LocalSlicerOverlayDelegate provides slicerOverlayDelegate
+    ) {
         OrcaTheme(hostColorScheme = hostScheme) {
             Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 SlicerIntegrationHeader(
-                    mode = slicerMode,
+                    mode = effectiveMode,
+                    showModeSwitch = !isCarSurface,
                     snapshot = snapshot,
                     orcaReady = orcaState.ready,
                     syncBusy = OrcaKlipperBridge.syncBusy,
@@ -475,8 +503,12 @@ fun SlicerTab(
                 )
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (slicerMode == MODE_QUICK) {
-                        QuickSliceScreen(app = orcaState)
+                    if (effectiveMode == MODE_QUICK || activity == null) {
+                        QuickSliceScreen(
+                            app = orcaState,
+                            carMode = isCarSurface,
+                            onPickPrinterModel = onPickPrinterModel
+                        )
                     } else {
                         MainScreen(app = orcaState, activity = activity)
                     }
@@ -622,8 +654,9 @@ private fun MultiAcePreflightDialog(
     }
     val targetById = remember(picker) { picker.targets.associateBy { it.id } }
     val allPicked = picker.filaments.all { !picked[it.t.toString()].isNullOrBlank() }
+    val maxDialogHeight = if (LocalIsCarSurface.current) 240.dp else 420.dp
 
-    AlertDialog(
+    SlicerAlertDialog(
         onDismissRequest = onCancel,
         title = {
             Column {
@@ -641,7 +674,7 @@ private fun MultiAcePreflightDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (picker.plans.size > 1) {
@@ -845,6 +878,7 @@ private fun MultiAcePreflightDialog(
 @Composable
 private fun SlicerIntegrationHeader(
     mode: String,
+    showModeSwitch: Boolean = true,
     snapshot: KlipperPrinterSnapshot,
     orcaReady: Boolean,
     syncBusy: Boolean,
@@ -867,32 +901,34 @@ private fun SlicerIntegrationHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(cs.surfaceVariant)
-                        .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                        .padding(3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val modes = listOf(MODE_QUICK to strings.modeQuick, MODE_FULL to strings.modeFull)
-                    for ((key, label) in modes) {
-                        val selected = mode == key
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(if (selected) cs.primary else Color.Transparent)
-                                .clickable { onModeChange(key) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
-                            )
+                if (showModeSwitch) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cs.surfaceVariant)
+                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                            .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val modes = listOf(MODE_QUICK to strings.modeQuick, MODE_FULL to strings.modeFull)
+                        for ((key, label) in modes) {
+                            val selected = mode == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (selected) cs.primary else Color.Transparent)
+                                    .clickable { onModeChange(key) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

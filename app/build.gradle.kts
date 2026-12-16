@@ -17,8 +17,8 @@ android {
         applicationId = "cz.klipper.klippercontrol"
         minSdk = 28
         targetSdk = 37
-        versionCode = 10306
-        versionName = "1.3.6"
+        versionCode = 10307
+        versionName = "1.3.7"
         ndk {
             abiFilters += "arm64-v8a"
         }

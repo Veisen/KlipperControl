@@ -26,6 +26,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -536,6 +537,7 @@ fun U1ControlApp(
     var dashboardCards by remember {
         mutableStateOf(SettingsBackup.loadDashboardCards(context))
     }
+    var manualCfOverrideProfiles by remember { mutableStateOf(emptySet<String>()) }
 
     var selectedTab by rememberSaveable {
         mutableIntStateOf(if (profiles.isEmpty() && externalTabRequest == null) 4 else 0)
@@ -593,6 +595,7 @@ fun U1ControlApp(
         if (autoSwitchLanCf &&
             activeProfile != null &&
             !activeProfile.isSnapmakerCloud &&
+            !(activeProfile.connectionMode == PrinterConnectionMode.CF && activeProfile.id in manualCfOverrideProfiles) &&
             activeProfile.remoteUrl.isNotBlank() &&
             activeProfile.host.isNotBlank()
         ) {
@@ -709,9 +712,7 @@ fun U1ControlApp(
         val navItems = buildList {
             add(Triple(0, Icons.Default.Home, s.tabPrinter))
             add(Triple(5, Icons.AutoMirrored.Filled.List, s.tabFiles))
-            if (!isCarSurface) {
-                add(Triple(7, Icons.Default.Edit, s.tabSlicer))
-            }
+            add(Triple(7, Icons.Default.Edit, s.tabSlicer))
             add(Triple(1, Icons.Default.Build, s.tabControl))
             add(Triple(6, Icons.Default.PlayArrow, s.tabConsole))
             add(Triple(2, Icons.Default.Menu, s.tabHeads))
@@ -764,19 +765,19 @@ fun U1ControlApp(
                         PrinterStatusWidget.requestAllUpdates(context)
                         PrinterCameraWidget.requestAllUpdates(context)
                     },
-                    onCycleConnectionMode = {
-                        if (activeProfile != null) {
-                            val modes = activeProfile.availableModes()
-                            if (modes.size > 1) {
-                                val idx = modes.indexOf(activeProfile.connectionMode).let { if (it < 0) 0 else it }
-                                val nextMode = modes[(idx + 1) % modes.size]
-                                val updated = activeProfile.withConnectionMode(nextMode)
-                                profiles = profiles.map { if (it.id == updated.id) updated else it }
-                                saveProfiles(context, profiles, activeProfileId)
-                                PrinterSession.applyProfile(updated, mqttConfig, context)
-                                PrinterStatusWidget.requestAllUpdates(context)
-                                PrinterCameraWidget.requestAllUpdates(context)
+                    onSelectConnectionMode = { nextMode ->
+                        if (activeProfile != null && nextMode != activeProfile.connectionMode) {
+                            manualCfOverrideProfiles = if (nextMode == PrinterConnectionMode.CF) {
+                                manualCfOverrideProfiles + activeProfile.id
+                            } else {
+                                manualCfOverrideProfiles - activeProfile.id
                             }
+                            val updated = activeProfile.withConnectionMode(nextMode)
+                            profiles = profiles.map { if (it.id == updated.id) updated else it }
+                            saveProfiles(context, profiles, activeProfileId)
+                            PrinterSession.applyProfile(updated, mqttConfig, context)
+                            PrinterStatusWidget.requestAllUpdates(context)
+                            PrinterCameraWidget.requestAllUpdates(context)
                         }
                     },
                     onOpenSettings = { selectedTab = 4 }
@@ -976,6 +977,7 @@ fun U1ControlApp(
                     multiacePreflight = multiacePreflight,
                     multiaceSelect = multiaceSelect,
                     multiaceTolerance = multiaceTolerance,
+                    onPickPrinterModel = { selectedTab = 5 },
                     onPrintStarted = { selectedTab = 0 }
                 )
             }
@@ -1218,6 +1220,51 @@ fun U1ControlApp(
 }
 
 @Composable
+private fun ConnectionModeSwitcher(
+    modes: List<PrinterConnectionMode>,
+    currentMode: PrinterConnectionMode,
+    onSelectMode: (PrinterConnectionMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(cs.surfaceVariant)
+            .border(1.dp, cs.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        modes.forEach { mode ->
+            val selected = mode == currentMode
+            val label = when (mode) {
+                PrinterConnectionMode.LAN -> "LAN"
+                PrinterConnectionMode.CF -> "CF"
+                PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) cs.primary else Color.Transparent)
+                    .clickable(enabled = !selected && modes.size > 1) { onSelectMode(mode) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun PrinterTab(
     state: PrinterState,
     moonraker: MoonrakerClient,
@@ -1237,7 +1284,7 @@ fun PrinterTab(
     plugins: List<PrinterPlugin> = emptyList(),
     onToggleAutoPowerOff: (Boolean) -> Unit,
     onSelectProfile: (PrinterProfile) -> Unit,
-    onCycleConnectionMode: () -> Unit,
+    onSelectConnectionMode: (PrinterConnectionMode) -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
     val s = LocalStrings.current
@@ -1993,15 +2040,10 @@ fun PrinterTab(
                     }
                     val modes = activeProfile.availableModes()
                     if (modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
-                        val modeLabel = when (activeProfile.connectionMode) {
-                            PrinterConnectionMode.LAN -> "LAN"
-                            PrinterConnectionMode.CF -> "CF"
-                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
-                        }
-                        FilterChip(
-                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
-                            onClick = { if (modes.size > 1) onCycleConnectionMode() },
-                            label = { Text(modeLabel, maxLines = 1, softWrap = false) }
+                        ConnectionModeSwitcher(
+                            modes = modes,
+                            currentMode = activeProfile.connectionMode,
+                            onSelectMode = onSelectConnectionMode
                         )
                     }
                     AssistChip(
@@ -2511,16 +2553,10 @@ fun PrinterTab(
                     }
                     val modes = activeProfile.availableModes()
                     if (modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
-                        val modeLabel = when (activeProfile.connectionMode) {
-                            PrinterConnectionMode.LAN -> "LAN"
-                            PrinterConnectionMode.CF -> "CF"
-                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
-                        }
-                        FilterChip(
-                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
-                            onClick = { if (modes.size > 1) onCycleConnectionMode() },
-                            label = { Text(modeLabel, maxLines = 1, softWrap = false) },
-                            modifier = Modifier.height(34.dp)
+                        ConnectionModeSwitcher(
+                            modes = modes,
+                            currentMode = activeProfile.connectionMode,
+                            onSelectMode = onSelectConnectionMode
                         )
                     }
                     AssistChip(

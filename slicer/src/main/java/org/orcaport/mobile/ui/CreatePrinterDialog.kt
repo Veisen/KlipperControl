@@ -12,8 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import cz.klipper.klippercontrol.slicer.SlicerModalDialog
 import org.json.JSONArray
 import org.json.JSONObject
 import org.orcaport.mobile.AppState
@@ -102,7 +102,7 @@ fun CreatePrinterDialog(app: AppState, onClose: () -> Unit) {
         app.call(cmd, args) { r -> busy = false; if (r is JSONObject) then(r) }
     }
     val s = st
-    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+    SlicerModalDialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 720.dp).fillMaxWidth(0.95f).heightIn(max = 760.dp), shape = RoundedCornerShape(6.dp), color = c.panel) {
             Column(Modifier.padding(16.dp)) {
                 Text(tr("Create Printer/Nozzle"), style = deskText(16))

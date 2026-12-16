@@ -3,12 +3,14 @@ package cz.klipper.klippercontrol
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -175,6 +177,7 @@ fun main() = application {
     val traySupported = remember { runCatching { java.awt.SystemTray.isSupported() }.getOrDefault(false) }
     val trayState = rememberTrayState()
     var autoPowerOff by remember { mutableStateOf(false) }
+    var manualCfOverrideProfiles by remember { mutableStateOf(emptySet<String>()) }
     var isVisible by remember { mutableStateOf(true) }
     val windowState = rememberWindowState(width = 1280.dp, height = 820.dp)
     val activeProfile = config.profiles.firstOrNull { it.id == config.activeProfileId } ?: config.profiles.firstOrNull()
@@ -221,12 +224,14 @@ fun main() = application {
             config.autoSwitchLanCf &&
             activeProfile != null &&
             !activeProfile.isSnapmakerCloud &&
+            !(activeProfile.connectionMode == PrinterConnectionMode.CF && activeProfile.id in manualCfOverrideProfiles) &&
             activeProfile.remoteUrl.isNotBlank() &&
             activeProfile.host.isNotBlank()
         ) {
             while (isActive) {
                 val prof = currentActive ?: break
                 if (prof.isSnapmakerCloud) break
+                if (prof.connectionMode == PrinterConnectionMode.CF && prof.id in manualCfOverrideProfiles) break
                 var lanOk = withContext(Dispatchers.IO) {
                     isLanReachable(prof.host, prof.port)
                 }
@@ -410,6 +415,21 @@ fun main() = application {
                         onUpdateConfig = { newCfg ->
                             config = newCfg
                             DesktopConfigStore.save(newCfg)
+                        },
+                        onSelectConnectionMode = { nextMode ->
+                            if (activeProfile != null && nextMode != activeProfile.connectionMode) {
+                                manualCfOverrideProfiles = if (nextMode == PrinterConnectionMode.CF) {
+                                    manualCfOverrideProfiles + activeProfile.id
+                                } else {
+                                    manualCfOverrideProfiles - activeProfile.id
+                                }
+                                val updated = activeProfile.withConnectionMode(nextMode)
+                                val newCfg = config.copy(
+                                    profiles = config.profiles.map { if (it.id == updated.id) updated else it }
+                                )
+                                config = newCfg
+                                DesktopConfigStore.save(newCfg)
+                            }
                         }
                     )
                 }
@@ -434,7 +454,8 @@ private fun DesktopAppRoot(
     moonraker: MoonrakerClient,
     snapmakerAccount: SnapmakerCloudAccount,
     powerController: PowerController,
-    onUpdateConfig: (DesktopConfig) -> Unit
+    onUpdateConfig: (DesktopConfig) -> Unit,
+    onSelectConnectionMode: (PrinterConnectionMode) -> Unit
 ) {
     val s = LocalStrings.current
     var selectedTab by remember { mutableStateOf(if (config.profiles.isEmpty()) 6 else 0) }
@@ -501,7 +522,8 @@ private fun DesktopAppRoot(
                         cameraState = cameraState,
                         moonraker = moonraker,
                         powerController = powerController,
-                        onUpdateConfig = onUpdateConfig
+                        onUpdateConfig = onUpdateConfig,
+                        onSelectConnectionMode = onSelectConnectionMode
                     )
                     1 -> key(activeProfile?.id) {
                         DesktopFilesTab(
@@ -570,7 +592,8 @@ private fun DesktopPrinterTab(
     cameraState: DesktopCameraState,
     moonraker: MoonrakerClient,
     powerController: PowerController,
-    onUpdateConfig: (DesktopConfig) -> Unit
+    onUpdateConfig: (DesktopConfig) -> Unit,
+    onSelectConnectionMode: (PrinterConnectionMode) -> Unit
 ) {
     val s = LocalStrings.current
     val filamentSlots by DesktopFilamentStore.slots.collectAsState()
@@ -1014,24 +1037,43 @@ private fun DesktopPrinterTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val modes = activeProfile?.availableModes().orEmpty()
                     if (activeProfile != null && modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
-                        val modeLabel = when (activeProfile.connectionMode) {
-                            PrinterConnectionMode.LAN -> "LAN"
-                            PrinterConnectionMode.CF -> "CF"
-                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
-                        }
-                        FilterChip(
-                            selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
-                            onClick = {
-                                if (modes.size > 1) {
-                                    val idx = modes.indexOf(activeProfile.connectionMode).let { if (it < 0) 0 else it }
-                                    val nextMode = modes[(idx + 1) % modes.size]
-                                    val updated = activeProfile.withConnectionMode(nextMode)
-                                    val newProfiles = config.profiles.map { if (it.id == updated.id) updated else it }
-                                    onUpdateConfig(config.copy(profiles = newProfiles))
+                        val cs = MaterialTheme.colorScheme
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(cs.surfaceVariant)
+                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            modes.forEach { mode ->
+                                val selected = mode == activeProfile.connectionMode
+                                val modeLabel = when (mode) {
+                                    PrinterConnectionMode.LAN -> "LAN"
+                                    PrinterConnectionMode.CF -> "CF"
+                                    PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
                                 }
-                            },
-                            label = { Text(modeLabel) }
-                        )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) cs.primary else Color.Transparent)
+                                        .clickable(enabled = !selected && modes.size > 1) {
+                                            onSelectConnectionMode(mode)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = modeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     AssistChip(

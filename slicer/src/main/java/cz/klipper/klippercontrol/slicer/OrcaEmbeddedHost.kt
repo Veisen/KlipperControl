@@ -4,13 +4,35 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,6 +44,99 @@ import org.orcaport.mobile.engine.jobj
 import org.orcaport.mobile.ui.onKeyBeforeFocus
 import org.orcaport.mobile.ui.onShortcutKey
 import java.io.File
+
+interface SlicerOverlayDelegate {
+    fun upsert(id: Any, onDismiss: () -> Unit, content: @Composable () -> Unit)
+    fun remove(id: Any)
+}
+
+val LocalSlicerOverlayDelegate = staticCompositionLocalOf<SlicerOverlayDelegate?> { null }
+
+@Composable
+fun SlicerModalDialog(
+    onDismissRequest: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
+    content: @Composable () -> Unit
+) {
+    val delegate = LocalSlicerOverlayDelegate.current
+    if (delegate == null) {
+        Dialog(onDismissRequest = onDismissRequest, properties = properties, content = content)
+        return
+    }
+    val id = remember { Any() }
+    SideEffect { delegate.upsert(id, onDismissRequest, content) }
+    DisposableEffect(delegate, id) { onDispose { delegate.remove(id) } }
+}
+
+@Composable
+fun SlicerAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    shape: Shape = AlertDialogDefaults.shape
+) {
+    val delegate = LocalSlicerOverlayDelegate.current
+    if (delegate == null) {
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            confirmButton = confirmButton,
+            dismissButton = dismissButton,
+            icon = icon,
+            title = title,
+            text = text,
+            containerColor = containerColor,
+            shape = shape
+        )
+        return
+    }
+    val id = remember { Any() }
+    val dialogContent: @Composable () -> Unit = {
+        Surface(
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 540.dp)
+                .padding(16.dp),
+            shape = shape,
+            color = containerColor,
+            tonalElevation = AlertDialogDefaults.TonalElevation
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (icon != null || title != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        icon?.invoke()
+                        title?.let {
+                            ProvideTextStyle(MaterialTheme.typography.titleLarge) { it() }
+                        }
+                    }
+                }
+                text?.let {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) { it() }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        }
+    }
+    SideEffect { delegate.upsert(id, onDismissRequest, dialogContent) }
+    DisposableEffect(delegate, id) { onDispose { delegate.remove(id) } }
+}
 
 data class KlipperToolheadSnapshot(
     val index: Int,
@@ -184,15 +299,32 @@ object OrcaEmbeddedHost {
         return callSuper() || app.onShortcutKey(event)
     }
 
+    private val pendingLocalFiles = mutableListOf<File>()
+
+    fun flushPendingLocalFiles(context: Context) {
+        val state = appState ?: return
+        if (!state.ready) return
+        val queued = synchronized(pendingLocalFiles) {
+            if (pendingLocalFiles.isEmpty()) emptyList()
+            else pendingLocalFiles.toList().also { pendingLocalFiles.clear() }
+        }
+        queued.forEach { importLocalFile(context, it) }
+    }
+
     fun importLocalFile(context: Context, file: File) {
         val state = getOrCreateState(context)
         val str = OrcaKlipperBridge.strings
         if (!file.exists()) return
-        state.scope.launch {
-            if (!state.ready) {
-                state.toast = str.engineInitializing
-                return@launch
+        if (!state.ready) {
+            synchronized(pendingLocalFiles) {
+                if (pendingLocalFiles.none { it.absolutePath == file.absolutePath }) {
+                    pendingLocalFiles.add(file)
+                }
             }
+            state.toast = str.engineInitializing
+            return
+        }
+        state.scope.launch {
             try {
                 state.progress = str.loadingModel
                 val paths = JSONArray().put(file.absolutePath)

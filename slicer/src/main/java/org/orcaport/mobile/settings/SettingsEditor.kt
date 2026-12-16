@@ -22,8 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import cz.klipper.klippercontrol.slicer.SlicerAlertDialog
+import cz.klipper.klippercontrol.slicer.SlicerModalDialog
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -219,7 +220,7 @@ fun ParamsContent(m: ParamsModel, pages: List<LayoutPage>, modifier: Modifier = 
     }
     m.customEdit?.let { key -> CustomEditor(app, m.type, key, st, onSet = { k, v -> m.set(k, -1, v) }, onDismiss = { m.customEdit = null }) }
     if (m.saveDialog) SavePresetDialog(app, m.type, onDone = { m.saveDialog = false })
-    if (m.confirmDelete) AlertDialog(
+    if (m.confirmDelete) SlicerAlertDialog(
         onDismissRequest = { m.confirmDelete = false },
         title = { Text(tr("Delete preset")) },
         text = { Text(tr("Are you sure to delete the selected preset?\nIf the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot.")) },
@@ -323,7 +324,7 @@ fun PresetPicker(list: List<JSONObject>, selected: String, onDismiss: () -> Unit
                  onSelect: (String) -> Unit) {
     var filter by remember { mutableStateOf("") }
     val c = desk()
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    SlicerModalDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(0.94f).fillMaxHeight(0.85f), shape = RoundedCornerShape(6.dp), color = c.panel) {
             Column {
                 Box(Modifier.padding(10.dp)) { DeskInput(filter, true, false, Modifier.fillMaxWidth()) { filter = it } }
@@ -613,7 +614,7 @@ private fun SavePresetDialog(app: AppState, type: String, onDone: () -> Unit) {
     LaunchedEffect(Unit) { name = app.engine.call("presets.suggest_name", jobj("type" to type)) as String }
     LaunchedEffect(name) { check = app.engine.obj("presets.validate_name", jobj("type" to type, "name" to name)) }
     val level = check.optString("level", "ok")
-    AlertDialog(
+    SlicerAlertDialog(
         onDismissRequest = onDone,
         title = { Text(tr("Save preset"), style = deskText(16, FontWeight.Bold)) },
         text = {

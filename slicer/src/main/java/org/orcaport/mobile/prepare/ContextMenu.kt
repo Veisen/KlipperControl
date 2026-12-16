@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import cz.klipper.klippercontrol.slicer.SlicerAlertDialog
 import org.json.JSONArray
 import org.json.JSONObject
 import org.orcaport.mobile.AppState
@@ -222,7 +223,7 @@ fun MenuDialogs(app: AppState) {
 @Composable
 fun DeskDialog(title: String, onDismiss: () -> Unit, ok: () -> Unit, okLabel: String = tr("OK"), cancelLabel: String? = tr("Cancel"),
                cancel: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, containerColor = desk().panel, shape = RoundedCornerShape(6.dp),
+    SlicerAlertDialog(onDismissRequest = onDismiss, containerColor = desk().panel, shape = RoundedCornerShape(6.dp),
         title = if (title.isNotEmpty()) ({ Text(title, style = deskText(16)) }) else null,
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content) },
         confirmButton = { PanelButton(okLabel, primary = true, onClick = ok) },
