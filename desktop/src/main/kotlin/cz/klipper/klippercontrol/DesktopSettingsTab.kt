@@ -1022,6 +1022,8 @@ fun DesktopSettingsTab(
         var editSnapmakerSn by remember(prof.id) { mutableStateOf(prof.snapmakerSn) }
         var editSnapmakerDeviceId by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceId) }
         var editSnapmakerDeviceName by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceName) }
+        var editDryerHost by remember(prof.id) { mutableStateOf(prof.dryerHost) }
+        var editDryerRemoteUrl by remember(prof.id) { mutableStateOf(prof.dryerRemoteUrl) }
         var dialogError by remember(prof.id) { mutableStateOf<String?>(null) }
 
         AlertDialog(
@@ -1076,6 +1078,15 @@ fun DesktopSettingsTab(
                     } else if (editPowerMode == PowerMode.MQTT) {
                         OutlinedTextField(value = editMqttPrefix, onValueChange = { editMqttPrefix = it }, label = { Text(s.mqttPrefixHint) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
+                    HorizontalDivider()
+                    Text("Space Pi X4L Dryer (HTTP)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "Použije se jen pokud sušička není nakonfigurovaná v Klipperu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(value = editDryerHost, onValueChange = { editDryerHost = it }, label = { Text("Dryer IP / URL (např. 192.168.1.26)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editDryerRemoteUrl, onValueChange = { editDryerRemoteUrl = it }, label = { Text("Dryer Remote URL (volitelné)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     dialogError?.let { err ->
                         Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
@@ -1116,7 +1127,9 @@ fun DesktopSettingsTab(
                         shellyRemoteUrl = editShellyRemoteUrl.trim(),
                         snapmakerSn = cleanSn,
                         snapmakerDeviceId = editSnapmakerDeviceId.trim(),
-                        snapmakerDeviceName = editSnapmakerDeviceName.trim()
+                        snapmakerDeviceName = editSnapmakerDeviceName.trim(),
+                        dryerHost = editDryerHost.trim(),
+                        dryerRemoteUrl = editDryerRemoteUrl.trim()
                     )
                     val exists = config.profiles.any { it.id == updated.id }
                     val newProfiles = if (exists) config.profiles.map { if (it.id == updated.id) updated else it } else config.profiles + updated

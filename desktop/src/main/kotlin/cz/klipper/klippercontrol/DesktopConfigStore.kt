@@ -45,7 +45,9 @@ data class PrinterProfile(
     val powerMode: PowerMode = PowerMode.NONE,
     val shellyHost: String = "",
     val shellyRemoteUrl: String = "",
-    val mqttPrefix: String = ""
+    val mqttPrefix: String = "",
+    val dryerHost: String = "",
+    val dryerRemoteUrl: String = ""
 ) {
     val isSnapmakerCloud: Boolean
         get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
@@ -88,6 +90,24 @@ data class PrinterProfile(
             }
         }
         val clean = shellyHost.trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "http://$clean"
+        }
+    }
+
+    fun effectiveDryerUrl(): String {
+        if ((useRemote || isSnapmakerCloud) && dryerRemoteUrl.isNotBlank()) {
+            val trimmed = dryerRemoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val clean = dryerHost.trim().trimEnd('/')
         if (clean.isBlank()) return ""
         return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
             clean
@@ -368,6 +388,8 @@ object DesktopConfigStore {
                 put("shelly_host", p.shellyHost)
                 put("shelly_remote_url", p.shellyRemoteUrl)
                 put("mqtt_prefix", p.mqttPrefix)
+                put("dryer_host", p.dryerHost)
+                put("dryer_remote_url", p.dryerRemoteUrl)
             })
         }
         val filamentsArr = JSONArray()
@@ -480,7 +502,9 @@ object DesktopConfigStore {
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", ""),
-                        mqttPrefix = o.optString("mqtt_prefix", "")
+                        mqttPrefix = o.optString("mqtt_prefix", ""),
+                        dryerHost = o.optString("dryer_host", ""),
+                        dryerRemoteUrl = o.optString("dryer_remote_url", "")
                     )
                 )
             }

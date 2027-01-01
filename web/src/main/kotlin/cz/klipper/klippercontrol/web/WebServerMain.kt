@@ -127,6 +127,7 @@ class KlipperWebBackend {
     val moonraker = WebMoonrakerClient()
     val snapmakerCloud = SnapmakerCloudAccount()
     val powerController = PowerController()
+    val dryerController = DryerController()
     val autoPowerOffFlow = MutableStateFlow(false)
     val mjpegFailCooldownUntil = ConcurrentHashMap<String, Long>()
     val eventBus = MutableSharedFlow<JSONObject>(extraBufferCapacity = 256)
@@ -178,6 +179,17 @@ class KlipperWebBackend {
         scope.launch {
             powerController.state.collect {
                 stateChangeTick.tryEmit(Unit)
+            }
+        }
+        scope.launch {
+            dryerController.directState.collect {
+                stateChangeTick.tryEmit(Unit)
+            }
+        }
+        scope.launch {
+            moonraker.state.collect { st ->
+                val hasDryer = st.genericHeaters.any { it.isDryer }
+                dryerController.configure(activeProfile(), hasDryer)
             }
         }
 
@@ -319,6 +331,7 @@ class KlipperWebBackend {
             lastAppliedSnapmakerSignedIn = false
             moonraker.disconnect()
             powerController.stop()
+            dryerController.stop()
             return
         }
 
@@ -359,7 +372,11 @@ class KlipperWebBackend {
             }
         }
         powerController.configure(prof, config.mqttConfig)
+        dryerController.configure(prof, moonraker.state.value.genericHeaters.any { it.isDryer })
     }
+
+    fun effectiveDryerJson(): JSONObject =
+        buildUnifiedDryerState(moonraker.state.value, dryerController.directState.value).toJsonObject()
 
     fun buildBootstrapJson(): JSONObject {
         val cfg = config
@@ -395,6 +412,7 @@ class KlipperWebBackend {
             put("activeProfile", active?.toJsonObject() ?: JSONObject.NULL)
             put("printer", effectivePrinterJson(active))
             put("power", powerController.state.value.toJsonObject())
+            put("dryer", effectiveDryerJson())
             put("autoPowerOff", autoPowerOffFlow.value)
             put("filaments", WebFilamentStore.toJsonArray())
             put("energySettings", JSONObject().apply {
@@ -447,6 +465,7 @@ class KlipperWebBackend {
         put("autoPowerOff", autoPowerOffFlow.value)
         put("printer", effectivePrinterJson(active))
         put("power", powerController.state.value.toJsonObject())
+        put("dryer", effectiveDryerJson())
     }
 
     private val cachedFfmpegPath: String? by lazy {
@@ -1150,7 +1169,9 @@ fun main(args: Array<String>) {
                         } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", o.optString("shellyHost", "")).trim(),
                         shellyRemoteUrl = o.optString("shelly_remote_url", o.optString("shellyRemoteUrl", "")).trim(),
-                        mqttPrefix = o.optString("mqtt_prefix", o.optString("mqttPrefix", "")).trim()
+                        mqttPrefix = o.optString("mqtt_prefix", o.optString("mqttPrefix", "")).trim(),
+                        dryerHost = o.optString("dryer_host", o.optString("dryerHost", "")).trim(),
+                        dryerRemoteUrl = o.optString("dryer_remote_url", o.optString("dryerRemoteUrl", "")).trim()
                     )
                     val cfg = backend.config
                     val exists = cfg.profiles.any { it.id == id }
@@ -1676,6 +1697,58 @@ fun main(args: Array<String>) {
                     backend.autoPowerOffFlow.value = enabled
                     backend.stateChangeTick.tryEmit(Unit)
                     call.respondJson(JSONObject().put("autoPowerOff", enabled))
+                }
+
+                post("/dryer/start") {
+                    val o = JSONObject(call.receiveText().ifBlank { "{}" })
+                    backend.dryerController.startZone(
+                        moonraker = backend.moonraker,
+                        printerState = backend.moonraker.state.value,
+                        zoneCode = o.optString("zone", "L"),
+                        targetC = o.optDouble("target", 55.0),
+                        minutes = o.optInt("minutes", 240),
+                        fan = o.optBoolean("fan", true),
+                        rhFinish = o.optBoolean("rhFinish", false),
+                        rhTarget = o.optDouble("rhTarget", 20.0),
+                        source = o.optString("source", "manual"),
+                        continuous = o.optBoolean("continuous", false)
+                    )
+                    call.respondJson(JSONObject().put("ok", true).put("dryer", backend.effectiveDryerJson()))
+                }
+
+                post("/dryer/stop") {
+                    val o = JSONObject(call.receiveText().ifBlank { "{}" })
+                    val zone = if (o.has("zone") && !o.isNull("zone")) o.optString("zone") else null
+                    backend.dryerController.stopZone(
+                        moonraker = backend.moonraker,
+                        printerState = backend.moonraker.state.value,
+                        zoneCode = zone
+                    )
+                    call.respondJson(JSONObject().put("ok", true).put("dryer", backend.effectiveDryerJson()))
+                }
+
+                post("/dryer/auto") {
+                    val o = JSONObject(call.receiveText().ifBlank { "{}" })
+                    backend.dryerController.setAuto(
+                        moonraker = backend.moonraker,
+                        printerState = backend.moonraker.state.value,
+                        zoneCode = o.optString("zone", "L"),
+                        enable = o.optBoolean("enable", true),
+                        rh = o.optDouble("rh", 25.0),
+                        targetC = o.optDouble("target", 60.0),
+                        minutes = o.optInt("minutes", 180)
+                    )
+                    call.respondJson(JSONObject().put("ok", true).put("dryer", backend.effectiveDryerJson()))
+                }
+
+                post("/dryer/standby") {
+                    val o = JSONObject(call.receiveText().ifBlank { "{}" })
+                    backend.dryerController.setStandby(
+                        moonraker = backend.moonraker,
+                        printerState = backend.moonraker.state.value,
+                        enable = o.optBoolean("enable", true)
+                    )
+                    call.respondJson(JSONObject().put("ok", true).put("dryer", backend.effectiveDryerJson()))
                 }
 
                 post("/power/device") {

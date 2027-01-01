@@ -2599,7 +2599,7 @@ fun DesktopPandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerCl
         it.isBreath || (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName)
     }
     val extraHeaters = state.genericHeaters.filter { gh ->
-        !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath)
+        !gh.isDryer && (!pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath))
     }
 
     if (pb.detected) {

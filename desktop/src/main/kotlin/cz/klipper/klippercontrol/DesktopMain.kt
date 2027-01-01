@@ -3,7 +3,6 @@ package cz.klipper.klippercontrol
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -171,6 +170,7 @@ fun main() = application {
     val moonraker = remember { MoonrakerClient() }
     val snapmakerAccount = remember { SnapmakerCloudAccount() }
     val powerController = remember { PowerController() }
+    val dryerController = remember { DryerController() }
     val printerState by moonraker.state.collectAsState()
     val powerState by powerController.state.collectAsState()
 
@@ -213,7 +213,20 @@ fun main() = application {
         } else {
             moonraker.disconnect()
             powerController.stop()
+            dryerController.stop()
         }
+    }
+
+    val klipperHasDryer = printerState.genericHeaters.any { it.isDryer }
+    LaunchedEffect(
+        activeProfile?.id,
+        activeProfile?.dryerHost,
+        activeProfile?.dryerRemoteUrl,
+        activeProfile?.connectionMode,
+        activeProfile?.remoteToken,
+        klipperHasDryer
+    ) {
+        dryerController.configure(activeProfile, klipperHasDryer)
     }
 
     // Automatické přepínání LAN / Cloudflare pokud je zapnuté (Snapmaker Cloud nikdy nepřepíše)
@@ -371,6 +384,7 @@ fun main() = application {
                 Item(strings.trayExitApp, onClick = {
                     moonraker.disconnect()
                     powerController.stop()
+                    dryerController.stop()
                     exitApplication()
                 })
             }
@@ -385,6 +399,7 @@ fun main() = application {
                 } else {
                     moonraker.disconnect()
                     powerController.stop()
+                    dryerController.stop()
                     exitApplication()
                 }
             },
@@ -412,6 +427,7 @@ fun main() = application {
                         moonraker = moonraker,
                         snapmakerAccount = snapmakerAccount,
                         powerController = powerController,
+                        dryerController = dryerController,
                         onUpdateConfig = { newCfg ->
                             config = newCfg
                             DesktopConfigStore.save(newCfg)
@@ -454,6 +470,7 @@ private fun DesktopAppRoot(
     moonraker: MoonrakerClient,
     snapmakerAccount: SnapmakerCloudAccount,
     powerController: PowerController,
+    dryerController: DryerController,
     onUpdateConfig: (DesktopConfig) -> Unit,
     onSelectConnectionMode: (PrinterConnectionMode) -> Unit
 ) {
@@ -522,6 +539,7 @@ private fun DesktopAppRoot(
                         cameraState = cameraState,
                         moonraker = moonraker,
                         powerController = powerController,
+                        dryerController = dryerController,
                         onUpdateConfig = onUpdateConfig,
                         onSelectConnectionMode = onSelectConnectionMode
                     )
@@ -538,6 +556,7 @@ private fun DesktopAppRoot(
                     2 -> DesktopControlTab(
                         state = state,
                         moonraker = moonraker,
+                        dryerController = dryerController,
                         modifier = Modifier.fillMaxSize()
                     )
                     3 -> DesktopMacrosConsoleTab(
@@ -592,6 +611,7 @@ private fun DesktopPrinterTab(
     cameraState: DesktopCameraState,
     moonraker: MoonrakerClient,
     powerController: PowerController,
+    dryerController: DryerController,
     onUpdateConfig: (DesktopConfig) -> Unit,
     onSelectConnectionMode: (PrinterConnectionMode) -> Unit
 ) {
@@ -872,8 +892,26 @@ private fun DesktopPrinterTab(
                     }
                 }
             }
+            val directDryerState by dryerController.directState.collectAsState()
+            val unifiedDryer = remember(state, directDryerState) { buildUnifiedDryerState(state, directDryerState) }
+            var showDryerDialog by remember { mutableStateOf(false) }
+            if (unifiedDryer.configured && unifiedDryer.zones.isNotEmpty()) {
+                DesktopDryerDashboardCard(
+                    dryer = unifiedDryer,
+                    onClick = { showDryerDialog = true }
+                )
+                if (showDryerDialog) {
+                    DesktopSpacePiDryerDialog(
+                        dryer = unifiedDryer,
+                        printerState = state,
+                        moonraker = moonraker,
+                        dryerController = dryerController,
+                        onDismiss = { showDryerDialog = false }
+                    )
+                }
+            }
             state.genericHeaters
-                .filter { gh -> !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath) }
+                .filter { gh -> !gh.isDryer && (!pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath)) }
                 .forEach { gh ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { tempTargetDialog = "chamber:${gh.heaterName}" to gh.target }
@@ -1037,39 +1075,47 @@ private fun DesktopPrinterTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val modes = activeProfile?.availableModes().orEmpty()
                     if (activeProfile != null && modes.isNotEmpty() && (modes.size > 1 || activeProfile.isSnapmakerCloud)) {
-                        val cs = MaterialTheme.colorScheme
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(cs.surfaceVariant)
-                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                                .padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            modes.forEach { mode ->
-                                val selected = mode == activeProfile.connectionMode
-                                val modeLabel = when (mode) {
-                                    PrinterConnectionMode.LAN -> "LAN"
-                                    PrinterConnectionMode.CF -> "CF"
-                                    PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (selected) cs.primary else Color.Transparent)
-                                        .clickable(enabled = !selected && modes.size > 1) {
-                                            onSelectConnectionMode(mode)
+                        var showModeMenu by remember { mutableStateOf(false) }
+                        fun modeLabel(mode: PrinterConnectionMode): String = when (mode) {
+                            PrinterConnectionMode.LAN -> "LAN"
+                            PrinterConnectionMode.CF -> "CF"
+                            PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+                        }
+                        Box {
+                            FilterChip(
+                                selected = activeProfile.connectionMode != PrinterConnectionMode.LAN,
+                                onClick = { if (modes.size > 1) showModeMenu = true },
+                                label = { Text(modeLabel(activeProfile.connectionMode), maxLines = 1) },
+                                trailingIcon = if (modes.size > 1) {
+                                    {
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                            DropdownMenu(
+                                expanded = showModeMenu,
+                                onDismissRequest = { showModeMenu = false }
+                            ) {
+                                modes.forEach { mode ->
+                                    val selected = mode == activeProfile.connectionMode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = modeLabel(mode),
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            { Icon(Icons.Default.Check, contentDescription = null) }
+                                        } else null,
+                                        onClick = {
+                                            showModeMenu = false
+                                            if (!selected) onSelectConnectionMode(mode)
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = modeLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
                                     )
                                 }
                             }

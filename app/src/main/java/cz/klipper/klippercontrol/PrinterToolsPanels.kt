@@ -2878,7 +2878,7 @@ fun PandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerClient) {
         it.isBreath || (pb.heaterObjectName.isNotBlank() && it.objectName == pb.heaterObjectName)
     }
     val extraHeaters = state.genericHeaters.filter { gh ->
-        !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath)
+        !gh.isDryer && (!pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath))
     }
 
     if (pb.detected) {
@@ -3124,7 +3124,14 @@ fun PandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerClient) {
                 Text(f.chamberHeatersTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 extraHeaters.forEach { gh ->
                     var customTemp by remember(gh.objectName, gh.target) { mutableStateOf(gh.target.toInt().toString()) }
-                    Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    val hasDryerAlert = gh.fault != 0 || gh.online == false ||
+                        (gh.faultStr.isNotBlank() && !gh.faultStr.equals("NONE", ignoreCase = true))
+                    Surface(
+                        tonalElevation = 2.dp,
+                        shape = RoundedCornerShape(8.dp),
+                        border = if (hasDryerAlert) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -3137,6 +3144,27 @@ fun PandaBreathAndChamberCard(state: PrinterState, moonraker: MoonrakerClient) {
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (gh.target > 0.5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            if (gh.isDryer || gh.humidity != null || gh.phase.isNotBlank() || gh.remainingSec > 0) {
+                                val metaBits = buildList {
+                                    gh.humidity?.let { add(String.format(Locale.US, "%s %.1f%%", f.humidityLabel, it)) }
+                                    if (gh.online == false) add(s.offline)
+                                    else if (gh.standby == true) add("STANDBY")
+                                    else if (gh.phase.isNotBlank()) add(gh.phase)
+                                    if (gh.remainingSec > 0) add("${f.aceDryerRemaining} ${formatAceRemainSec(gh.remainingSec)}")
+                                    if (gh.fanOn == true) add("Fan ON")
+                                    gh.ntcTemp?.let { add(String.format(Locale.US, "NTC %.1f°C", it)) }
+                                    if (gh.fault != 0 || (gh.faultStr.isNotBlank() && !gh.faultStr.equals("NONE", ignoreCase = true))) {
+                                        add(gh.faultStr.ifBlank { "FAULT ${gh.fault}" })
+                                    }
+                                }
+                                if (metaBits.isNotEmpty()) {
+                                    Text(
+                                        text = metaBits.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hasDryerAlert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 listOf(0, 40, 50, 60, 70).forEach { preset ->

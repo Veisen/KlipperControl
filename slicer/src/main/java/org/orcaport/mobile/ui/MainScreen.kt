@@ -64,7 +64,7 @@ fun MainScreen(app: AppState, activity: Activity) {
                 MainMenu(app, mainMenu, { mainMenu = false })
             }
             TabBar(app, compact,
-                onSlice = { all -> app.slice(if (all) -1 else app.project.optInt("current_plate")); app.tab = MainTab.Preview },
+                onSlice = { all -> app.sliceAndPreview(all) },
                 onExport = { what ->
                     when (what) {
                         "klipper_upload" -> cz.klipper.klippercontrol.slicer.OrcaEmbeddedHost.exportCurrentPlateAndSendToKlipper(app, startPrint = false)

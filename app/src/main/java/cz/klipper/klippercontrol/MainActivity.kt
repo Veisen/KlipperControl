@@ -26,7 +26,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -115,7 +114,9 @@ data class PrinterProfile(
     val powerMode: PowerMode = PowerMode.NONE,
     val shellyHost: String = "",
     val shellyRemoteUrl: String = "",
-    val mqttPrefix: String = ""
+    val mqttPrefix: String = "",
+    val dryerHost: String = "",
+    val dryerRemoteUrl: String = ""
 ) {
     val isSnapmakerCloud: Boolean
         get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
@@ -165,6 +166,24 @@ data class PrinterProfile(
             "http://$clean"
         }
     }
+
+    fun effectiveDryerUrl(): String {
+        if ((useRemote || isSnapmakerCloud) && dryerRemoteUrl.isNotBlank()) {
+            val trimmed = dryerRemoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val clean = dryerHost.trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "http://$clean"
+        }
+    }
 }
 
 internal fun loadProfiles(context: Context): List<PrinterProfile> {
@@ -197,7 +216,9 @@ internal fun loadProfiles(context: Context): List<PrinterProfile> {
                         snapmakerSn = o.optString("snapmaker_sn", ""),
                         snapmakerDeviceId = o.optString("snapmaker_device_id", ""),
                         snapmakerDeviceName = o.optString("snapmaker_device_name", ""),
-                        shellyRemoteUrl = o.optString("shelly_remote_url", "")
+                        shellyRemoteUrl = o.optString("shelly_remote_url", ""),
+                        dryerHost = o.optString("dryer_host", ""),
+                        dryerRemoteUrl = o.optString("dryer_remote_url", "")
                     )
                 )
             }
@@ -248,6 +269,8 @@ internal fun saveProfiles(context: Context, profiles: List<PrinterProfile>, acti
             put("snapmaker_device_id", p.snapmakerDeviceId)
             put("snapmaker_device_name", p.snapmakerDeviceName)
             put("shelly_remote_url", p.shellyRemoteUrl)
+            put("dryer_host", p.dryerHost)
+            put("dryer_remote_url", p.dryerRemoteUrl)
         })
     }
     context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE).edit {
@@ -482,6 +505,7 @@ fun U1ControlApp(
     val prefs = remember { context.getSharedPreferences("u1_prefs", Context.MODE_PRIVATE) }
     val moonraker = PrinterSession.moonraker
     val powerController = PrinterSession.powerController
+    val dryerController = PrinterSession.dryerController
     val state by moonraker.state.collectAsState()
     val autoPowerOff by PrinterSession.autoPowerOff.collectAsState()
 
@@ -524,6 +548,17 @@ fun U1ControlApp(
         mutableStateOf(prefs.getString("active_profile_id", null) ?: profiles.firstOrNull()?.id.orEmpty())
     }
     val activeProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+    val klipperHasDryer = state.genericHeaters.any { it.isDryer }
+    LaunchedEffect(
+        activeProfile?.id,
+        activeProfile?.dryerHost,
+        activeProfile?.dryerRemoteUrl,
+        activeProfile?.connectionMode,
+        activeProfile?.remoteToken,
+        klipperHasDryer
+    ) {
+        dryerController.configure(activeProfile, klipperHasDryer)
+    }
 
     var selectedLangCode by remember {
         mutableStateOf(prefs.getString("lang", AppLanguage.AUTO.code) ?: AppLanguage.AUTO.code)
@@ -689,6 +724,7 @@ fun U1ControlApp(
             if (!currentRunInBackground && !isCarSurface && !PrinterSession.isCarActive) {
                 moonraker.disconnect()
                 powerController.stop()
+                dryerController.stop()
             }
         }
     }
@@ -1224,42 +1260,101 @@ private fun ConnectionModeSwitcher(
     modes: List<PrinterConnectionMode>,
     currentMode: PrinterConnectionMode,
     onSelectMode: (PrinterConnectionMode) -> Unit,
+    isCarSurface: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(cs.surfaceVariant)
-            .border(1.dp, cs.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        modes.forEach { mode ->
-            val selected = mode == currentMode
-            val label = when (mode) {
-                PrinterConnectionMode.LAN -> "LAN"
-                PrinterConnectionMode.CF -> "CF"
-                PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) cs.primary else Color.Transparent)
-                    .clickable(enabled = !selected && modes.size > 1) { onSelectMode(mode) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
+    var expanded by remember { mutableStateOf(false) }
+    fun modeLabel(mode: PrinterConnectionMode): String = when (mode) {
+        PrinterConnectionMode.LAN -> "LAN"
+        PrinterConnectionMode.CF -> "CF"
+        PrinterConnectionMode.SNAPMAKER_CLOUD -> "SM Cloud"
+    }
+    Box(modifier = modifier) {
+        FilterChip(
+            selected = currentMode != PrinterConnectionMode.LAN,
+            onClick = { if (modes.size > 1) expanded = true },
+            label = {
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
+                    text = modeLabel(currentMode),
                     maxLines = 1,
                     softWrap = false
                 )
+            },
+            trailingIcon = if (modes.size > 1) {
+                {
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else null,
+            modifier = if (isCarSurface) Modifier.height(34.dp) else Modifier
+        )
+        if (!isCarSurface) {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                modes.forEach { mode ->
+                    val selected = mode == currentMode
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = modeLabel(mode),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        trailingIcon = if (selected) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        onClick = {
+                            expanded = false
+                            if (!selected) onSelectMode(mode)
+                        }
+                    )
+                }
             }
+        } else if (expanded) {
+            AppAlertDialog(
+                onDismissRequest = { expanded = false },
+                title = { Text("Connection") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        modes.forEach { mode ->
+                            val selected = mode == currentMode
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expanded = false
+                                        if (!selected) onSelectMode(mode)
+                                    },
+                                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = modeLabel(mode),
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (selected) {
+                                        Icon(Icons.Default.Check, contentDescription = null)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { expanded = false }) { Text("OK") }
+                }
+            )
         }
     }
 }
@@ -2008,22 +2103,21 @@ fun PrinterTab(
         }
     }
 
-    @OptIn(ExperimentalLayoutApi::class)
     val headerRow: @Composable () -> Unit = {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (activeProfile != null) {
-                    Box {
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
                         FilledTonalButton(
                             onClick = { showProfileMenu = true },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 activeProfile.name,
@@ -2031,9 +2125,10 @@ fun PrinterTab(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                         }
                         profileMenuOverlay()
@@ -2043,7 +2138,8 @@ fun PrinterTab(
                         ConnectionModeSwitcher(
                             modes = modes,
                             currentMode = activeProfile.connectionMode,
-                            onSelectMode = onSelectConnectionMode
+                            onSelectMode = onSelectConnectionMode,
+                            isCarSurface = isCarSurface
                         )
                     }
                     AssistChip(
@@ -2400,9 +2496,30 @@ fun PrinterTab(
                     }
                 }
             }
+            val directDryerState by PrinterSession.dryerController.directState.collectAsState()
+            val unifiedDryer = remember(state, directDryerState) { buildUnifiedDryerState(state, directDryerState) }
+            var showDryerDialog by remember { mutableStateOf(false) }
+            if (unifiedDryer.configured && unifiedDryer.zones.isNotEmpty()) {
+                DryerDashboardCard(
+                    dryer = unifiedDryer,
+                    isCarSurface = isCarSurface,
+                    onClick = { showDryerDialog = true }
+                )
+                if (showDryerDialog) {
+                    SpacePiDryerDialog(
+                        dryer = unifiedDryer,
+                        printerState = state,
+                        moonraker = moonraker,
+                        dryerController = PrinterSession.dryerController,
+                        onDismiss = { showDryerDialog = false }
+                    )
+                }
+            }
             state.genericHeaters
-                .filter { gh -> !pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath) }
+                .filter { gh -> !gh.isDryer && (!pb.detected || (gh.objectName != pb.heaterObjectName && !gh.isBreath)) }
                 .forEach { gh ->
+                    val hasDryerAlert = gh.fault != 0 || gh.online == false ||
+                        (gh.faultStr.isNotBlank() && !gh.faultStr.equals("NONE", ignoreCase = true))
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2410,18 +2527,49 @@ fun PrinterTab(
                                 tempDialogTarget = Triple(gh.label, gh.target.toInt()) { newTemp ->
                                     moonraker.setChamberTarget(gh.heaterName, newTemp)
                                 }
-                            }
+                            },
+                        border = if (hasDryerAlert) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(if (isCarSurface) 10.dp else 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(gh.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(gh.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val sub = buildList {
+                                    gh.humidity?.let { add(String.format(Locale.US, "RH %.1f%%", it)) }
+                                    if (gh.online == false) add(s.offline)
+                                    else if (gh.standby == true) add("STANDBY")
+                                    else if (gh.phase.isNotBlank() && !isCarSurface) add(gh.phase)
+                                    if (gh.remainingSec > 0) {
+                                        val h = gh.remainingSec / 3600
+                                        val m = (gh.remainingSec % 3600) / 60
+                                        add(if (h > 0) "${h}h ${m}m" else "${m}m")
+                                    }
+                                    if (gh.fanOn == true && !isCarSurface) add("Fan")
+                                    if (!isCarSurface) {
+                                        gh.ntcTemp?.let { add(String.format(Locale.US, "NTC %.1f°", it)) }
+                                    }
+                                    if (gh.fault != 0 || (gh.faultStr.isNotBlank() && !gh.faultStr.equals("NONE", ignoreCase = true))) {
+                                        add(gh.faultStr.ifBlank { "FAULT" })
+                                    }
+                                }.joinToString(" • ")
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hasDryerAlert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             Text(
                                 String.format(Locale.US, "%.1f °C / %.0f °C", gh.temp, gh.target),
                                 style = if (isCarSurface) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                color = if (hasDryerAlert) MaterialTheme.colorScheme.error else Color.Unspecified,
                                 maxLines = 1
                             )
                         }
@@ -2556,7 +2704,8 @@ fun PrinterTab(
                         ConnectionModeSwitcher(
                             modes = modes,
                             currentMode = activeProfile.connectionMode,
-                            onSelectMode = onSelectConnectionMode
+                            onSelectMode = onSelectConnectionMode,
+                            isCarSurface = isCarSurface
                         )
                     }
                     AssistChip(
@@ -4474,6 +4623,8 @@ fun SettingsTab(
         var editSnapmakerSn by remember(prof.id) { mutableStateOf(prof.snapmakerSn) }
         var editSnapmakerDeviceId by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceId) }
         var editSnapmakerDeviceName by remember(prof.id) { mutableStateOf(prof.snapmakerDeviceName) }
+        var editDryerHost by remember(prof.id) { mutableStateOf(prof.dryerHost) }
+        var editDryerRemoteUrl by remember(prof.id) { mutableStateOf(prof.dryerRemoteUrl) }
         var dialogError by remember(prof.id) { mutableStateOf<String?>(null) }
 
         AppAlertDialog(
@@ -4644,6 +4795,28 @@ fun SettingsTab(
                         )
                     }
 
+                    HorizontalDivider()
+                    Text("Space Pi X4L Dryer (HTTP)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "Použije se jen pokud sušička není nakonfigurovaná v Klipperu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = editDryerHost,
+                        onValueChange = { editDryerHost = it },
+                        label = { Text("Dryer IP / URL (např. 192.168.1.26)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editDryerRemoteUrl,
+                        onValueChange = { editDryerRemoteUrl = it },
+                        label = { Text("Dryer Remote URL (volitelné)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     dialogError?.let { err ->
                         Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
@@ -4685,7 +4858,9 @@ fun SettingsTab(
                             shellyRemoteUrl = editShellyRemoteUrl.trim(),
                             snapmakerSn = cleanSn,
                             snapmakerDeviceId = editSnapmakerDeviceId.trim(),
-                            snapmakerDeviceName = editSnapmakerDeviceName.trim()
+                            snapmakerDeviceName = editSnapmakerDeviceName.trim(),
+                            dryerHost = editDryerHost.trim(),
+                            dryerRemoteUrl = editDryerRemoteUrl.trim()
                         )
                     )
                     editingProfile = null

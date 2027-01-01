@@ -585,6 +585,7 @@
     }
     if (data.printer) appState.printer = data.printer;
     if (data.power) appState.power = data.power;
+    if (data.dryer) appState.dryer = data.dryer;
     if (typeof data.autoPowerOff === 'boolean') appState.autoPowerOff = data.autoPowerOff;
     if (data.filaments) appState.filaments = data.filaments;
     if (data.energySettings) appState.energySettings = data.energySettings;
@@ -1937,7 +1938,25 @@
                   </div>
                 `);
               }
-              ghs.filter(g => !pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath)).forEach(g => {
+              const dryer = appState.dryer || {};
+              if (dryer.configured && Array.isArray(dryer.zones) && dryer.zones.length > 0) {
+                const srcTag = dryer.source === 'KLIPPER' ? 'Klipper' : (dryer.source === 'DIRECT_HTTP' ? 'HTTP' : '');
+                const updTag = dryer.updateAvail && dryer.latestVer ? ` • ↑ ${esc(dryer.latestVer)}` : '';
+                const zHtml = dryer.zones.map(z => {
+                  const lbl = z.name && z.name.length <= 2 ? z.name : (z.name || 'Z');
+                  const rh = z.rhPct != null ? ` RH ${Number(z.rhPct).toFixed(1)}%` : '';
+                  const tg = Number(z.targetC || 0) >= 1 ? `→${Math.round(z.targetC)}°` : '';
+                  const ph = !dryer.online || !z.online ? 'OFF' : (z.hasFault ? 'ERR' : (z.standby ? 'STBY' : (z.phase || 'IDLE')));
+                  return `<span style="margin-right:8px"><strong>${esc(lbl)}:</strong> ${(Number(z.tempC) || 0).toFixed(1)}°C${rh} ${tg} <span style="opacity:.75">${esc(ph)}</span></span>`;
+                }).join('');
+                boxes.push(`
+                  <div class="metric-box" id="boxSpacePiDryer" style="grid-column:1 / -1;cursor:pointer;${dryer.anyFault ? 'border-color:var(--danger)' : ''}">
+                    <div class="metric-label">Dryer${srcTag ? ' • ' + esc(srcTag) : ''}${dryer.fwVer ? ' • ' + esc(dryer.fwVer) : ''}${updTag}</div>
+                    <div class="metric-sub" style="font-size:13px;margin-top:4px;color:var(--text)">${zHtml}</div>
+                  </div>
+                `);
+              }
+              ghs.filter(g => !g.isDryer && (!pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath))).forEach(g => {
                 boxes.push(`
                   <div class="metric-box" data-edit-chamber="${esc(g.heaterName)}" data-chamber-label="${esc(g.label)}" data-cur-target="${g.target || 0}">
                     <div class="metric-label">${esc(g.label)}</div>
@@ -1988,6 +2007,8 @@
           sendCmd('chamber_temp', { heaterName: hn, target: num });
         };
       });
+      const dryerBox = document.getElementById('boxSpacePiDryer');
+      if (dryerBox) dryerBox.onclick = () => openSpacePiDryerModal();
     } else {
       headsBedSlot.innerHTML = '';
     }
@@ -3884,7 +3905,7 @@
             const ghs = p.genericHeaters || [];
             if (!pb.detected && ghs.length === 0) return '';
             const primaryGh = ghs.find(g => g.isBreath || (pb.heaterObjectName && g.objectName === pb.heaterObjectName));
-            const extraGhs = ghs.filter(g => !pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath));
+            const extraGhs = ghs.filter(g => !g.isDryer && (!pb.detected || (g.objectName !== pb.heaterObjectName && !g.isBreath)));
             let html = '';
             if (pb.detected) {
               const cTemp = pb.chamberTemp != null ? Number(pb.chamberTemp) : (primaryGh ? Number(primaryGh.temp) : null);
@@ -5706,6 +5727,10 @@
                 <div class="field"><label>Shelly Remote URL</label><input class="input" id="pfShellyRemote" value="${esc(editing?.shelly_remote_url || '')}"/></div>
                 <div class="field"><label>MQTT Topic Prefix</label><input class="input" id="pfMqttPrefix" value="${esc(editing?.mqtt_prefix || '')}"/></div>
               </div>
+              <div class="row">
+                <div class="field"><label>Dryer IP / URL (Space Pi X4L)</label><input class="input" id="pfDryerHost" placeholder="192.168.1.26" value="${esc(editing?.dryer_host || '')}"/></div>
+                <div class="field"><label>Dryer Remote URL (volitelné)</label><input class="input" id="pfDryerRemote" value="${esc(editing?.dryer_remote_url || '')}"/></div>
+              </div>
               <div class="row" style="justify-content:flex-end">
                 <button class="btn btn-primary" type="submit">${esc(s.save)}</button>
               </div>
@@ -6120,7 +6145,9 @@
         power_mode: document.getElementById('pfPowerMode').value,
         shelly_host: document.getElementById('pfShellyHost').value.trim(),
         shelly_remote_url: document.getElementById('pfShellyRemote').value.trim(),
-        mqtt_prefix: document.getElementById('pfMqttPrefix').value.trim()
+        mqtt_prefix: document.getElementById('pfMqttPrefix').value.trim(),
+        dryer_host: document.getElementById('pfDryerHost').value.trim(),
+        dryer_remote_url: document.getElementById('pfDryerRemote').value.trim()
       };
       const submitBtn = e.target.querySelector('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = true;
@@ -12759,6 +12786,10 @@
           const prevCtrlSig = `${appState.printer.hasBedMesh}|${appState.printer.bedMesh?.activeProfile}|${(appState.printer.bedMesh?.profiles || []).join(',')}|${(appState.printer.bedMesh?.probedMatrix || []).length}|${appState.printer.hasProbe}|${appState.printer.hasInputShaper}|${appState.printer.shaperFreqX}|${appState.printer.shaperFreqY}|${(appState.printer.moonrakerPowerDevices || []).map(d => `${d.device}:${d.isOn}`).join(',')}|${appState.printer.printState}`;
           appState.printer = msg.printer;
           appState.power = msg.power;
+          if (msg.dryer) {
+            appState.dryer = msg.dryer;
+            refreshOpenSpacePiDryerModal();
+          }
           appState.autoPowerOff = !!msg.autoPowerOff;
           if (appState.activeProfile && msg.activeProfileId === appState.activeProfile.id) {
             appState.activeProfile.use_remote = !!msg.useRemote;
@@ -12855,6 +12886,185 @@
   });
 
   window.addEventListener('beforeunload', () => stopCameraMedia(true));
+
+  let _dryerModalEl = null;
+  function formatDryerRemainWeb(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    if (s <= 0) return '';
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  }
+  function refreshOpenSpacePiDryerModal() {
+    if (!_dryerModalEl) return;
+    const d = appState.dryer || {};
+    (d.zones || []).forEach(z => {
+      const st = _dryerModalEl.querySelector(`[data-dry-live="${esc(z.zoneCode || z.name)}"]`);
+      if (!st) return;
+      const rh = z.rhPct != null ? `RH ${Number(z.rhPct).toFixed(1)}%` : '';
+      const rem = formatDryerRemainWeb(z.remainingSec);
+      const bits = [
+        `${(Number(z.tempC) || 0).toFixed(1)}°C`,
+        rh,
+        !d.online || !z.online ? 'OFFLINE' : (z.hasFault ? (z.faultStr || 'FAULT') : (z.standby ? 'STANDBY' : (z.phase || 'IDLE'))),
+        z.ptc ? 'PTC ON' : '',
+        z.fan ? 'Fan ON' : '',
+        rem
+      ].filter(Boolean).join(' • ');
+      st.textContent = bits;
+    });
+  }
+  function openSpacePiDryerModal() {
+    const d = appState.dryer || {};
+    if (!d.configured || !Array.isArray(d.zones) || d.zones.length === 0) return;
+    if (_dryerModalEl) { _dryerModalEl.remove(); _dryerModalEl = null; }
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+    const maxT = Number(d.maxTempC || 70);
+    const srcLbl = d.source === 'KLIPPER' ? 'Klipper / Moonraker' : (`HTTP • ${d.endpointLabel || ''}`);
+    const presets = Array.isArray(d.presets) && d.presets.length ? d.presets : [];
+    overlay.innerHTML = `
+      <div class="card col-stack" style="width:100%;max-width:560px;max-height:90vh;overflow:auto;padding:16px">
+        <div class="row-between">
+          <div>
+            <h3 class="card-title" style="margin:0">Filament Dryer</h3>
+            <div class="subtext">${esc(srcLbl)}${d.fwVer ? ' • ' + esc(d.fwVer) : ''}${d.wifiRssi != null ? ' • ' + d.wifiRssi + ' dBm' : ''}</div>
+          </div>
+          <button class="btn btn-sm" id="btnDryClose">✕</button>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm ${d.standby ? 'btn-primary' : ''}" id="btnDryStandby">${d.standby ? 'Wake' : 'Standby'}</button>
+          <button class="btn btn-sm btn-danger-soft" id="btnDryStopAll">STOP ALL</button>
+        </div>
+        ${d.zones.map(z => {
+          const zc = z.zoneCode || (z.id === 1 ? 'R' : 'L');
+          const defT = Number(z.targetC || 0) >= 1 ? Math.round(z.targetC) : 55;
+          const defM = Number(z.minutes || 0) > 0 ? Math.round(z.minutes) : 240;
+          const rh = z.rhPct != null ? `RH ${Number(z.rhPct).toFixed(1)}%` : '';
+          const rem = formatDryerRemainWeb(z.remainingSec);
+          const live = [
+            `${(Number(z.tempC) || 0).toFixed(1)}°C`,
+            rh,
+            !d.online || !z.online ? 'OFFLINE' : (z.hasFault ? (z.faultStr || 'FAULT') : (z.standby ? 'STANDBY' : (z.phase || 'IDLE'))),
+            z.ptc ? 'PTC ON' : '',
+            z.fan ? 'Fan ON' : '',
+            rem
+          ].filter(Boolean).join(' • ');
+          return `
+            <div class="col-stack" style="padding:10px;background:var(--surface-2);border-radius:10px;border:1px solid ${z.hasFault || !z.online ? 'var(--danger)' : 'var(--border)'}">
+              <div class="row-between">
+                <strong>Dryer ${esc(zc)}</strong>
+                <span class="subtext" data-dry-live="${esc(zc)}">${esc(live)}</span>
+              </div>
+              <div class="row" style="gap:4px;flex-wrap:wrap">
+                ${presets.map(p => `<button class="chip" data-dry-preset="${esc(zc)}" data-t="${Math.round(p.targetC)}" data-m="${Math.round(p.minutes)}" data-rhf="${p.rhFinish ? 1 : 0}" data-rht="${Math.round(p.rhTarget || 20)}">${esc(p.label)} ${Math.round(p.targetC)}°</button>`).join('')}
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <div class="field" style="flex:1;min-width:90px"><label>°C (30–${maxT})</label><input class="input" type="number" id="dryT_${esc(zc)}" value="${defT}"/></div>
+                <div class="field" style="flex:1;min-width:90px"><label>Min</label><input class="input" type="number" id="dryM_${esc(zc)}" value="${defM}"/></div>
+                <div class="field" style="flex:1;min-width:90px"><label>RH target %</label><input class="input" type="number" id="dryRhT_${esc(zc)}" value="${Math.round(z.rhTarget || 20)}"/></div>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+                <label class="row" style="gap:4px;cursor:pointer"><input type="checkbox" id="dryFan_${esc(zc)}" checked/> Fan</label>
+                <label class="row" style="gap:4px;cursor:pointer"><input type="checkbox" id="dryRhF_${esc(zc)}" ${z.rhFinish ? 'checked' : ''}/> RH Finish</label>
+                <label class="row" style="gap:4px;cursor:pointer"><input type="checkbox" id="dryCont_${esc(zc)}" ${z.continuous ? 'checked' : ''}/> Continuous</label>
+              </div>
+              <div class="row" style="gap:8px">
+                <button class="btn btn-primary btn-sm" style="flex:1" data-dry-start="${esc(zc)}">Start</button>
+                <button class="btn btn-sm" style="flex:1" data-dry-stop="${esc(zc)}">Stop</button>
+              </div>
+              <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--border);padding-top:6px">
+                <span class="subtext">Auto-Dry${z.auto ? ` (ON: ≥${Math.round(z.autoRh || 25)}%, ${Math.round(z.autoTargetC || 60)}°C)` : ''}:</span>
+                <input class="input" type="number" id="dryAutoRh_${esc(zc)}" value="${Math.round(z.autoRh || 25)}" style="width:62px" title="RH %"/>
+                <input class="input" type="number" id="dryAutoT_${esc(zc)}" value="${Math.round(z.autoTargetC || 60)}" style="width:62px" title="°C"/>
+                <input class="input" type="number" id="dryAutoM_${esc(zc)}" value="180" style="width:68px" title="min"/>
+                <button class="btn btn-sm" data-dry-auto="${esc(zc)}" data-en="1">ON</button>
+                <button class="btn btn-sm" data-dry-auto="${esc(zc)}" data-en="0">OFF</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+    overlay.addEventListener('click', e => { if (e.target === overlay) { overlay.remove(); _dryerModalEl = null; } });
+    overlay.querySelector('#btnDryClose').onclick = () => { overlay.remove(); _dryerModalEl = null; };
+    overlay.querySelector('#btnDryStandby').onclick = async () => {
+      try {
+        const res = await apiJson('/api/dryer/standby', { method: 'POST', body: JSON.stringify({ enable: !d.standby }) });
+        if (res.dryer) appState.dryer = res.dryer;
+        openSpacePiDryerModal();
+      } catch (err) { toast('Dryer', err.message, 'error'); }
+    };
+    overlay.querySelector('#btnDryStopAll').onclick = async () => {
+      try {
+        const res = await apiJson('/api/dryer/stop', { method: 'POST', body: JSON.stringify({}) });
+        if (res.dryer) appState.dryer = res.dryer;
+        refreshOpenSpacePiDryerModal();
+      } catch (err) { toast('Dryer', err.message, 'error'); }
+    };
+    overlay.querySelectorAll('[data-dry-preset]').forEach(btn => {
+      btn.onclick = () => {
+        const zc = btn.dataset.dryPreset;
+        overlay.querySelector(`#dryT_${zc}`).value = btn.dataset.t;
+        overlay.querySelector(`#dryM_${zc}`).value = btn.dataset.m;
+        overlay.querySelector(`#dryRhF_${zc}`).checked = btn.dataset.rhf === '1';
+        overlay.querySelector(`#dryRhT_${zc}`).value = btn.dataset.rht;
+      };
+    });
+    overlay.querySelectorAll('[data-dry-start]').forEach(btn => {
+      btn.onclick = async () => {
+        const zc = btn.dataset.dryStart;
+        try {
+          const res = await apiJson('/api/dryer/start', {
+            method: 'POST',
+            body: JSON.stringify({
+              zone: zc,
+              target: Number(overlay.querySelector(`#dryT_${zc}`).value || 55),
+              minutes: Number(overlay.querySelector(`#dryM_${zc}`).value || 240),
+              fan: overlay.querySelector(`#dryFan_${zc}`).checked,
+              rhFinish: overlay.querySelector(`#dryRhF_${zc}`).checked,
+              rhTarget: Number(overlay.querySelector(`#dryRhT_${zc}`).value || 20),
+              continuous: overlay.querySelector(`#dryCont_${zc}`).checked,
+              source: 'manual'
+            })
+          });
+          if (res.dryer) appState.dryer = res.dryer;
+          refreshOpenSpacePiDryerModal();
+        } catch (err) { toast('Dryer', err.message, 'error'); }
+      };
+    });
+    overlay.querySelectorAll('[data-dry-stop]').forEach(btn => {
+      btn.onclick = async () => {
+        const zc = btn.dataset.dryStop;
+        try {
+          const res = await apiJson('/api/dryer/stop', { method: 'POST', body: JSON.stringify({ zone: zc }) });
+          if (res.dryer) appState.dryer = res.dryer;
+          refreshOpenSpacePiDryerModal();
+        } catch (err) { toast('Dryer', err.message, 'error'); }
+      };
+    });
+    overlay.querySelectorAll('[data-dry-auto]').forEach(btn => {
+      btn.onclick = async () => {
+        const zc = btn.dataset.dryAuto;
+        try {
+          const res = await apiJson('/api/dryer/auto', {
+            method: 'POST',
+            body: JSON.stringify({
+              zone: zc,
+              enable: btn.dataset.en === '1',
+              rh: Number(overlay.querySelector(`#dryAutoRh_${zc}`).value || 25),
+              target: Number(overlay.querySelector(`#dryAutoT_${zc}`).value || 60),
+              minutes: Number(overlay.querySelector(`#dryAutoM_${zc}`).value || 180)
+            })
+          });
+          if (res.dryer) appState.dryer = res.dryer;
+          refreshOpenSpacePiDryerModal();
+        } catch (err) { toast('Dryer', err.message, 'error'); }
+      };
+    });
+    document.body.appendChild(overlay);
+    _dryerModalEl = overlay;
+  }
 
   // ---- Boot ----
   (async function init() {

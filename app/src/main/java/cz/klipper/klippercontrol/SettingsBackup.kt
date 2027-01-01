@@ -231,6 +231,8 @@ object SettingsBackup {
                 put("shelly_host", p.shellyHost)
                 put("shelly_remote_url", p.shellyRemoteUrl)
                 put("mqtt_prefix", p.mqttPrefix)
+                put("dryer_host", p.dryerHost)
+                put("dryer_remote_url", p.dryerRemoteUrl)
             })
         }
 
@@ -352,7 +354,9 @@ object SettingsBackup {
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", ""),
-                        mqttPrefix = o.optString("mqtt_prefix", "")
+                        mqttPrefix = o.optString("mqtt_prefix", ""),
+                        dryerHost = o.optString("dryer_host", ""),
+                        dryerRemoteUrl = o.optString("dryer_remote_url", "")
                     )
                 )
             }

@@ -67,7 +67,9 @@ data class PrinterProfile(
     val powerMode: PowerMode = PowerMode.NONE,
     val shellyHost: String = "",
     val shellyRemoteUrl: String = "",
-    val mqttPrefix: String = ""
+    val mqttPrefix: String = "",
+    val dryerHost: String = "",
+    val dryerRemoteUrl: String = ""
 ) {
     val isSnapmakerCloud: Boolean
         get() = connectionMode == PrinterConnectionMode.SNAPMAKER_CLOUD
@@ -118,6 +120,24 @@ data class PrinterProfile(
         }
     }
 
+    fun effectiveDryerUrl(): String {
+        if ((useRemote || isSnapmakerCloud) && dryerRemoteUrl.isNotBlank()) {
+            val trimmed = dryerRemoteUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+        val clean = dryerHost.trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            clean
+        } else {
+            "http://$clean"
+        }
+    }
+
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
@@ -136,6 +156,8 @@ data class PrinterProfile(
         put("shelly_host", shellyHost)
         put("shelly_remote_url", shellyRemoteUrl)
         put("mqtt_prefix", mqttPrefix)
+        put("dryer_host", dryerHost)
+        put("dryer_remote_url", dryerRemoteUrl)
     }
 }
 
@@ -1067,7 +1089,9 @@ object WebConfigStore {
                         powerMode = PowerMode.entries.firstOrNull { it.name == o.optString("power_mode") } ?: PowerMode.NONE,
                         shellyHost = o.optString("shelly_host", ""),
                         shellyRemoteUrl = o.optString("shelly_remote_url", ""),
-                        mqttPrefix = o.optString("mqtt_prefix", "")
+                        mqttPrefix = o.optString("mqtt_prefix", ""),
+                        dryerHost = o.optString("dryer_host", ""),
+                        dryerRemoteUrl = o.optString("dryer_remote_url", "")
                     )
                 )
             }

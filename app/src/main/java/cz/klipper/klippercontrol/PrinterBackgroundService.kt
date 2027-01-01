@@ -23,6 +23,7 @@ import java.util.Locale
 object PrinterSession {
     val moonraker = MoonrakerClient()
     val powerController = PowerController()
+    val dryerController = DryerController()
 
     private val _autoPowerOff = MutableStateFlow(false)
     val autoPowerOff: StateFlow<Boolean> = _autoPowerOff.asStateFlow()
@@ -74,6 +75,7 @@ object PrinterSession {
             moonraker.setRemoteToken("")
             moonraker.reset()
             powerController.stop()
+            dryerController.stop()
             return
         }
 

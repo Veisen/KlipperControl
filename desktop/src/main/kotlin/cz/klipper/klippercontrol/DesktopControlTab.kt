@@ -24,6 +24,7 @@ import java.util.Locale
 fun DesktopControlTab(
     state: PrinterState,
     moonraker: MoonrakerClient,
+    dryerController: DryerController,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -271,6 +272,7 @@ fun DesktopControlTab(
         ) {
             DesktopCalibrationAndShaperCard(state, moonraker)
             DesktopPandaBreathAndChamberCard(state, moonraker)
+            DesktopDryerToolsCard(state, moonraker, dryerController)
             DesktopMoonrakerPowerDevicesCard(state, moonraker)
             DesktopLightsAndFansSection(state, moonraker)
         }

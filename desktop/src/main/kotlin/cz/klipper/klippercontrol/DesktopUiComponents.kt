@@ -187,7 +187,11 @@ fun DesktopSensorsAndFansSection(state: PrinterState, moonraker: MoonrakerClient
                                     )
                                 }
                                 Text(
-                                    String.format(Locale.US, "%.1f °C", sensor.temp),
+                                    if (sensor.humidity != null) {
+                                        String.format(Locale.US, "%.1f °C • %.0f%%", sensor.temp, sensor.humidity)
+                                    } else {
+                                        String.format(Locale.US, "%.1f °C", sensor.temp)
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )

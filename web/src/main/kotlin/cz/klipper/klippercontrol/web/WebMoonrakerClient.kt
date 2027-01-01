@@ -61,7 +61,8 @@ data class ToolheadState(
 data class SensorState(
     val objectName: String,
     val label: String,
-    val temp: Double = 0.0
+    val temp: Double = 0.0,
+    val humidity: Double? = null
 )
 
 data class FanState(
@@ -80,7 +81,31 @@ data class ChamberHeaterState(
     val temp: Double = 0.0,
     val target: Double = 0.0,
     val power: Double = 0.0,
-    val isBreath: Boolean = false
+    val isBreath: Boolean = false,
+    val isDryer: Boolean = false,
+    val dryerObjectName: String = "",
+    val humiditySensorObjectName: String = "",
+    val humidity: Double? = null,
+    val minutes: Int = 0,
+    val remainingSec: Int = 0,
+    val fanOn: Boolean? = null,
+    val ptcOn: Boolean? = null,
+    val ntcTemp: Double? = null,
+    val phase: String = "",
+    val source: String = "",
+    val continuous: Boolean? = null,
+    val rhFinish: Boolean? = null,
+    val rhTarget: Double? = null,
+    val auto: Boolean? = null,
+    val autoRh: Double? = null,
+    val autoTargetC: Double? = null,
+    val fault: Int = 0,
+    val faultStr: String = "",
+    val online: Boolean? = null,
+    val standby: Boolean? = null,
+    val fwVer: String = "",
+    val updateAvail: Boolean? = null,
+    val latestVer: String = ""
 )
 
 data class PandaBreathState(
@@ -576,6 +601,7 @@ data class PrinterState(
                     put("objectName", s.objectName)
                     put("label", s.label)
                     put("temp", s.temp)
+                    put("humidity", s.humidity ?: JSONObject.NULL)
                 })
             }
         })
@@ -759,6 +785,28 @@ data class PrinterState(
                     put("target", gh.target)
                     put("power", gh.power)
                     put("isBreath", gh.isBreath)
+                    put("isDryer", gh.isDryer)
+                    put("humidity", gh.humidity ?: JSONObject.NULL)
+                    put("minutes", gh.minutes)
+                    put("remainingSec", gh.remainingSec)
+                    put("fanOn", gh.fanOn ?: JSONObject.NULL)
+                    put("ptcOn", gh.ptcOn ?: JSONObject.NULL)
+                    put("ntcTemp", gh.ntcTemp ?: JSONObject.NULL)
+                    put("phase", gh.phase)
+                    put("source", gh.source)
+                    put("continuous", gh.continuous ?: JSONObject.NULL)
+                    put("rhFinish", gh.rhFinish ?: JSONObject.NULL)
+                    put("rhTarget", gh.rhTarget ?: JSONObject.NULL)
+                    put("auto", gh.auto ?: JSONObject.NULL)
+                    put("autoRh", gh.autoRh ?: JSONObject.NULL)
+                    put("autoTargetC", gh.autoTargetC ?: JSONObject.NULL)
+                    put("fault", gh.fault)
+                    put("faultStr", gh.faultStr)
+                    put("online", gh.online ?: JSONObject.NULL)
+                    put("standby", gh.standby ?: JSONObject.NULL)
+                    put("fwVer", gh.fwVer)
+                    put("updateAvail", gh.updateAvail ?: JSONObject.NULL)
+                    put("latestVer", gh.latestVer)
                 })
             }
         })
@@ -3104,6 +3152,8 @@ class WebMoonrakerClient {
         lightObjects: List<String>,
         afcLaneObjects: List<String>,
         genericHeaterObjects: List<String>,
+        dryerObjects: List<String>,
+        humiditySensorObjects: List<String>,
         breathObjects: List<String>,
         breathFilterPinObject: String,
         hasPrintTaskConfig: Boolean,
@@ -3166,7 +3216,13 @@ class WebMoonrakerClient {
             }
             aceObjects.forEach { ace -> put(ace, JSONObject.NULL) }
             genericHeaterObjects.forEach { gh ->
-                put(gh, JSONArray(listOf("temperature", "target", "power")))
+                put(gh, JSONObject.NULL)
+            }
+            dryerObjects.forEach { dr ->
+                put(dr, JSONObject.NULL)
+            }
+            humiditySensorObjects.forEach { hs ->
+                put(hs, JSONArray(listOf("temperature", "humidity")))
             }
             breathObjects.forEach { bo ->
                 put(bo, JSONObject.NULL)
@@ -3176,7 +3232,13 @@ class WebMoonrakerClient {
             }
             val mergedSubFields = linkedMapOf<String, MutableSet<String>>()
             sensorObjects.forEach { sensor ->
-                mergedSubFields.getOrPut(sensor) { linkedSetOf() }.add("temperature")
+                val flds = mergedSubFields.getOrPut(sensor) { linkedSetOf() }
+                flds.add("temperature")
+                if (sensor.startsWith("aht2x ") || sensor.startsWith("bme280 ") ||
+                    sensor.startsWith("sht3x ") || sensor.startsWith("htu21d ")
+                ) {
+                    flds.add("humidity")
+                }
             }
             fanObjects.forEach { fan ->
                 mergedSubFields.getOrPut(fan) { linkedSetOf() }.addAll(listOf("speed", "rpm"))
@@ -3389,6 +3451,8 @@ class WebMoonrakerClient {
                 val foundAfcLanes = mutableListOf<String>()
                 val foundMcus = mutableListOf<String>()
                 val foundGenericHeaters = mutableListOf<String>()
+                val foundDryerObjects = mutableListOf<String>()
+                val foundHumiditySensors = mutableListOf<String>()
                 val foundBreathObjects = mutableListOf<String>()
                 val foundBreathFilterPins = mutableListOf<String>()
                 var hasMotionReport = false
@@ -3423,6 +3487,9 @@ class WebMoonrakerClient {
                         name == "extruder" || name.matches(Regex("^extruder\\d+$")) -> foundExtruders.add(name)
                         name == "ace" || name.startsWith("ace ") || name.startsWith("ace_") || name == "filament_hub" -> foundAce.add(name)
                         name.startsWith("heater_generic ") -> foundGenericHeaters.add(name)
+                        name.startsWith("http_dryer ") -> foundDryerObjects.add(name)
+                        name.startsWith("aht2x ") || name.startsWith("bme280 ") ||
+                            name.startsWith("sht3x ") || name.startsWith("htu21d ") -> foundHumiditySensors.add(name)
                         name == "dragonbreath" || name.startsWith("dragonbreath ") ||
                             name == "panda_breath" || name.startsWith("panda_breath ") -> foundBreathObjects.add(name)
                         name.startsWith("gcode_macro ") -> {
@@ -3471,20 +3538,41 @@ class WebMoonrakerClient {
                 } ?: foundBreathFilterPins.firstOrNull().orEmpty()
                 breathFilterPinObjectName = breathFilterPin
 
+                val genericHeaterNamesLower = foundGenericHeaters.map {
+                    it.removePrefix("heater_generic ").trim().lowercase()
+                }.toSet()
+                foundHumiditySensors.forEach { hs ->
+                    val suffix = hs.substringAfter(" ").trim().lowercase()
+                    if (suffix !in genericHeaterNamesLower) {
+                        foundSensors.add(hs)
+                    }
+                }
                 val genericHeaters = foundGenericHeaters.sorted().map { objName ->
                     val heaterName = objName.removePrefix("heater_generic ").trim()
                     val low = heaterName.lowercase()
                     val isBreath = low.contains("dragonbreath") || low.contains("panda_breath") || low.contains("breath")
+                    val dryerObj = foundDryerObjects.firstOrNull {
+                        it.substringAfter(" ").trim().equals(heaterName, ignoreCase = true)
+                    }.orEmpty()
+                    val humSensorObj = foundHumiditySensors.firstOrNull {
+                        it.substringAfter(" ").trim().equals(heaterName, ignoreCase = true)
+                    }.orEmpty()
+                    val isDryer = low.contains("dryer") || dryerObj.isNotBlank()
                     val nice = when {
                         low == "dragonbreath" -> "DragonBreath"
                         low == "panda_breath" -> "Panda Breath"
+                        low == "dryer_l" -> "Dryer L"
+                        low == "dryer_r" -> "Dryer R"
                         else -> heaterName.replace("_", " ").replaceFirstChar { it.uppercase() }
                     }
                     ChamberHeaterState(
                         objectName = objName,
                         heaterName = heaterName,
                         label = nice,
-                        isBreath = isBreath
+                        isBreath = isBreath,
+                        isDryer = isDryer,
+                        dryerObjectName = dryerObj,
+                        humiditySensorObjectName = humSensorObj
                     )
                 }
                 val breathSuffix = breathObjectName.substringAfter(" ", "").trim()
@@ -3619,6 +3707,10 @@ class WebMoonrakerClient {
                     lightObjects = foundLights,
                     afcLaneObjects = sortedAfcLanes,
                     genericHeaterObjects = foundGenericHeaters.sorted(),
+                    dryerObjects = foundDryerObjects.sorted(),
+                    humiditySensorObjects = foundHumiditySensors.filter { hs ->
+                        hs.substringAfter(" ").trim().lowercase() in genericHeaterNamesLower
+                    }.sorted(),
                     breathObjects = foundBreathObjects,
                     breathFilterPinObject = breathFilterPin,
                     hasPrintTaskConfig = hasPrintTaskConfig,
@@ -3953,7 +4045,15 @@ class WebMoonrakerClient {
         if (current.sensors.isNotEmpty()) {
             val updatedSensors = current.sensors.map { sensor ->
                 val sJson = status.optJSONObject(sensor.objectName)
-                if (sJson != null) sensor.copy(temp = sJson.optDouble("temperature", sensor.temp)) else sensor
+                if (sJson != null) {
+                    val hum = if (sJson.has("humidity") && !sJson.isNull("humidity")) {
+                        sJson.optDouble("humidity", Double.NaN).takeIf { !it.isNaN() }
+                    } else sensor.humidity
+                    sensor.copy(
+                        temp = if (sJson.has("temperature") && !sJson.isNull("temperature")) sJson.optDouble("temperature", sensor.temp) else sensor.temp,
+                        humidity = hum
+                    )
+                } else sensor
             }
             current = current.copy(sensors = updatedSensors)
         }
@@ -3961,11 +4061,64 @@ class WebMoonrakerClient {
         if (current.genericHeaters.isNotEmpty()) {
             val updatedHeaters = current.genericHeaters.map { gh ->
                 val hJson = status.optJSONObject(gh.objectName)
-                if (hJson != null) {
+                val dJson = gh.dryerObjectName.takeIf { it.isNotBlank() }?.let { status.optJSONObject(it) }
+                val aJson = gh.humiditySensorObjectName.takeIf { it.isNotBlank() }?.let { status.optJSONObject(it) }
+                if (hJson != null || dJson != null || aJson != null) {
+                    fun pickD(key: String): Double? {
+                        for (j in listOfNotNull(dJson, hJson, aJson)) {
+                            if (j.has(key) && !j.isNull(key)) {
+                                val v = j.optDouble(key, Double.NaN)
+                                if (!v.isNaN()) return v
+                            }
+                        }
+                        return null
+                    }
+                    fun pickInt(key: String): Int? {
+                        for (j in listOfNotNull(dJson, hJson)) {
+                            if (j.has(key) && !j.isNull(key)) return j.optInt(key)
+                        }
+                        return null
+                    }
+                    fun pickBool(key: String): Boolean? {
+                        for (j in listOfNotNull(dJson, hJson)) {
+                            if (j.has(key) && !j.isNull(key)) return j.optBoolean(key)
+                        }
+                        return null
+                    }
+                    fun pickStr(key: String): String? {
+                        for (j in listOfNotNull(dJson, hJson)) {
+                            if (j.has(key) && !j.isNull(key)) return j.optString(key)
+                        }
+                        return null
+                    }
+                    val hasDryerFields = pickD("humidity") != null || pickStr("phase") != null ||
+                        pickInt("remaining_s") != null || pickBool("online") != null
                     gh.copy(
-                        temp = if (hJson.has("temperature")) hJson.optDouble("temperature", gh.temp) else gh.temp,
-                        target = if (hJson.has("target")) hJson.optDouble("target", gh.target) else gh.target,
-                        power = if (hJson.has("power")) hJson.optDouble("power", gh.power) else gh.power
+                        temp = pickD("temperature") ?: gh.temp,
+                        target = pickD("target") ?: gh.target,
+                        power = pickD("power") ?: gh.power,
+                        isDryer = gh.isDryer || hasDryerFields,
+                        humidity = pickD("humidity") ?: gh.humidity,
+                        minutes = pickInt("minutes") ?: gh.minutes,
+                        remainingSec = pickInt("remaining_s") ?: gh.remainingSec,
+                        fanOn = pickBool("fan") ?: gh.fanOn,
+                        ptcOn = pickBool("ptc") ?: gh.ptcOn,
+                        ntcTemp = pickD("ntc_c") ?: gh.ntcTemp,
+                        phase = pickStr("phase") ?: gh.phase,
+                        source = pickStr("source") ?: gh.source,
+                        continuous = pickBool("continuous") ?: gh.continuous,
+                        rhFinish = pickBool("rh_finish") ?: gh.rhFinish,
+                        rhTarget = pickD("rh_target") ?: gh.rhTarget,
+                        auto = pickBool("auto") ?: gh.auto,
+                        autoRh = pickD("auto_rh") ?: gh.autoRh,
+                        autoTargetC = pickD("auto_t") ?: gh.autoTargetC,
+                        fault = pickInt("fault") ?: gh.fault,
+                        faultStr = pickStr("fault_str") ?: gh.faultStr,
+                        online = pickBool("online") ?: gh.online,
+                        standby = pickBool("standby") ?: gh.standby,
+                        fwVer = pickStr("fw_ver") ?: gh.fwVer,
+                        updateAvail = pickBool("update_avail") ?: gh.updateAvail,
+                        latestVer = pickStr("latest_ver") ?: gh.latestVer
                     )
                 } else gh
             }

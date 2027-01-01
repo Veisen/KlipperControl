@@ -119,11 +119,11 @@ abstract class PrepareOrcaSlicerAssetsTask : DefaultTask() {
 }
 
 val orcaStagingDir = layout.buildDirectory.dir("orca-staging")
-val orcaCacheApk = layout.buildDirectory.file("orca-cache/OrcaSlicer-arm64-v0.2.16-preview.apk")
+val orcaCacheApk = layout.buildDirectory.file("orca-cache/OrcaSlicer-arm64-v0.2.20-preview.apk")
 
 val prepareOrcaSlicerAssets = tasks.register<PrepareOrcaSlicerAssetsTask>("prepareOrcaSlicerAssets") {
-    apkTag.set("v0.2.16-preview")
-    apkUrl.set("https://github.com/LucasCoraca/orcaslicer-android/releases/download/v0.2.16-preview/OrcaSlicer-android-arm64-preview.apk")
+    apkTag.set("v0.2.20-preview")
+    apkUrl.set("https://github.com/LucasCoraca/orcaslicer-android/releases/download/v0.2.20-preview/OrcaSlicer-android-arm64-preview.apk")
     cacheApkFile.set(orcaCacheApk)
     stagingJniDir.set(orcaStagingDir.map { it.dir("jni") })
     stagingAssetsDir.set(orcaStagingDir.map { it.dir("assets") })
@@ -138,7 +138,7 @@ android {
     defaultConfig {
         minSdk = 28
         consumerProguardFiles("consumer-rules.pro")
-        buildConfigField("String", "ORCA_VERSION_NAME", "\"0.2.16\"")
+        buildConfigField("String", "ORCA_VERSION_NAME", "\"0.2.20\"")
     }
 
     buildFeatures {

@@ -17,8 +17,8 @@ android {
         applicationId = "cz.klipper.klippercontrol"
         minSdk = 30
         targetSdk = 37
-        versionCode = 10307
-        versionName = "1.3.7"
+        versionCode = 10308
+        versionName = "1.3.8"
     }
 
     buildTypes {
