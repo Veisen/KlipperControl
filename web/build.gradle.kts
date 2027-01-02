@@ -1,7 +1,13 @@
+import java.time.Instant
+
 plugins {
     kotlin("jvm")
     application
 }
+
+version = (findProperty("appVersion") as? String)?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("APP_VERSION")?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+    ?: "1.3.8"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -16,6 +22,57 @@ kotlin {
 
 application {
     mainClass.set("cz.klipper.klippercontrol.web.WebServerMainKt")
+}
+
+val generatedBuildInfoDir = layout.buildDirectory.dir("generated/build-info")
+
+val generateBuildInfo by tasks.registering {
+    val outDir = generatedBuildInfoDir
+    val appVer = project.version.toString()
+    val rawBuild = (findProperty("appBuild") as? String)?.trim()
+        ?: System.getenv("APP_BUILD")?.trim()
+        ?: System.getenv("GITHUB_RUN_NUMBER")?.trim()
+        ?: ""
+    val rawCommit = (findProperty("appCommit") as? String)?.trim()
+        ?: System.getenv("APP_COMMIT")?.trim()
+        ?: System.getenv("GITHUB_SHA")?.trim()
+        ?: runCatching {
+            providers.exec {
+                commandLine("git", "rev-parse", "--short", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().trim()
+        }.getOrDefault("")
+    val shortCommit = rawCommit.take(7)
+    inputs.property("version", appVer)
+    inputs.property("build", rawBuild)
+    inputs.property("commit", shortCommit)
+    outputs.dir(outDir)
+    doLast {
+        val f = outDir.get().file("build-info.properties").asFile
+        f.parentFile.mkdirs()
+        val builtAt = Instant.now().toString()
+        f.writeText(
+            buildString {
+                appendLine("name=KlipperControl Web")
+                appendLine("version=$appVer")
+                appendLine("build=$rawBuild")
+                appendLine("commit=$shortCommit")
+                appendLine("builtAt=$builtAt")
+                appendLine("repoUrl=https://github.com/Veisen/KlipperControl")
+                appendLine("license=GPL-3.0")
+            }
+        )
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(generatedBuildInfoDir)
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn(generateBuildInfo)
 }
 
 dependencies {

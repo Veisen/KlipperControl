@@ -68,6 +68,7 @@ import java.net.Socket
 import java.net.URI
 import java.util.Collections
 import java.util.Locale
+import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -115,6 +116,41 @@ private fun formatAuthHeader(rawToken: String): String {
         token
     } else {
         "Bearer $token"
+    }
+}
+
+object WebBuildInfo {
+    private val props: Properties by lazy {
+        val p = Properties()
+        WebBuildInfo::class.java.getResourceAsStream("/build-info.properties")?.use { p.load(it) }
+        p
+    }
+
+    val name: String
+        get() = props.getProperty("name")?.takeIf { it.isNotBlank() } ?: "KlipperControl Web"
+    val version: String
+        get() = (System.getenv("APP_VERSION") ?: props.getProperty("version"))
+            ?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: "1.3.8"
+    val build: String
+        get() = (System.getenv("APP_BUILD") ?: props.getProperty("build"))?.trim().orEmpty()
+    val commit: String
+        get() = (System.getenv("APP_COMMIT") ?: props.getProperty("commit"))?.trim()?.take(7).orEmpty()
+    val builtAt: String
+        get() = props.getProperty("builtAt")?.trim().orEmpty()
+    val repoUrl: String
+        get() = props.getProperty("repoUrl")?.takeIf { it.isNotBlank() } ?: "https://github.com/Veisen/KlipperControl"
+    val license: String
+        get() = props.getProperty("license")?.takeIf { it.isNotBlank() } ?: "GPL-3.0"
+
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("version", version)
+        put("build", build)
+        put("commit", commit)
+        put("builtAt", builtAt)
+        put("author", "Veisen")
+        put("repoUrl", repoUrl)
+        put("license", license)
     }
 }
 
@@ -383,6 +419,7 @@ class KlipperWebBackend {
         val active = activeProfile()
         val energySettings = WebEnergyTracker.loadSettings(cfg.language)
         return JSONObject().apply {
+            put("app", WebBuildInfo.toJsonObject())
             put("config", JSONObject().apply {
                 put("activeProfileId", cfg.activeProfileId)
                 put("language", cfg.languageCode)
@@ -1063,6 +1100,10 @@ fun main(args: Array<String>) {
                 get("/bootstrap") {
                     orcaService.updateClientHintLanguage(resolveRequestLang(call))
                     call.respondJson(backend.buildBootstrapJson())
+                }
+
+                get("/version") {
+                    call.respondJson(WebBuildInfo.toJsonObject())
                 }
 
                 get("/fleet") {

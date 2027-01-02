@@ -22,9 +22,13 @@ RUN printf '%s\n' \
     '    kotlin("jvm") version "2.2.21" apply false' \
     '}' > build.gradle.kts
 
+ARG APP_VERSION=1.3.8
+ARG APP_BUILD=
+ARG APP_COMMIT=
+
 COPY web/build.gradle.kts ./web/build.gradle.kts
 COPY web/src ./web/src
-RUN gradle :web:installDist --no-daemon
+RUN APP_VERSION="$APP_VERSION" APP_BUILD="$APP_BUILD" APP_COMMIT="$APP_COMMIT" gradle :web:installDist --no-daemon
 
 FROM eclipse-temurin:17-jre-noble
 WORKDIR /app

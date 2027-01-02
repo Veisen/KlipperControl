@@ -547,6 +547,7 @@
   }
 
   function applyBootstrap(data) {
+    if (data.app) appState.appInfo = data.app;
     if (data.config) {
       appState.config = data.config;
       appState.config.dashboardCards = normalizeDashboardCards(data.config.dashboardCards);
@@ -851,8 +852,26 @@
       </button>
     `).join('');
 
-    document.getElementById('navRail').innerHTML = navHtml;
+    const appInfo = appState.appInfo || {};
+    const verText = appInfo.version ? `v${appInfo.version}` : '';
+    const buildTag = appInfo.build ? `#${appInfo.build}` : (appInfo.commit || '');
+    const railFooter = verText
+      ? `<button type="button" id="btnRailVersion" title="KlipperControl Web ${esc(verText)}${buildTag ? ' • ' + esc(buildTag) : ''}" style="margin-top:auto;padding:6px 2px;border:none;background:transparent;color:var(--text-dim);font-size:10px;line-height:1.25;cursor:pointer;text-align:center;opacity:.8">${esc(verText)}${buildTag ? `<br><span style="opacity:.7">${esc(buildTag)}</span>` : ''}</button>`
+      : '';
+    document.getElementById('navRail').innerHTML = navHtml + railFooter;
     document.getElementById('bottomNav').innerHTML = navHtml;
+    const btnRailVer = document.getElementById('btnRailVersion');
+    if (btnRailVer) {
+      btnRailVer.onclick = () => {
+        if (appState.tab !== 'settings') {
+          stopCameraMedia();
+          appState.tab = 'settings';
+          renderChrome();
+          renderActiveTab();
+        }
+        setTimeout(() => document.getElementById('cardAboutCredits')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 80);
+      };
+    }
 
     document.querySelectorAll('[data-tab]').forEach(btn => {
       btn.onclick = () => {
@@ -6044,6 +6063,40 @@
               </label>
             </div>
           </div>
+
+          ${(() => {
+            const ai = appState.appInfo || {};
+            const ver = ai.version ? `v${ai.version}` : 'dev';
+            const build = ai.build ? `Build #${ai.build}` : '';
+            const commit = ai.commit ? `commit ${ai.commit}` : '';
+            const builtDate = ai.builtAt ? String(ai.builtAt).slice(0, 10) : '';
+            const metaLine = [ver, build, commit, builtDate].filter(Boolean).join(' • ');
+            const repo = ai.repoUrl || 'https://github.com/Veisen/KlipperControl';
+            return `
+              <div class="card col-stack" id="cardAboutCredits">
+                <div class="row-between">
+                  <h3 class="card-title">${esc(ai.name || 'KlipperControl Web')}</h3>
+                  <span class="chip chip-muted">${esc(ver)}${ai.build ? ' #' + esc(ai.build) : ''}</span>
+                </div>
+                <div class="subtext">${esc(metaLine)}</div>
+                <div class="subtext">
+                  © <strong>${esc(ai.author || 'Veisen')}</strong> •
+                  <a href="${esc(repo)}" target="_blank" rel="noopener" style="color:var(--primary)">${esc(repo.replace(/^https?:\/\//, ''))}</a> •
+                  ${esc(ai.license || 'GPL-3.0')}
+                </div>
+                <div class="subtext" style="border-top:1px solid var(--border);padding-top:8px;line-height:1.5">
+                  <strong>Credits:</strong><br/>
+                  <a href="https://www.klipper3d.org/" target="_blank" rel="noopener" style="color:var(--primary)">Klipper</a> &amp;
+                  <a href="https://moonraker.readthedocs.io/" target="_blank" rel="noopener" style="color:var(--primary)">Moonraker</a> •
+                  <a href="https://github.com/SoftFever/OrcaSlicer" target="_blank" rel="noopener" style="color:var(--primary)">OrcaSlicer</a> &amp;
+                  <a href="https://github.com/prusa3d/PrusaSlicer" target="_blank" rel="noopener" style="color:var(--primary)">PrusaSlicer</a> (AGPL-3.0) •
+                  <a href="https://github.com/LucasCoraca/orcaslicer-android" target="_blank" rel="noopener" style="color:var(--primary)">orcaslicer-android</a> (AGPL-3.0) •
+                  <a href="https://github.com/Veisen/SpacePI_X4L_CFW" target="_blank" rel="noopener" style="color:var(--primary)">SpacePI X4L CFW</a> •
+                  Ktor, OkHttp, Eclipse Paho MQTT, FFmpeg, Mesa
+                </div>
+              </div>
+            `;
+          })()}
         </div>
       </div>
     `;

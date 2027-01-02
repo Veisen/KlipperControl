@@ -255,6 +255,10 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: REQUIRE_NATIVE=1
+          build-args: |
+            REQUIRE_NATIVE=1
+            APP_VERSION=${{ steps.meta.outputs.version || github.ref_name }}
+            APP_BUILD=${{ github.run_number }}
+            APP_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
